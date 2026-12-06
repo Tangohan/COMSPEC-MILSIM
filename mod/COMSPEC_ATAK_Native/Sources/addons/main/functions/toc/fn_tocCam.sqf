@@ -120,7 +120,7 @@ switch (_mode) do {
                 _cam camCommit 0;
                 switch (_kind) do {
                     // Caméra poitrine, comme la Live cam (fn_livecamStart).
-                    case "MAN": { _cam attachTo [_src, [0, 0.22, 0.05], "spine3", true]; _cam setVectorDirAndUp [[0, 1, 0], [0, 0, 1]]; };
+                    case "MAN": { _cam attachTo [_src, [0, 0.22, 0.16], "spine3", true]; _cam setVectorDirAndUp [[0, 1, 0], [0, 0, 1]]; };
                     // Nacelle : orientée chaque image par la boucle ci-dessous.
                     case "UAV": {
                         private _p0 = _src selectionPosition ["uavCameraGunnerPos", "Memory"];
