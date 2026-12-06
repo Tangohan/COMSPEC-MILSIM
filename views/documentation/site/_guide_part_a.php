@@ -359,7 +359,7 @@
         le socle de gouvernance ; tous les autres rôles opérationnels s’organisent en dessous.
     </p>
     <p>
-        Les rôles opérationnels, quant à eux, correspondent chacun à une fonction précise et reconnaissable dans une unité milsim. L’<strong>Opérateur</strong> est le membre titulaire type, avec accès aux
+        Les rôles opérationnels, quant à eux, correspondent chacun à une fonction précise et reconnaissable dans une unité milsim. Le <strong>Membre</strong> est le membre titulaire type, avec accès aux
         documents standards et aux formations selon son affectation. Le <strong>Cadre</strong> assure l’encadrement et la coordination d’équipe, avec une visibilité renforcée sur les ressources
         utiles au commandement. L’<strong>Officier communication</strong> porte les annonces et traite les signalements des membres, uniquement à l’échelle de son organisation, pas
         de la plateforme entière. Le <strong>RH (S1)</strong> tient les dossiers personnel, les grades et le suivi administratif des effectifs, tandis que le <strong>Recruteur</strong> anime le pipeline
@@ -381,7 +381,7 @@
             <tbody>
                 <tr><td>Fondateur</td><td>Vision et validation stratégique</td><td>Gouvernance de l’unité</td></tr>
                 <tr><td>État-major</td><td>Direction courante et pilotage</td><td>Organisation entière</td></tr>
-                <tr><td>Opérateur</td><td>Membre titulaire</td><td>Documents, formations selon affectation</td></tr>
+                <tr><td>Membre</td><td>Membre titulaire</td><td>Documents, formations selon affectation</td></tr>
                 <tr><td>Cadre</td><td>Encadrement et coordination</td><td>Équipe / section</td></tr>
                 <tr><td>Officier communication</td><td>Annonces et signalements</td><td>Organisation</td></tr>
                 <tr><td>RH (S1)</td><td>Suivi administratif des effectifs</td><td>Personnel de l’organisation</td></tr>
@@ -403,7 +403,7 @@
         fonction sans reconstruire un jeu de permissions à la main.
     </p>
     <p>
-        Un même membre peut tout à fait porter plusieurs rôles à la fois — par exemple Opérateur et Instructeur — dès lors que sa fonction réelle dans l’unité le justifie ; les permissions des deux rôles
+        Un même membre peut tout à fait porter plusieurs rôles à la fois — par exemple Membre et Instructeur — dès lors que sa fonction réelle dans l’unité le justifie ; les permissions des deux rôles
         s’additionnent alors, comme expliqué dans le chapitre <a href="#droits-permissions-et-roles">Droits, permissions &amp; rôles</a>.
     </p>
 
@@ -417,6 +417,26 @@
         titularisation soit actée par l’état-major. De même, un compte « Visiteur » qui ne voit qu’une partie limitée du site correspond à un usage attendu, par exemple pour un futur candidat qui explore
         l’unité avant de déposer un dossier de candidature.
     </p>
+</section>
+
+<section id="positions-administratives" class="site-docs__section">
+    <h2>Positions administratives</h2>
+    <p class="site-docs__lead">
+        La position administrative dit où en est un membre dans la communauté : en formation, disponible, en pause ou en renfort. Chaque membre a une seule position à la fois. Elle ne change ni son grade, ni ses fonctions, ni ses niveaux d’accès.
+    </p>
+
+    <h3>Les quatre positions</h3>
+    <p>
+        À l’arrivée, le site place le membre En formation. À la fin de son accueil, une fois la durée minimale de formation écoulée, il passe En service actif. Un responsable des effectifs peut ensuite choisir une autre position depuis la fiche du membre, dans la carte Statut du compte.
+    </p>
+    <?php $apgCurrent = null; $apgShowLink = false; require base_path('views/partials/administrative_positions_guide.php'); ?>
+
+    <h3>Bonnes pratiques</h3>
+    <ul>
+        <li>Placez En service non actif un membre qui prévient d’une absence longue, plutôt que de désactiver son compte : il garde tout son dossier.</li>
+        <li>Utilisez En service statutaire de renforcement pour un réserviste ou un joueur d’une autre unité qui vient en appui sur une opération.</li>
+        <li>Un membre En service non actif qui revient se remet En service actif depuis sa fiche, sans repasser par la formation.</li>
+    </ul>
 </section>
 
 <section id="navigation-et-recherche" class="site-docs__section">

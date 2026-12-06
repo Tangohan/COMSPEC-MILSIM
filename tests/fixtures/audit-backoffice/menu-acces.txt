@@ -1,0 +1,34 @@
+# TABLEAU DE BORD ET SUIVI
+Accueil | /back-office
+Mon service | /mon-service
+# MEMBRES ET SUIVI RH
+Droits et accès | /back-office/ressources/effectifs/roles
+  Rôles et accès | /back-office/ressources/effectifs/roles
+# ATAK · CARTE ET TERMINAUX
+Overwatch | /atak
+Supervision | /9-line
+  9-LINE et 5-LINE | /9-line
+Matériel | /equipment
+  Arsenal et tenues | /equipment
+# MA SITUATION
+Ma fiche | /jnet/moi/ma-fiche
+Mon unité | /jnet/moi/unite
+Mes qualifications | /jnet/moi/qualifications
+Mon carnet de vol | /jnet/moi/carnet-de-vol
+Mon avancement | /jnet/moi/avancement
+Dossier de carrière | /jnet/moi/carriere
+Décorations | /jnet/moi/decorations
+Ma dotation | /jnet/moi/dotation
+Mon suivi | /jnet/moi/ma-fiche?onglet=suivi
+Mon coffre | /jnet/moi/coffre
+Mes papiers | /jnet/moi/mes-papiers
+Musique | /jnet/moi/musique
+Mon compte | /account
+# TERRAIN
+Ma liaison ATAK | /jnet/moi/liaison-atak
+Événements | /jnet/moi/evenements
+# ADMINISTRATIF
+Mes démarches | /jnet/moi/mes-demarches
+Boîte de réception | /boite-reception
+# RÉGLAGES ET INTÉGRATIONS
+Paramètres | /account/preferences

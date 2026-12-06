@@ -16,20 +16,28 @@ use App\Repositories\SseIdCountryRepository;
 use App\Repositories\UserProfileRepository;
 use App\Repositories\UserRepository;
 use App\Services\Sse\MemberIdentityPapersService;
+use App\Services\Sse\MemberIdentitySyncService;
+use App\Services\Sse\SseMemberCivilIdentityService;
+use App\Services\Sse\SseAccessPolicy;
 use App\Services\Sse\SseClearanceService;
 use App\Services\Sse\SseIdentityGeneratorService;
 use App\Support\EffectifsLmsAccess;
+use App\Support\SseAccessCatalog;
+use App\Support\JnetMemberShell;
 use App\Support\SseIdentityCatalog;
 
 /**
  * Effectifs › fiche membre › onglet « Identité & papiers », et « Ma situation › Mes papiers » (lecture seule).
  *
  * Gestion : responsables RENS (gestion SSE) ou responsables des effectifs habilités Encadrement ; vérité de jeu
- * (couvertures, faux) avec l'habilitation Confidentiel. Toutes les écritures : POST + jeton CSRF, communauté de la
+ * (couvertures, faux) avec l'habilitation Secret (S). Toutes les écritures : POST + jeton CSRF, communauté de la
  * session, membre de cette communauté, journal d'audit SSE.
  */
 final class MemberIdentityPapersController
 {
+    /** « Mes papiers » (mine) rend sa page dans la coque JNET (JnetMemberShell) : voir JnetMemberBridge. */
+    public const JNET_MOI_READY = true;
+
     /** Requête servie par le bureau SSE (« Papiers des membres ») plutôt que par la fiche membre. */
     private bool $sse = false;
 
@@ -61,7 +69,9 @@ final class MemberIdentityPapersController
             $command = $confidential = false;
         }
 
-        $sseManage = $gate->allows('atak.sse.case.manage') || $gate->allows('atak.sse.grant') || $gate->allows('admin.access');
+        // Droit d'écrire dans les papiers (SseAccessPolicy) : la gestion des dossiers SSE par défaut, étendue ou restreinte par les règles.
+        // Appelé aussi hors du bureau SSE (fiche membre) : pas de session SSE à juger, le droit d'entrer suffit pour une règle d'accord.
+        $sseManage = SseAccessPolicy::sessionAllows('papiers', SseAccessCatalog::LEVEL_WRITE, ['guest' => false, 'door_mode' => SseAccessPolicy::DOOR_ENTRY]);
         $rights = MemberIdentityPapersService::rights($sseManage, EffectifsLmsAccess::canEditProfiles($gate), $command, $confidential);
 
         return $rights + ['sse' => self::sseSurfaceAllowed($sseManage, $command)];
@@ -98,21 +108,49 @@ final class MemberIdentityPapersController
             $userId = (int) ($member['id'] ?? 0);
             $service = new MemberIdentityPapersService();
             $data = $service->section($tenantId, $userId, (string) ($member['steam_id'] ?? ''), $rights['truth']);
+            // Photos et signatures des identités du membre : TRÈS SECRET (TS). Gérer les papiers ne suffit pas à les lire (affichage seulement).
+            $gate = \App\Services\Sse\SseMemberImageGate::forSession();
+            foreach (['identities'] as $listKey) {
+                if (is_array($data[$listKey] ?? null)) {
+                    $data[$listKey] = array_map(static fn (array $i): array => isset($i['id']) ? $gate->maskIdentity($tenantId, $i + ['user_id' => $i['user_id'] ?? $userId]) : $i, $data[$listKey]);
+                }
+            }
             $data['rights'] = $rights;
             $data['proposal'] = MemberIdentityPapersService::primaryProposal(
                 (new UserProfileRepository())->getByUserId($userId) ?? [],
                 (new PersonnelProfileRepository())->getByUserId($userId, $tenantId) ?? [],
                 $data['countries']
             );
+            // Identité officielle et état civil du membre : écarts, aperçu avant/après de l'alignement.
+            $data['civil'] = (new SseMemberCivilIdentityService())->inspect($tenantId, $userId);
             $data['maps'] = self::maps();
             $data['base'] = self::baseUrl($userId, $sse);
-            // Couverture née en jeu : vérité de jeu, habilitation Confidentiel seulement.
+            // Couverture née en jeu : vérité de jeu, habilitation Secret (S) seulement.
             $data['game_covers'] = [];
             if ($rights['truth']) {
                 try {
                     $data['game_covers'] = (new \App\Services\Sse\SseIdGameCoverService())->forUser($tenantId, $userId);
                 } catch (\Throwable $e) {
                     error_log('Fiche membre : couvertures du jeu indisponibles : ' . $e->getMessage());
+                }
+            }
+            $data['sync'] = self::syncFor($tenantId, $userId, $data, $rights['truth']);
+            // Télécharger la couverture (fichier importé hors ligne par Ma couverture) : le membre lui-même, ou un
+            // responsable qui gère les papiers. Le bureau SSE (« Papiers des membres ») a déjà son propre panneau.
+            $data['cover'] = null;
+            $viewer = (int) Session::get('user_id');
+            if (!$sse && ($viewer === $userId || $rights['manage'])) {
+                try {
+                    $self = $viewer === $userId;
+                    $data['cover'] = [
+                        'panel' => (new \App\Services\Sse\SseCoverExportService())->panel($tenantId, $userId, !$self, $self),
+                        'post' => effectifs_workspace_url('membres/' . $userId . '/papiers/couverture'),
+                        'download' => effectifs_workspace_url('membres/' . $userId . '/papiers/couverture'),
+                        'self' => $self,
+                        'has_primary' => array_filter($data['identities'] ?? [], static fn (array $i): bool => !empty($i['is_primary'])) !== [],
+                    ];
+                } catch (\Throwable $e) {
+                    error_log('Fiche membre : couvertures générées indisponibles : ' . $e->getMessage());
                 }
             }
 
@@ -122,6 +160,99 @@ final class MemberIdentityPapersController
 
             return null;
         }
+    }
+
+    /**
+     * Transmission en jeu (état par identité et par papier), différence avec le jeu et historique des valeurs écartées.
+     * Indisponible (étape 4250 pas encore passée) : diagnostic seul.
+     *
+     * @param array<string, mixed> $section
+     * @return array{diag: array<string, mixed>, reports: list<array<string, mixed>>, history: list<array<string, mixed>>}
+     */
+    public static function syncFor(int $tenantId, int $userId, array $section, bool $truth): array
+    {
+        $diag = MemberIdentitySyncService::diagnose($section, (new SseIdCountryRepository())->listForTenant($tenantId, false));
+        $reports = [];
+        $history = [];
+        try {
+            // État réel : ce que le téléphone du joueur a remonté de sa dernière mission (origine, livraison du paquet).
+            $diag = MemberIdentitySyncService::withDelivery(
+                $diag,
+                MemberIdentitySyncService::delivery((new \App\Services\Sse\SseIdGameCoverService())->forUser($tenantId, $userId), $truth),
+                $section['documents'] ?? []
+            );
+        } catch (\Throwable $e) {
+            error_log('Fiche membre : état réel en jeu indisponible : ' . $e->getMessage());
+            $diag['delivery'] = MemberIdentitySyncService::delivery([], $truth);
+        }
+        try {
+            $sync = new MemberIdentitySyncService();
+            $reports = $sync->gameReports($tenantId, $userId, $section['identities'], $truth);
+            $history = $sync->historyFor($tenantId, $userId, $section['identities']);
+        } catch (\Throwable $e) {
+            error_log('Fiche membre : différence avec le jeu indisponible : ' . $e->getMessage());
+        }
+
+        return ['diag' => $diag, 'reports' => $reports, 'history' => $history];
+    }
+
+    /** « Différence avec le jeu » : reprise champ par champ, ou « Garder les deux ». */
+    public function syncResolve(Request $request, array $params = []): Response
+    {
+        $ctx = $this->guard($request, $params);
+        if ($ctx instanceof Response) {
+            return $ctx;
+        }
+        [$tenantId, $userId, $rights] = $ctx;
+        $raw = $request->input('choice', []);
+        $choices = [];
+        if (is_array($raw)) {
+            foreach ($raw as $field => $choice) {
+                if (is_string($field) && isset(MemberIdentitySyncService::FIELDS[$field]) && in_array($choice, ['athena', 'game'], true)) {
+                    $choices[$field] = $choice;
+                }
+            }
+        }
+        $res = (new MemberIdentitySyncService())->resolve(
+            $tenantId,
+            $userId,
+            (int) $request->input('game_cover_id', 0),
+            $choices,
+            $request->inputString('keep_both') === '1',
+            $rights['truth'],
+            $this->actorId()
+        );
+        Session::flash($res['ok'] ? 'success' : 'error', $res['message']);
+
+        return Response::redirect($this->back($userId) . '-synchro');
+    }
+
+    /** Historique : remettre une valeur écartée. */
+    public function syncRestore(Request $request, array $params = []): Response
+    {
+        $ctx = $this->guard($request, $params);
+        if ($ctx instanceof Response) {
+            return $ctx;
+        }
+        [$tenantId, $userId, $rights] = $ctx;
+        $res = (new MemberIdentitySyncService())->restore($tenantId, $userId, (int) ($params['hid'] ?? 0), $rights['truth'], $this->actorId());
+        Session::flash($res['ok'] ? 'success' : 'error', $res['message']);
+
+        return Response::redirect($this->back($userId) . '-synchro');
+    }
+
+    /** « Envoyer la version Athena vers le jeu » : kit par défaut composé des papiers valables de l'identité. */
+    public function syncSend(Request $request, array $params = []): Response
+    {
+        $ctx = $this->guard($request, $params);
+        if ($ctx instanceof Response) {
+            return $ctx;
+        }
+        [$tenantId, $userId, $rights] = $ctx;
+        $res = (new MemberIdentitySyncService())->sendToGame($tenantId, $userId, (int) $request->input('identity_id', 0), $rights['truth'], $this->actorId());
+        Session::flash($res['ok'] ? 'success' : 'error', $res['message']);
+
+        return Response::redirect($this->back($userId) . '-synchro');
     }
 
     public function savePrimary(Request $request, array $params = []): Response
@@ -135,6 +266,63 @@ final class MemberIdentityPapersController
         Session::flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'Identité principale enregistrée.' : (string) $res['error']);
 
         return Response::redirect($this->back($userId));
+    }
+
+    /**
+     * « Aligner sur l'état civil » : l'identité officielle du membre reprend son état civil (aperçu avant/après et confirmation dans la
+     * fiche). L'identité vue à l'écran est renvoyée (identity_id) : si elle a changé entre-temps, rien n'est fait. Aucune identité
+     * n'est désignée par la requête : seule l'identité officielle de CE membre de CETTE communauté peut être modifiée.
+     */
+    public function civilAlign(Request $request, array $params = []): Response
+    {
+        $ctx = $this->guard($request, $params);
+        if ($ctx instanceof Response) {
+            return $ctx;
+        }
+        [$tenantId, $userId] = $ctx;
+        $res = (new SseMemberCivilIdentityService())->align($tenantId, $userId, $this->actorId(), 'manual', (int) $request->input('identity_id', 0) ?: null, true);
+        Session::flash($res['ok'] ? 'success' : 'error', $res['message']);
+
+        return Response::redirect($this->civilBack($request, $userId));
+    }
+
+    /** « Nom volontairement différent » : l'identité n'est plus alignée (poser ou retirer le réglage). */
+    public function civilOverride(Request $request, array $params = []): Response
+    {
+        $ctx = $this->guard($request, $params);
+        if ($ctx instanceof Response) {
+            return $ctx;
+        }
+        [$tenantId, $userId] = $ctx;
+        $res = (new SseMemberCivilIdentityService())->setOverride($tenantId, $userId, (int) $request->input('identity_id', 0), $request->inputString('on') === '1', $this->actorId());
+        Session::flash($res['ok'] ? 'success' : 'error', $res['message']);
+
+        return Response::redirect($this->civilBack($request, $userId));
+    }
+
+    /** « Mon identité officielle » (Mes papiers) : le membre aligne sa propre identité officielle sur son état civil. Rien d'autre que la sienne. */
+    public function alignMine(Request $request, array $params = []): Response
+    {
+        $userId = (int) Session::get('user_id');
+        $tenantId = (int) Session::get('tenant_id');
+        if ($userId < 1 || $tenantId < 1) {
+            return Response::redirect(url('login'));
+        }
+        if (!Csrf::validate((string) $request->input('_csrf_token', ''))) {
+            Session::flash('error', 'Session expirée. Réessayez.');
+
+            return Response::redirect(jnet_moi_url('mes-papiers'));
+        }
+        $res = (new SseMemberCivilIdentityService())->align($tenantId, $userId, $userId, 'manual', (int) $request->input('identity_id', 0) ?: null, false);
+        Session::flash($res['ok'] ? 'success' : 'error', $res['message']);
+
+        return Response::redirect(jnet_moi_url('mes-papiers'));
+    }
+
+    /** Retour après un alignement : la liste des papiers du registre si la demande en vient, sinon la fiche papiers du membre. */
+    private function civilBack(Request $request, int $userId): string
+    {
+        return $this->sse && $request->inputString('back') === 'documents' ? url('atak/sse/papiers') : $this->back($userId);
     }
 
     public function createAlias(Request $request, array $params = []): Response
@@ -156,6 +344,39 @@ final class MemberIdentityPapersController
         }
         $res = $this->papers->createAlias($tenantId, $userId, $input, $rights['truth'], $this->actorId());
         Session::flash($res['ok'] ? 'success' : 'error', $res['ok'] ? 'Identité d’emprunt créée. Ajoutez-lui un papier.' : (string) $res['error']);
+
+        return Response::redirect($this->back($userId));
+    }
+
+    /**
+     * Photo d'identité d'une identité du membre (principale ou d'emprunt) : imprimée sur ses papiers d'Athena.
+     * Même traitement que l'atelier des papiers (SseIdImageService : type vérifié, recadrée, métadonnées retirées).
+     */
+    public function identityPhoto(Request $request, array $params = []): Response
+    {
+        $ctx = $this->guard($request, $params);
+        if ($ctx instanceof Response) {
+            return $ctx;
+        }
+        [$tenantId, $userId, $rights] = $ctx;
+        $identity = $this->papers->ownedIdentity($tenantId, $userId, (int) ($params['identityId'] ?? 0), $rights['truth']);
+        if ($identity === null) {
+            Session::flash('error', 'Identité introuvable.');
+
+            return Response::redirect($this->back($userId));
+        }
+        $remove = $request->inputString('photo_remove') === '1';
+        $photo = (new \App\Services\Sse\SseIdImageService())->storeUpload($_FILES['photo'] ?? null, 'photo', $tenantId);
+        if (!$photo['ok'] && !(!empty($photo['none']) && $remove)) {
+            Session::flash('error', !empty($photo['none']) ? 'Choisissez une photo à envoyer.' : 'Photo : ' . ($photo['error'] ?? 'image refusée.'));
+
+            return Response::redirect($this->back($userId));
+        }
+        (new \App\Repositories\SseIdentityRepository())->setImages((int) $identity['id'], $tenantId, ['photo_path' => $photo['path'] ?? null]);
+        \App\Services\Sse\SseIdMassGeneratorService::audit($tenantId, $this->actorId(), 'id_member.photo', 'sse_identity', (int) $identity['id'], ['member_user_id' => $userId, 'removed' => !isset($photo['path'])]);
+        Session::flash('success', isset($photo['path'])
+            ? 'Photo d’identité enregistrée : elle apparaît sur les papiers de cette identité.'
+            : 'Photo d’identité retirée.');
 
         return Response::redirect($this->back($userId));
     }
@@ -222,7 +443,7 @@ final class MemberIdentityPapersController
             'boSkipPageHead' => false,
             'boPageTitle' => ($doc !== null ? 'Modifier le papier' : 'Nouveau papier') . ' — ' . $name,
             'boPageKicker' => 'EFFECTIFS · IDENTITÉ & PAPIERS',
-            'boPageSubtitle' => 'Papier fictif pour le jeu, marqué SIMULATION. Il ne part en jeu qu’une fois émis.',
+            'boPageSubtitle' => 'Il ne part en jeu qu’une fois émis.',
             'backOfficePageCss' => ['sse-papers.css', 'back-office-member-papers.css'],
             'member' => $member,
             'memberId' => $userId,
@@ -310,7 +531,7 @@ final class MemberIdentityPapersController
         return Response::redirect($this->back($userId) . '-kit');
     }
 
-    /** « Ma situation › Mes papiers » : lecture seule de ses propres papiers. */
+    /** « Mes papiers » (JNET, /jnet/moi/mes-papiers) : lecture seule de ses propres papiers. */
     public function mine(Request $request, array $params = []): Response
     {
         $userId = (int) Session::get('user_id');
@@ -341,6 +562,14 @@ final class MemberIdentityPapersController
             error_log('Mes papiers : couvertures du jeu indisponibles : ' . $e->getMessage());
         }
 
+        $civil = null;
+        try {
+            // « Mon identité officielle » : suit-elle mon état civil ?
+            $civil = (new SseMemberCivilIdentityService())->inspect($tenantId, $userId);
+        } catch (\Throwable $e) {
+            error_log('Mes papiers : identité officielle indisponible : ' . $e->getMessage());
+        }
+
         $coverPanel = null;
         try {
             $coverPanel = (new \App\Services\Sse\SseCoverExportService())->panel($tenantId, $userId, false, true);
@@ -348,22 +577,19 @@ final class MemberIdentityPapersController
             error_log('Mes papiers : couvertures générées indisponibles : ' . $e->getMessage());
         }
 
-        return Response::view('layout.main', [
+        return JnetMemberShell::view($request, [
             'title' => 'Mes papiers',
             'content' => 'admin.member_situation.mes_papiers',
-            'isBackOfficeShell' => true,
-            'boPageGroup' => 'Opérateur',
-            'boSkipPageHead' => false,
             'boPageTitle' => 'Mes papiers',
-            'boPageKicker' => 'OPÉRATEUR · MES PAPIERS',
             'boPageSubtitle' => 'Les papiers d’identité fictifs que votre personnage porte en mission. Ils sont gérés par les responsables de votre communauté.',
-            'backOfficePageCss' => ['back-office-member-situation.css', 'sse-papers.css', 'back-office-member-papers.css'],
+            'backOfficePageCss' => ['back-office-member-situation.css', 'sse-papers.css', 'back-office-member-papers.css', 'jnet_moi_mes_papiers.css'],
             'papers' => $data,
             'briefs' => $briefs,
             'gameCovers' => $gameCovers,
             'coverStatus' => \App\Services\Sse\SseIdGameCoverService::status($data['steam_linked'], $briefs, $data['kits'], $gameCovers),
             'maps' => self::maps(),
             'coverPanel' => $coverPanel,
+            'civil' => $civil,
         ]);
     }
 

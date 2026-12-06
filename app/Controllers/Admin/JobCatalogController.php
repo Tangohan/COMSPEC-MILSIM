@@ -82,6 +82,11 @@ final class JobCatalogController
             return $denied;
         }
         $lang = JobCatalog::lang(function_exists('locale') ? locale() : 'fr');
+        // Une seule fiche (fenêtre ouverte sur un emploi précis) : réponse courte, sans attendre le catalogue entier.
+        $one = mb_substr(trim((string) $request->queryString('emploi', '')), 0, 120);
+        if ($one !== '') {
+            return Response::json(['ok' => true, 'entry' => JobCatalog::find($one, $lang)])->header('Cache-Control', 'private, no-cache')->header('Vary', 'Cookie');
+        }
         $query = trim((string) $request->queryString('q', ''));
         $filters = [];
         foreach (JobCatalog::FILTERS as $f) {
@@ -101,6 +106,58 @@ final class JobCatalogController
             // Qualifications du référentiel proposées pour relier celles que citent les emplois des catalogues de la communauté.
             'referentiel' => $community['referentiel'],
         ])->header('Cache-Control', 'private, no-cache')->header('Vary', 'Cookie');
+    }
+
+    /**
+     * Détection à la saisie d’un emploi (« Hop hop ! Ça existe dans notre référentiel ») : les emplois du référentiel
+     * proches du nom, de l’abrégé, du code et de l’unité saisis, en tenant compte de la nation lue dans le nom ou l’unité
+     * et du pays de la communauté (JobCatalogMatcher).
+     */
+    public function detect(Request $request, array $params = []): Response
+    {
+        if ($denied = $this->denied()) {
+            return $denied;
+        }
+        $lang = JobCatalog::lang(function_exists('locale') ? locale() : 'fr');
+        $job = [
+            'name' => mb_substr(trim((string) $request->queryString('nom', '')), 0, 120),
+            'abbreviation' => mb_substr(trim((string) $request->queryString('abrege', '')), 0, 16),
+            'code' => mb_substr(trim((string) $request->queryString('code', '')), 0, 40),
+            'unit' => mb_substr(trim((string) $request->queryString('unite', '')), 0, 120),
+            'country' => $this->tenantCountry((int) Session::get('tenant_id')),
+            // Nation jouée choisie dans la suggestion (gardée sur l'appareil) et pays demandé (« Voir dans : … »).
+            'nation' => self::countryParam((string) $request->queryString('nation', '')),
+            'only' => self::countryParam((string) $request->queryString('pays', '')),
+        ];
+        // Pays choisi : la personne cherche dans ce pays, on montre aussi les postes un peu moins proches.
+        $hints = \App\Support\JobCatalog\JobCatalogHints::for($job, $lang, 3, $job['only'] !== '' ? 45 : \App\Support\JobCatalog\JobCatalogMatcher::SUGGEST);
+        $countries = [];
+        foreach (\App\Support\JobCatalog\JobCatalogHints::perCountry($job, $lang) as $alt) {
+            $countries[] = ['country' => $alt['country'], 'country_label' => $alt['country_label'], 'score' => $alt['score'], 'name' => $alt['name'], 'id' => $alt['id']];
+        }
+
+        return Response::json(['ok' => true, 'hints' => $hints, 'countries' => $countries, 'pays' => $job['only'], 'nation' => $job['nation']])
+            ->header('Cache-Control', 'private, no-cache')->header('Vary', 'Cookie');
+    }
+
+    /** Code pays du référentiel (« US », « NATO »), vide si inconnu. */
+    private static function countryParam(string $raw): string
+    {
+        $raw = strtoupper(trim($raw));
+
+        return isset(JobCatalog::COUNTRIES[$raw]) ? $raw : '';
+    }
+
+    /** Pays de la communauté (code ISO à deux lettres), vide s’il n’est pas renseigné. */
+    public function tenantCountry(int $tenantId): string
+    {
+        try {
+            $tenant = $this->tenants()->findById($tenantId);
+        } catch (\Throwable) {
+            return '';
+        }
+
+        return is_array($tenant) ? strtoupper(trim((string) ($tenant['country_code'] ?? ''))) : '';
     }
 
     /**

@@ -20,7 +20,7 @@ private _pos = if (isNull _subj) then { _rec getOrDefault ["pos", getPosASL play
 private _grid = [_pos, 8] call comspec_atak_native_fnc_gridRef;
 private _cfgName = { params ["_cls", ["_root", "CfgWeapons"]]; if (_cls isEqualTo "") exitWith { "" }; getText (configFile >> _root >> _cls >> "displayName") };
 private _who = format ["%1 %2", toUpper (_d getOrDefault ["last", ""]), _d getOrDefault ["first", ""]];
-private _type = (["Carte d'identité", "Passeport", "Permis de conduire", "Carte militaire"] select ((["id_card", "passport", "driving_license", "military_id"] find (_d getOrDefault ["type", ""])) max 0)) call comspec_sse_fnc_tr;
+private _type = ["label", _d getOrDefault ["type", ""]] call comspec_sse_fnc_idDocTypes;
 private _paper = format ["%1 %2 n° %3", _type, _d getOrDefault ["country", ""], _d getOrDefault ["number", ""]];
 private _verdict = toUpper (_rec getOrDefault ["verdict", "ras"]);
 // Tenue et armes vues sur la personne (rien d'autre que ce qu'on voit).
@@ -33,7 +33,7 @@ if (!isNull _subj) then {
 // Ce qu'il a fait au contrôle (dernière réponse reçue de cette personne).
 private _last = missionNamespace getVariable ["comspec_sse_idLastAnswer", []];
 private _attitude = if ((count _last) >= 3 && {(_last select 0) isEqualTo _subj} && {!isNull _subj}) then { _last select 2 } else { "" };
-private _activity = format [("Contrôle d'identité, verdict %1" call comspec_sse_fnc_tr), _verdict] + (["", " · " + (_attitude call comspec_sse_fnc_tr)] select (_attitude isNotEqualTo ""));
+private _activity = format [("Vérification d'identité, verdict %1" call comspec_sse_fnc_tr), _verdict] + (["", " · " + (_attitude call comspec_sse_fnc_tr)] select (_attitude isNotEqualTo ""));
 
 if (_kind isEqualTo "SALUTE") exitWith {
     private _dr = uiNamespace getVariable ["COMSPEC_ATAK_SaluteDraft", createHashMap];
@@ -45,7 +45,7 @@ if (_kind isEqualTo "SALUTE") exitWith {
     _dr set ["sE", format [("%1 · papiers : %2" call comspec_sse_fnc_tr), [(_arms joinString ", "), "aucune arme visible" call comspec_sse_fnc_tr] select (_arms isEqualTo []), _paper]];
     uiNamespace setVariable ["COMSPEC_ATAK_SaluteDraft", _dr];
     ["INFO", ("SALUTE pré-rempli avec le contrôle : relisez puis envoyez" call comspec_sse_fnc_tr), 3, 20, "SALUTE"] call comspec_atak_native_fnc_notify;
-    [{ ["SALUTE"] call comspec_atak_native_fnc_navigate; }] call CBA_fnc_execNextFrame;
+    ["SALUTE"] call comspec_sse_fnc_openApp;
     true
 };
 
@@ -63,7 +63,7 @@ private _vals = createHashMapFromArray [
     ["grid", _grid],
     ["time", _dtg],
     ["action", ["SURVEILLANCE", "SIGNALÉ"] select (_verdict in ["FAUX", "INCONNU", "VOLE", "REVOQUE", "SIGNALE", "RECHERCHE", "HVT"])],
-    ["remarks", (format ["Contrôle d'identité : %1, %2. Verdict %3.%4%5%6", _who, _paper, _verdict,
+    ["remarks", (format ["Vérification d'identité : %1, %2. Verdict %3.%4%5%6", _who, _paper, _verdict,
         ["", format [" %1.", _attitude]] select (_attitude isNotEqualTo ""),
         ["", format [" Tenue : %1.", _dress joinString ", "]] select (_dress isNotEqualTo []),
         ["", format [" Armes : %1.", _arms joinString ", "]] select (_arms isNotEqualTo [])]) select [0, 480]]
@@ -72,15 +72,12 @@ private _vals = createHashMapFromArray [
 // ATAK 3.0.2 et plus : entrée publique du SPOTREP pré-rempli, lue une fois à l'ouverture de l'app Comptes rendus.
 if ([3, 0, 2] call comspec_sse_fnc_idAtakAtLeast) exitWith {
     uiNamespace setVariable ["COMSPEC_ATAK_SpotrepDraft", _vals];
-    [{ ["REPORTS"] call comspec_atak_native_fnc_navigate; }] call CBA_fnc_execNextFrame;
+    ["REPORTS"] call comspec_sse_fnc_openApp;
     true
 };
 // ATAK 3.0.1 : brouillon SPOTREP de l'app, puis fiche ouverte.
 private _drafts = missionNamespace getVariable ["COMSPEC_ATAK_RepDrafts", createHashMap];
 _drafts set ["SPOTREP", [_vals, [dayTime, "HH:MM"] call BIS_fnc_timeToString, createHashMap]];
 missionNamespace setVariable ["COMSPEC_ATAK_RepDrafts", _drafts];
-[{
-    ["REPORTS"] call comspec_atak_native_fnc_navigate;
-    [{ ["type", "SPOTREP"] call comspec_atak_native_fnc_reportAction; }] call CBA_fnc_execNextFrame;
-}] call CBA_fnc_execNextFrame;
+["REPORTS", createHashMap, {}, { [{ ["type", "SPOTREP"] call comspec_atak_native_fnc_reportAction; }] call CBA_fnc_execNextFrame; }] call comspec_sse_fnc_openApp;
 true

@@ -153,13 +153,15 @@
       .then(function (data) {
         paint((data && data.persons) || []);
       })
-      .catch(function () {});
+      .catch(function (err) { if (window.SseNotify) { SseNotify.failure(err); } });
   }
 
   function start() {
     if (timer) return;
     refresh();
-    timer = window.setInterval(refresh, POLL_MS);
+    // Onglet caché : aucune requête, une lecture au retour.
+    timer = window.setInterval(function () { if (!document.hidden) refresh(); }, POLL_MS);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
   }
 
   function bind() {

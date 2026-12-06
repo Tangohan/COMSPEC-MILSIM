@@ -24,7 +24,7 @@ $custodyLabels = [
     'MARKED' => 'Marqué',
     'COLLECTED' => 'Collecté',
     'PACKAGED' => 'Conditionné',
-    'SEALED' => 'Scellé',
+    'SEALED' => 'Sous chaîne de possession',
     'TRANSFERRED' => 'Transmis',
     'EXPLOITED' => 'Exploité',
 ];
@@ -48,17 +48,9 @@ foreach ($rooms as $r) {
     $roomLabels[(int) ($r['id'] ?? 0)] = (string) ($r['label'] ?? '');
 }
 ?>
-<div class="breadcrumb">
-    Athena / SSE /
-    <a class="link" href="<?= $h(url('atak/sse/sites')) ?>">Sites</a> /
-    <strong><?= $h($site['reference_code'] ?? '') ?></strong>
-</div>
 
 <div class="page-heading">
     <div>
-        <div class="page-heading-overline">
-            Exploitation // <?= $h($site['site_type_label'] ?? '') ?>
-        </div>
         <h1><?= $h($site['name'] ?? '') ?></h1>
         <p>
             <?= $h($site['reference_code'] ?? '') ?>
@@ -79,6 +71,9 @@ foreach ($rooms as $r) {
         <?php endif; ?>
     </div>
 </div>
+
+<?php \App\Services\Sse\Links\SseLinksWidget::render('site', (int) ($site['id'] ?? 0)); ?>
+<?php \App\Services\Sse\Attach\SseAttachWindow::section('site', (int) ($site['id'] ?? 0)); ?>
 
 <div class="metrics-grid">
     <div class="metric">
@@ -158,7 +153,7 @@ foreach ($rooms as $r) {
             <span class="panel-index">03.03</span>
             Saisies versées
         </div>
-        <div class="panel-meta">Procès-verbal de saisie</div>
+        <div class="panel-meta">Rapport de collecte</div>
     </div>
 
     <?php if ($seizures === []): ?>
@@ -198,7 +193,7 @@ foreach ($rooms as $r) {
                                 <span class="record-sub"><?= $h($s['notes']) ?></span>
                             <?php endif; ?>
                             <?php if (!empty($s['seal_code'])): ?>
-                                <span class="record-sub">Scellé <?= $h($s['seal_code']) ?></span>
+                                <span class="record-sub">Étiquette <?= $h($s['seal_code']) ?></span>
                             <?php endif; ?>
                         </td>
                         <td class="record-id">×<?= (int) ($s['quantity'] ?? 1) ?></td>

@@ -57,6 +57,13 @@ $cursusUrl = url('back-office/referentiels/qualifications/cursus-pilote');
 $logbookUrl = static fn (int $uid): string => url('back-office/referentiels/qualifications/cursus-pilote/carnet/' . $uid);
 $retour = 'back-office/espace-aerien' . ($aeroView !== 'ligne' ? '?vue=' . $aeroView : '');
 $queue = $aero['queue'] ?? [];
+// Vue Pilotes : un palier en attente se valide depuis la carte du pilote (même proposition que la file « À valider »).
+$queueByPilot = [];
+foreach ($queue as $it) {
+    if ($it['kind'] === 'rule') {
+        $queueByPilot[(int) $it['user_id'] . '|' . (string) $it['code']] = $it;
+    }
+}
 $counts = $aero['log_counts'] ?? [];
 
 $aeroTab = $aeroView;
@@ -164,6 +171,31 @@ $aeroTabCounts = ['ligne' => count($queue), 'carnet' => (int) ($counts['declared
                 </div>
                 <?php endforeach; ?>
             </div>
+            <?php $adjourned = $aero['adjourned'] ?? []; if ($adjourned !== []): ?>
+            <div class="aero-phd"><div><h3>Ajournés</h3><small>Un ajournement par erreur peut être annulé.</small></div><span class="aero-stt"><?= count($adjourned) ?></span></div>
+            <div class="aero-q">
+                <?php foreach ($adjourned as $it): $uid = (int) $it['user_id']; $who = $name($uid); ?>
+                <div class="aero-qi">
+                    <div class="aero-qi__top">
+                        <?= $avatar($uid, $who) ?>
+                        <span><b><?= $h($who) ?> · <?= $h((string) $it['code']) ?></b><small><?= $h((string) $it['rule']['definition_name']) ?></small></span><span class="aero-qi__kind">Ajourné</span>
+                    </div>
+                    <?php if ($it['mine']): ?>
+                    <small class="aero-hint">Votre propre ajournement : un autre instructeur doit l’annuler.</small>
+                    <?php elseif (!$it['can']): ?>
+                    <small class="aero-hint">Réservé aux instructeurs de la filière.</small>
+                    <?php elseif ($allowed): ?>
+                    <div class="aero-qi__acts">
+                        <form method="post" action="<?= $h(url('back-office/referentiels/qualifications/cursus-pilote/propositions/' . (int) $it['item']['award_id'] . '/annuler')) ?>" data-ui-confirm="1" data-ui-confirm-title="Annuler l’ajournement ?" data-ui-confirm-body="Le palier repart en attente de la décision d’un instructeur.">
+                            <?= \App\Core\Csrf::field() ?><input type="hidden" name="retour" value="<?= $h($retour) ?>">
+                            <button type="submit" class="aero-btn sm">Annuler l’ajournement</button>
+                        </form>
+                    </div>
+                    <?php endif; ?>
+                </div>
+                <?php endforeach; ?>
+            </div>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -261,6 +293,25 @@ $aeroTabCounts = ['ligne' => count($queue), 'carnet' => (int) ($counts['declared
                     <?php else: ?><span>Vers <b><?= $h((string) $nx['code']) ?></b> · <?= $h($fh((float) $nx['hours'])) ?> / <?= $h($fh((float) $nx['target'])) ?></span><span><?= (int) $nx['pct'] ?> %</span>
                     <?php endif; ?>
                 </div>
+                <?php if ($nx !== null && ($nx['state'] === Eng::PENDING || $nx['state'] === Eng::ELIGIBLE)):
+                    $qi = $queueByPilot[$uid . '|' . (string) $nx['code']] ?? null;
+                    ?>
+                <div class="aero-qi__acts aero-pval">
+                    <?php if ($qi === null): ?>
+                    <small class="aero-hint">Proposition créée au prochain relevé du mod, puis à valider ici ou dans <a href="<?= $h(url('back-office/espace-aerien')) ?>">Ligne de vol › À valider</a>.</small>
+                    <?php elseif ($qi['mine']): ?>
+                    <small class="aero-hint">Votre propre proposition : un autre instructeur doit la traiter.</small>
+                    <?php elseif (!$qi['can']): ?>
+                    <small class="aero-hint">Validation réservée aux instructeurs de la filière.</small>
+                    <?php elseif ($allowed): ?>
+                    <form method="post" action="<?= $h(url('back-office/referentiels/qualifications/cursus-pilote/propositions/' . (int) $qi['item']['award_id'])) ?>">
+                        <?= \App\Core\Csrf::field() ?><input type="hidden" name="retour" value="<?= $h($retour) ?>">
+                        <button type="submit" name="decision" value="valider" class="aero-btn sm pri">Valider <?= $h((string) $nx['code']) ?> après vol d’évaluation</button>
+                        <button type="submit" name="decision" value="ajourner" class="aero-btn sm">Ajourner</button>
+                    </form>
+                    <?php endif; ?>
+                </div>
+                <?php endif; ?>
                 <?php else: ?>
                 <div class="aero-nx"><span>Appareil hors cursus</span></div>
                 <?php endif; ?>
@@ -277,7 +328,7 @@ $aeroTabCounts = ['ligne' => count($queue), 'carnet' => (int) ($counts['declared
         ?>
     <div class="aero-ph">
         <div><span class="aero-k">Heures contresignées</span><h2>Carnet de vol</h2><p>La durée est relevée par le mod. Le pilote déclare ses heures de nuit, aux instruments ou en patrouille ; un instructeur de la filière les contresigne avant qu’elles comptent.</p></div>
-        <a class="aero-btn dark" href="<?= $h(url('back-office/ma-situation/carnet-de-vol')) ?>">Noter un vol</a>
+        <a class="aero-btn dark" href="<?= $h(jnet_moi_url('carnet-de-vol')) ?>">Noter un vol</a>
     </div>
     <div class="aero-bar">
         <div class="aero-seg" role="group" aria-label="Statut">

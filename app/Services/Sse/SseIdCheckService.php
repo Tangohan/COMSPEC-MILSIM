@@ -38,6 +38,33 @@ final class SseIdCheckService
         return preg_match('/^[A-Za-z0-9_.:\-]{4,80}$/', $key) === 1;
     }
 
+    /**
+     * Date de délivrance remontée par le terminal (AAAA-MM-JJ, JJ.MM.AAAA ou JJ/MM/AAAA) ramenée à AAAA-MM-JJ ; chaîne vide si elle
+     * n'est pas une date réelle.
+     */
+    public static function paperDate(mixed $v): string
+    {
+        $t = is_scalar($v) ? trim((string) $v) : '';
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T].*)?$/', $t, $m) === 1) {
+            [$y, $mo, $d] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+        } elseif (preg_match('/^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})$/', $t, $m) === 1) {
+            [$d, $mo, $y] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+        } else {
+            return '';
+        }
+
+        return $y >= 1900 && $y <= 2200 && checkdate($mo, $d, $y) ? sprintf('%04d-%02d-%02d', $y, $mo, $d) : '';
+    }
+
+    /** Autorité émettrice remontée : texte d'une ligne, sans caractère de contrôle, 160 caractères au plus. */
+    public static function paperAuthority(mixed $v): string
+    {
+        $t = is_scalar($v) ? (string) $v : '';
+        $t = (string) preg_replace('/\p{Cc}+/u', ' ', $t);
+
+        return mb_substr(trim((string) preg_replace('/\s+/u', ' ', $t)), 0, 160);
+    }
+
     /** Niveau « N0 » à « N4 » ; le mod envoie aussi le numéro seul (0 à 4). */
     public static function levelCode(mixed $level): ?string
     {
@@ -101,14 +128,17 @@ final class SseIdCheckService
 
         // Personne contrôlée.
         $personId = null;
+        $personVia = 'cerbere.link.check_biokey';
         $pid = (int) ($subject['person_id'] ?? 0);
         if ($pid > 0 && $this->persons->findById($pid, $tenantId) !== null) {
             $personId = $pid;
+            $personVia = 'cerbere.link.check_designated';
         }
         $netid = $str($subject['netid'] ?? null, 64);
         if ($personId === null && $netid !== null) {
             $byNet = $this->persons->findLikelyDuplicate($tenantId, $mapId, ['target_unit_netid' => $netid]);
             $personId = is_array($byNet) && (int) ($byNet['id'] ?? 0) > 0 ? (int) $byNet['id'] : null;
+            $personVia = 'cerbere.link.check_netid';
         }
 
         $bioKey = $str($subject['bio_key'] ?? null, 64);
@@ -135,6 +165,15 @@ final class SseIdCheckService
             }
         }
         sort($levels);
+        // Papier présenté : date de délivrance et autorité émettrice (lues sur le papier par le terminal, facultatives). Rangées sous
+        // « paper » dans les résultats (pas un niveau de contrôle) : aucune colonne, aucune migration.
+        $paper = array_filter([
+            'issued' => self::paperDate($document['issued'] ?? null),
+            'authority' => self::paperAuthority($document['authority'] ?? null),
+        ], static fn (string $v): bool => $v !== '');
+        if ($paper !== []) {
+            $results['paper'] = $paper;
+        }
         $resultsJson = json_encode($results, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR);
         if (!is_string($resultsJson) || strlen($resultsJson) > self::MAX_RESULTS_BYTES) {
             $resultsJson = '{}';
@@ -173,9 +212,48 @@ final class SseIdCheckService
             'case_ref' => $str($body['case'] ?? null, 64),
         ]);
         if (!$stored['duplicate']) {
+            $this->traceLinks($tenantId, (int) $stored['id'], (int) ($doc['id'] ?? 0), $documentIdentity, $link, $personId, $personVia);
             $this->matches->remember($tenantId, $mapId, $bioKey, $link['person_id'], $documentIdentity, $subjectSteam);
+            // Identité sous avis de recherche actif : détection système (sans effet sur le contrôle ni sur l'identité).
+            $seek = ($results['N4']['source'] ?? '') === 'seek';
+            SseWantedDetectionService::tryReport($tenantId, $link['identity_id'], $seek ? 'seek' : 'id_check', [
+                'source' => 'game',
+                'source_ref' => (string) $stored['ref'],
+                'place' => ($grid = $str($body['grid'] ?? null, 32)) !== null ? 'Grille ' . $grid : null,
+                'operator_label' => $str($controller['callsign'] ?? null, 80),
+            ]);
         }
 
         return $stored;
+    }
+
+    /**
+     * Trace du pourquoi du rattachement (Cerbère-Liaison) : le papier présenté, l'identité et la personne auxquels le contrôle a été
+     * rattaché tout seul, et par quel moyen. Absorbée en cas d'erreur : le contrôle du terrain ne dépend jamais de sa trace.
+     *
+     * @param array{person_id: ?int, identity_id: ?int} $link
+     */
+    private function traceLinks(int $tenantId, int $checkId, int $documentId, ?int $documentIdentity, array $link, ?int $designatedPerson, string $personVia): void
+    {
+        if ($checkId < 1) {
+            return;
+        }
+        if ($documentId > 0) {
+            SseProvenance::cerbere($tenantId, ['check', $checkId], ['paper', $documentId], 'checked', 'cerbere.link.check_document');
+        }
+        if ($link['identity_id'] !== null) {
+            SseProvenance::cerbere($tenantId, ['check', $checkId], ['identity', (int) $link['identity_id']], 'identified_as', $documentIdentity !== null ? 'cerbere.link.check_document' : 'cerbere.link.check_biokey');
+        }
+        if ($link['person_id'] !== null) {
+            SseProvenance::cerbere($tenantId, ['check', $checkId], ['person', (int) $link['person_id']], 'identified_as', $designatedPerson !== null && $designatedPerson === (int) $link['person_id'] ? $personVia : 'cerbere.link.check_biokey');
+        }
+    }
+
+    /** Identité à laquelle le contrôle a été rattaché (papier, personne ou clé biométrique), ou null. */
+    public function identityOf(int $tenantId, int $checkId): ?int
+    {
+        $row = $this->checks->find($checkId, $tenantId);
+
+        return $row !== null && (int) ($row['identity_id'] ?? 0) > 0 ? (int) $row['identity_id'] : null;
     }
 }

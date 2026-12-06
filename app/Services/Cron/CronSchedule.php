@@ -18,6 +18,20 @@ final class CronSchedule
 
     public const STUCK_RUNNING_MINUTES = 30;
 
+    /**
+     * Tâches d'envoi de « digests » par e-mail désactivées par défaut (décision de la plateforme, 15/11/2026) :
+     * résumé hebdomadaire RH, brouillons oubliés de la formation, point quotidien des analystes SSE.
+     * Les réactiver : CRON_ENABLED_JOBS=hr_weekly_digest,training_forgotten_docs_digest,sse_analyst_digest dans l'environnement.
+     * En désactiver d'autres : CRON_DISABLED_JOBS=clé1,clé2. Un passage manuel depuis l'administration reste possible.
+     *
+     * @var list<string>
+     */
+    public const DISABLED_BY_DEFAULT = [
+        'hr_weekly_digest',
+        'training_forgotten_docs_digest',
+        'sse_analyst_digest',
+    ];
+
     /** @var array<string, int> */
     private const INTERVALS = [
         'atak_report_routing_escalations' => 5,
@@ -37,6 +51,8 @@ final class CronSchedule
         'moderation_quarantine_expire' => 60,
         'account_deletion_anonymize' => 60,
         'recruitment_retro_reminders' => 360,
+        // Bilan 30 jours attendu depuis 45 jours sans bilan : « néant » validé par Athena, au plus 100 dossiers par passage.
+        'recruitment_retro_auto_close' => 60,
         'hr_weekly_digest' => 1440,
         'training_forgotten_docs_digest' => 1440,
         'roleplay_bilan_due' => 1440,
@@ -48,8 +64,12 @@ final class CronSchedule
         'sse_analytical_nightly' => 1440,
         'sse_analyst_digest' => 1440,
         'member_integration_daily' => 1440,
+        // Registre des droits : droits échus retirés et inscrits à l'historique (le contrôle d'accès les ignore déjà).
+        'access_register_expiry' => 60,
         'personnel_auto_advancement' => 1440,
         'advancement_seniority' => 1440,
+        // Grades planifiés : un passage tous les quarts d'heure suffit (date et heure choisies par les RH).
+        'member_grade_schedule' => 15,
         // Passage borné à 90 s : le stock de photos se résorbe d'heure en heure.
         'photo_compress' => 60,
         // Fins d'essai fondateur et de formule offerte : e-mail une fois par fin.
@@ -63,10 +83,20 @@ final class CronSchedule
         // Rôles liés Discord : chaque compte relié est renvoyé au plus une fois par 24 h, 50 par passage.
         'discord_linked_roles_sync' => 60,
         // E-mails reportés par le quota quotidien ou mis en file (MAIL_QUEUE).
+        // Données dérivées qui s'écrivaient à l'affichage de pages : matricules, codes d'unité, échelle de grades, terminaux ATAK.
+        'tenant_data_upkeep' => 60,
         'mail_queue' => 5,
+        // Boîte de contact de la plateforme : nouveaux messages IMAP, un passage à chaque tick (rien tant que le mot de passe manque).
+        'contact_mail_sync' => 5,
+        // Fiabilisation des données : ouverture annuelle (si activée), clôture des campagnes échues, rappels J-14, J-3 et jour J.
+        'data_campaign' => 60,
+        // Cycle de 24 h des marqueurs : un quart d'heure après la bascule au plus ; chaque passage est borné (rattrapage progressif).
+        'atak_marker_cycle' => 15,
         // Le récapitulatif vérifie sa propre cadence (Administration > Envois d'e-mails).
         'mail_ops_digest' => 5,
         'athena_heritage_snapshot' => 1440,
+        // Sessions de jeu : rappels en jeu 15 et 5 minutes avant le début (l'app Session les déclenche aussi à la lecture).
+        'roleplay_session_app' => 5,
     ];
 
     public static function intervalMinutes(string $jobKey): int
@@ -77,6 +107,19 @@ final class CronSchedule
     /**
      * @param array<string, mixed>|null $latest
      */
+    /** La tâche est-elle coupée pour les passages planifiés ? (liste par défaut + variables CRON_DISABLED_JOBS / CRON_ENABLED_JOBS) */
+    public static function isDisabled(string $jobKey): bool
+    {
+        $split = static fn (string $v): array => array_values(array_filter(array_map('trim', explode(',', strtolower($v))), static fn (string $x): bool => $x !== ''));
+        $key = strtolower($jobKey);
+        if (in_array($key, $split((string) env('CRON_ENABLED_JOBS', '')), true)) {
+            return false;
+        }
+
+        return in_array($key, self::DISABLED_BY_DEFAULT, true)
+            || in_array($key, $split((string) env('CRON_DISABLED_JOBS', '')), true);
+    }
+
     public static function isDue(string $jobKey, ?array $latest, bool $force = false, ?int $now = null): bool
     {
         if ($force) {

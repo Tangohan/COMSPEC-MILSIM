@@ -213,7 +213,7 @@ final class SseIdOperationRepository
     private function wantedRows(string $where, array $params): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT w.*, i.last_name, i.first_name, i.kind, i.photo_path, i.zone AS identity_zone, i.alias AS identity_alias, i.person_id
+            'SELECT w.*, i.last_name, i.first_name, i.kind, i.photo_path, i.user_id, i.zone AS identity_zone, i.alias AS identity_alias, i.person_id
              FROM sse_id_op_wanted w JOIN sse_identities i ON i.id = w.identity_id AND i.tenant_id = w.tenant_id
              WHERE ' . $where . ' ORDER BY w.id LIMIT 300',
             $params
@@ -253,7 +253,8 @@ final class SseIdOperationRepository
                 'sides' => SseIdWorkshopCatalog::sides((string) ($r['sides'] ?? '')),
                 'zone' => (string) ($r['identity_zone'] ?? ''),
                 'notes' => (string) ($r['notes'] ?? ''),
-                'photo_path' => ($r['photo_path'] ?? null) !== null && $r['photo_path'] !== '' ? (string) $r['photo_path'] : null,
+                // Photo d'un membre : TRÈS SECRET (TS), jamais l'adresse publique (SseMemberImageGate::maskIdentity).
+                'photo_path' => self::screenPhoto($r),
                 'batch_id' => ($r['batch_id'] ?? null) !== null ? (int) $r['batch_id'] : null,
                 'documents' => $docs[(int) $r['identity_id']] ?? [],
             ];
@@ -593,5 +594,24 @@ final class SseIdOperationRepository
             'created_at' => (string) ($row['created_at'] ?? ''),
             'updated_at' => $row['updated_at'] ?? null,
         ];
+    }
+
+    /**
+     * Photo d'une ligne « recherchés » pour l'écran : membre = jamais l'adresse publique (SseMemberImageGate::maskIdentity) ;
+     * fichier de l'espace privé SSE = toujours la route protégée de l'identité, jamais un chemin disque.
+     *
+     * @param array<string, mixed> $r
+     */
+    private static function screenPhoto(array $r): ?string
+    {
+        $tenantId = (int) $r['tenant_id'];
+        $photo = \App\Services\Sse\SseMemberImageGate::forSession()->maskIdentity($tenantId, [
+            'id' => (int) $r['identity_id'], 'tenant_id' => $tenantId, 'user_id' => $r['user_id'] ?? null,
+            'photo_path' => ($r['photo_path'] ?? null) !== null && $r['photo_path'] !== '' ? (string) $r['photo_path'] : null,
+        ])['photo_path'];
+
+        return is_string($photo) && \App\Support\SseImageStorage::isStoredPath($photo)
+            ? \App\Services\Sse\SseMemberImageGate::identityImagePath((int) $r['identity_id'], 'photo')
+            : $photo;
     }
 }

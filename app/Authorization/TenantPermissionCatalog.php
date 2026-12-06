@@ -133,6 +133,7 @@ final class TenantPermissionCatalog
             ['slug' => 'operations.comms.manage', 'module' => 'operations', 'action' => 'manage', 'name' => 'Piloter les communications opérationnelles'],
             ['slug' => 'operations.doctrine.view', 'module' => 'operations', 'action' => 'view', 'name' => 'Consulter la doctrine opérationnelle'],
             ['slug' => 'operations.doctrine.manage', 'module' => 'operations', 'action' => 'manage', 'name' => 'Gérer la doctrine opérationnelle'],
+            ['slug' => 'events.manage', 'module' => 'operations', 'action' => 'manage', 'name' => 'Gérer les présences et les événements'],
         ];
     }
 
@@ -151,14 +152,20 @@ final class TenantPermissionCatalog
             ['slug' => 'atak.mission_cycle.manage', 'module' => 'atak', 'action' => 'manage', 'name' => 'Piloter le cycle de mission ATAK'],
             ['slug' => 'atak.command.alert', 'module' => 'atak', 'action' => 'manage', 'name' => 'Envoyer une alerte plein écran à tous les opérateurs'],
             ['slug' => 'atak.aar.manage', 'module' => 'atak', 'action' => 'manage', 'name' => 'Gérer les comptes rendus post-opération ATAK'],
+            ['slug' => 'atak.toc.use', 'module' => 'atak', 'action' => 'view', 'name' => 'Tenir le poste TOC web et préparer des plans d’opération'],
+            ['slug' => 'atak.toc.manage', 'module' => 'atak', 'action' => 'manage', 'name' => 'Configurer le poste TOC web (envoi des plans en jeu, réglages, modèles de la communauté)'],
+            ['slug' => 'atak.toc.purge', 'module' => 'atak', 'action' => 'delete', 'name' => 'Purger la carte du poste TOC web (suppression en masse par périmètre)'],
+            ['slug' => 'atak.toc.phone', 'module' => 'atak', 'action' => 'manage', 'name' => 'Agir sur les téléphones en jeu depuis le poste TOC web'],
             ['slug' => 'atak.aar.conclude', 'module' => 'atak', 'action' => 'manage', 'name' => 'Écrire la conclusion du commandement des comptes rendus'],
             ['slug' => 'atak.sse.access', 'module' => 'atak', 'action' => 'view', 'name' => 'Accéder au portail de renseignement interpersonnel'],
             ['slug' => 'atak.sse.grant', 'module' => 'atak', 'action' => 'manage', 'name' => 'Délivrer des codes d’accès temporaires au renseignement'],
             ['slug' => 'atak.sse.case.manage', 'module' => 'atak', 'action' => 'manage', 'name' => 'Gérer les dossiers de renseignement interpersonnel'],
             ['slug' => 'atak.sse.export', 'module' => 'atak', 'action' => 'export', 'name' => 'Exporter les dossiers de renseignement (PDF)'],
-            ['slug' => 'atak.sse.clearance.encadrement', 'module' => 'atak', 'action' => 'view', 'name' => 'Lire le renseignement jusqu’au niveau Encadrement'],
-            ['slug' => 'atak.sse.clearance.confidentiel', 'module' => 'atak', 'action' => 'view', 'name' => 'Lire le renseignement jusqu’au niveau Confidentiel'],
-            ['slug' => 'atak.sse.clearance.tres_restreint', 'module' => 'atak', 'action' => 'view', 'name' => 'Lire le renseignement jusqu’au niveau Diffusion très restreinte'],
+            ['slug' => 'atak.sse.files.admin', 'module' => 'atak', 'action' => 'manage', 'name' => 'Gérer les fichiers SSE (fiches, fusion, photos, journal, extractions, réglages)'],
+            ['slug' => 'atak.sse.lore.manage', 'module' => 'atak', 'action' => 'manage', 'name' => 'Préparer le lore des sessions (personnes, connu ou caché, phases, synchronisation avec le jeu)'],
+            ['slug' => 'atak.sse.clearance.encadrement', 'module' => 'atak', 'action' => 'view', 'name' => 'Lire le renseignement jusqu’au niveau Confidentiel (C)'],
+            ['slug' => 'atak.sse.clearance.confidentiel', 'module' => 'atak', 'action' => 'view', 'name' => 'Lire le renseignement jusqu’au niveau Secret (S)'],
+            ['slug' => 'atak.sse.clearance.tres_restreint', 'module' => 'atak', 'action' => 'view', 'name' => 'Lire le renseignement jusqu’au niveau Très secret (TS)'],
         ];
     }
 
@@ -304,6 +311,7 @@ final class TenantPermissionCatalog
             ['slug' => 'training.results.view', 'module' => 'training', 'action' => 'view', 'name' => 'Voir les résultats'],
             ['slug' => 'training.results.export', 'module' => 'training', 'action' => 'export', 'name' => 'Exporter les résultats'],
             ['slug' => 'training.certifications.manage', 'module' => 'training', 'action' => 'manage', 'name' => 'Gérer les certifications'],
+            ['slug' => 'training.publications.manage', 'module' => 'training', 'action' => 'manage', 'name' => 'Publier et retirer des parcours de formation'],
             ['slug' => 'training.prerequisites.manage', 'module' => 'training', 'action' => 'manage', 'name' => 'Gérer les prérequis'],
             ['slug' => 'training.manage', 'module' => 'training', 'action' => 'manage', 'name' => 'Gérer les formations (périmètre étendu)'],
         ];
@@ -324,6 +332,8 @@ final class TenantPermissionCatalog
             ['slug' => 'personnel.grades.manage', 'module' => 'personnel', 'action' => 'manage', 'name' => 'Gérer les grades'],
             ['slug' => 'personnel.assignments.manage', 'module' => 'personnel', 'action' => 'assign', 'name' => 'Gérer affectations / unités'],
             ['slug' => 'personnel.status.manage', 'module' => 'personnel', 'action' => 'manage', 'name' => 'Gérer les statuts'],
+            ['slug' => 'effectifs.suivi.view', 'module' => 'personnel', 'action' => 'view', 'name' => 'Consulter le suivi du dossier des membres'],
+            ['slug' => 'effectifs.suivi.manage', 'module' => 'personnel', 'action' => 'manage', 'name' => 'Modifier le suivi du dossier des membres'],
             ['slug' => 'personnel.badges.manage', 'module' => 'personnel', 'action' => 'manage', 'name' => 'Gérer badges / qualifications'],
             ['slug' => 'personnel.directory.export', 'module' => 'personnel', 'action' => 'export', 'name' => 'Exporter l’annuaire'],
             ['slug' => 'personnel.progression.view', 'module' => 'personnel', 'action' => 'view', 'name' => 'Voir la progression / carrière'],

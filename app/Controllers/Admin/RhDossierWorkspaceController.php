@@ -91,6 +91,9 @@ final class RhDossierWorkspaceController
         if ($request->queryString('vue', '') === 'identite') {
             return $this->identityPapers($request, $tenantId, $papersRights);
         }
+        if (!EffectifsLmsAccess::canViewHrDocuments(Gate::getInstance())) {
+            return $this->denyHrVault(!empty($papersRights['view']));
+        }
         $ready = $this->hrDocuments->tableExists();
         // ?user_id= : coffre d’un seul membre (lien « Pièces du dossier RH » de la fiche).
         $scopeId = (int) $request->query('user_id', 0);
@@ -122,7 +125,7 @@ final class RhDossierWorkspaceController
         return $this->shell('admin.effectifs_workspace.rh_documents', [
             'title' => 'Documents RH',
             'effectifsNav' => 'rh_documents',
-            'backOfficePageCss' => ['effectifs_lms.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'effectifs-documents-rh.css', 'rh-identity-papers.css'],
+            'backOfficePageCss' => ['effectifs_lms.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-bureau.css', 'effectifs-documents-rh.css', 'rh-identity-papers.css'],
             'hrDocuments' => $docs,
             'hrDocumentsCount' => $summary['total'],
             'hrDocumentsSummary' => $summary,
@@ -241,6 +244,9 @@ final class RhDossierWorkspaceController
         if ($denied !== null) {
             return $denied;
         }
+        if (!EffectifsLmsAccess::canViewHrDocuments(Gate::getInstance())) {
+            return $this->denyHrVault(false);
+        }
         $tenantId = (int) Session::get('tenant_id');
         $id = (int) ($params['id'] ?? 0);
         $row = $id > 0 ? $this->hrDocuments->findById($id, $tenantId) : null;
@@ -313,12 +319,17 @@ final class RhDossierWorkspaceController
             $statusFilter = $status;
         }
 
+        $mobilityRows = $this->mobility->tableExists() ? $this->mobility->listForTenant($tenantId, $statusFilter, 80) : [];
+
         return $this->shell('admin.effectifs_workspace.rh_mobility', [
             'title' => 'Mobilité interne',
             'effectifsNav' => 'rh_mobility',
-            'mobilityRequests' => $this->mobility->tableExists()
-                ? $this->mobility->listForTenant($tenantId, $statusFilter, 80)
-                : [],
+            'mobilityRequests' => $mobilityRows,
+            'workflowSummaries' => \App\Services\Workflow\WorkflowHooks::summaries(
+                $tenantId,
+                \App\Services\Workflow\WorkflowEngine::SUBJECT_MOBILITY,
+                $mobilityRows
+            ),
             'mobilityPendingCount' => $this->mobility->tableExists() ? $this->mobility->countPending($tenantId) : 0,
             'mobilityStatusFilter' => $status,
             'mobilityTypeLabels' => PersonnelMobilityRequestRepository::TYPE_LABELS,
@@ -351,17 +362,17 @@ final class RhDossierWorkspaceController
         if (!EffectifsLmsAccess::canManageAssignments($gate) && !EffectifsLmsAccess::canManageStatus($gate)) {
             Session::flash('error', 'Vous n’êtes pas habilité à enregistrer une mobilité.');
 
-            return Response::redirect(effectifs_workspace_url('mobilite'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/mobilite'));
         }
         if (!Csrf::validate((string) $request->input('_csrf_token'))) {
             Session::flash('error', 'Session expirée. Réessayez.');
 
-            return Response::redirect(effectifs_workspace_url('mobilite'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/mobilite'));
         }
         if (!$this->mobility->tableExists()) {
             Session::flash('error', 'Schéma mobilité indisponible. Relancez les migrations.');
 
-            return Response::redirect(effectifs_workspace_url('mobilite'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/mobilite'));
         }
         $tenantId = (int) Session::get('tenant_id');
         $userId = (int) $request->input('user_id');
@@ -399,10 +410,15 @@ final class RhDossierWorkspaceController
         if ($userId < 1 || $this->userRepository->findById($userId, $tenantId) === null) {
             Session::flash('error', 'Membre introuvable.');
 
-            return Response::redirect(effectifs_workspace_url('mobilite'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/mobilite'));
         }
         if (!in_array($type, PersonnelMobilityRequestRepository::TYPES, true)) {
             $type = 'career_wish';
+        }
+        if (in_array($type, PersonnelMobilityRequestRepository::RETIRED_TYPES, true)) {
+            Session::flash('error', 'Un avancement se demande par une demande d’élévation (grade), plus par la mobilité.');
+
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/mobilite'));
         }
         $id = $this->mobility->create(
             $tenantId,
@@ -419,7 +435,7 @@ final class RhDossierWorkspaceController
             ? 'Demande de mobilité enregistrée.'
             : 'Impossible d’enregistrer la demande.');
 
-        return Response::redirect(effectifs_workspace_url('mobilite'));
+        return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/mobilite'));
     }
 
     public function resolveMobility(Request $request, array $params = []): Response
@@ -432,12 +448,12 @@ final class RhDossierWorkspaceController
         if (!EffectifsLmsAccess::canManageAssignments($gate) && !EffectifsLmsAccess::canManageStatus($gate)) {
             Session::flash('error', 'Vous n’êtes pas habilité à traiter une mobilité.');
 
-            return Response::redirect(effectifs_workspace_url('mobilite'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/mobilite'));
         }
         if (!Csrf::validate((string) $request->input('_csrf_token'))) {
             Session::flash('error', 'Session expirée. Réessayez.');
 
-            return Response::redirect(effectifs_workspace_url('mobilite'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/mobilite'));
         }
         $tenantId = (int) Session::get('tenant_id');
         $id = (int) ($params['id'] ?? $request->input('id', 0));
@@ -446,7 +462,7 @@ final class RhDossierWorkspaceController
         if (!in_array($status, ['approved', 'rejected', 'cancelled', 'applied'], true)) {
             Session::flash('error', 'Statut non reconnu.');
 
-            return Response::redirect(effectifs_workspace_url('mobilite'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/mobilite'));
         }
         $ok = $this->mobility->resolve(
             $id,
@@ -455,9 +471,25 @@ final class RhDossierWorkspaceController
             (int) Session::get('user_id'),
             $note !== '' ? mb_substr($note, 0, 500) : null
         );
+        $applyMessage = '';
         if ($ok && $status === 'applied') {
             $row = $this->mobility->findById($id, $tenantId);
             $uid = (int) ($row['user_id'] ?? 0);
+            // Une mutation prise en compte affecte vraiment le membre à l'unité visée (même effet qu'une élévation).
+            $targetUnitId = (int) ($row['target_unit_id'] ?? 0);
+            if ($uid > 0 && $targetUnitId > 0 && in_array((string) ($row['request_type'] ?? ''), ['unit_change', 'assignment'], true)) {
+                try {
+                    $approval = \App\Core\Container::get(\App\Services\Effectifs\ElevationApprovalService::class);
+                    assert($approval instanceof \App\Services\Effectifs\ElevationApprovalService);
+                    $applied = $approval->applyApprovedChanges($tenantId, $uid, ['unit_id' => $targetUnitId], (int) Session::get('user_id'));
+                    $applyMessage = !empty($applied['ok'])
+                        ? ' Le membre est affecté à sa nouvelle unité.'
+                        : ' L’affectation n’a pas pu être faite : ' . (string) ($applied['message'] ?? '') . ' Faites-la depuis sa fiche.';
+                } catch (\Throwable $e) {
+                    error_log('Mobilité #' . $id . ' : affectation impossible : ' . $e->getMessage());
+                    $applyMessage = ' L’affectation n’a pas pu être faite : faites-la depuis sa fiche.';
+                }
+            }
             if ($uid > 0) {
                 $target = trim((string) ($row['target_label'] ?? $row['target_unit_name'] ?? ''));
                 $this->hrPdf->maybeAutoIssue($tenantId, $uid, 'mobility', (int) Session::get('user_id'), [
@@ -467,10 +499,10 @@ final class RhDossierWorkspaceController
             }
         }
         Session::flash($ok ? 'success' : 'error', $ok
-            ? 'Demande de mobilité mise à jour.'
+            ? 'Demande de mobilité mise à jour.' . $applyMessage
             : 'Demande introuvable ou déjà traitée.');
 
-        return Response::redirect(effectifs_workspace_url('mobilite'));
+        return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/mobilite'));
     }
 
     public function succession(Request $request, array $params = []): Response
@@ -588,7 +620,7 @@ final class RhDossierWorkspaceController
     /**
      * Documents RH > « Documents d'identité » : papiers fictifs de COMSPEC Identity, par membre.
      * Le droit de voir la section est celui de l'onglet « Identité & papiers » de la fiche ; couvertures, alias et faux
-     * ne sont lus qu'avec l'habilitation Confidentiel (voir RhIdentityPapersOverview).
+     * ne sont lus qu'avec l'habilitation Secret (S) (voir RhIdentityPapersOverview).
      *
      * @param array{view: bool, manage: bool, truth: bool, cover: bool, sse: bool} $rights
      */
@@ -604,7 +636,7 @@ final class RhDossierWorkspaceController
         return $this->shell('admin.effectifs_workspace.rh_identity_papers', [
             'title' => 'Documents d’identité',
             'effectifsNav' => 'rh_documents',
-            'backOfficePageCss' => ['effectifs_lms.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'rh-identity-papers.css'],
+            'backOfficePageCss' => ['effectifs_lms.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-bureau.css', 'rh-identity-papers.css'],
             'rhIdentityPapers' => $overview,
             'rhIdentityRights' => $rights,
             'rhIdentityQuery' => mb_substr(trim($request->queryString('q', '')), 0, 80),
@@ -666,7 +698,7 @@ final class RhDossierWorkspaceController
         return $this->shell('admin.effectifs_workspace.rh_inbox', [
             'title' => 'À traiter',
             'effectifsNav' => 'rh_inbox',
-            'backOfficePageCss' => ['effectifs_lms.css', 'personnel-dossier.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'back-office-effectifs-roster.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'rh-a-traiter.css'],
+            'backOfficePageCss' => ['effectifs_lms.css', 'personnel-dossier.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'back-office-effectifs-roster.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-bureau.css', 'rh-a-traiter.css'],
             'rhActionInbox' => $inbox,
             'rhInboxActive' => $active,
             'rhInboxActionCount' => (int) ($inbox['total'] ?? 0),
@@ -822,6 +854,14 @@ final class RhDossierWorkspaceController
         return Response::redirect(effectifs_workspace_url('reglages'));
     }
 
+    /** Coffre RH sans droit sur les dossiers : l'onglet identité reste ouvert à qui y a droit, sinon retour au tableau de bord. */
+    private function denyHrVault(bool $identityAllowed): Response
+    {
+        Session::flash('error', 'Le coffre de documents RH est réservé aux responsables des dossiers.');
+
+        return Response::redirect($identityAllowed ? effectifs_workspace_url('documents-rh?vue=identite') : url('dashboard'));
+    }
+
     private function denyUnlessAccess(): ?Response
     {
         if (!(int) Session::get('user_id') || !(int) Session::get('tenant_id')) {
@@ -892,7 +932,7 @@ final class RhDossierWorkspaceController
             'effectifsContent' => $content,
             'isBackOfficeShell' => true,
             'boSkipPageHead' => true,
-            'backOfficePageCss' => ['effectifs_lms.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css'],
+            'backOfficePageCss' => ['effectifs_lms.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-bureau.css'],
             'showPortalFooter' => false,
             'rosterCounts' => [
                 'total' => $this->userRepository->countListForTenant($tenantId, null, null, null, true),

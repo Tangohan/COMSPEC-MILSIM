@@ -29,7 +29,7 @@ $legalActiveSection = $legalActiveSection ?? '';
     $tailwindBaseUrl = $baseUrl;
     require base_path('views/partials/tailwind_cdn_or_build.php');
 ?>
-    <link href="<?= htmlspecialchars($baseUrl, ENT_QUOTES, 'UTF-8') ?>/assets/css/legal-docs.css" rel="stylesheet">
+    <link href="<?= htmlspecialchars(asset_url('assets/css/legal-docs.css'), ENT_QUOTES, 'UTF-8') ?>" rel="stylesheet">
 </head>
 <body class="legal-body">
 
@@ -47,6 +47,7 @@ $legalActiveSection = $legalActiveSection ?? '';
                     <a href="<?= htmlspecialchars(url(''), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(__('common.home'), ENT_QUOTES, 'UTF-8') ?></a>
                     <a href="<?= htmlspecialchars($legalActivePage === 'site' ? '#' : url('legal/site'), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(__('common.legal'), ENT_QUOTES, 'UTF-8') ?></a>
                     <a href="<?= htmlspecialchars($legalActivePage === 'site' ? '#cgu' : url('legal/site') . '#cgu', ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(__('common.cgu_cgv'), ENT_QUOTES, 'UTF-8') ?></a>
+                    <a href="<?= htmlspecialchars(url('code-de-conduite'), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(__('conduct.nav'), ENT_QUOTES, 'UTF-8') ?></a>
                     <a href="<?= htmlspecialchars(url('demande-donnees'), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(__('common.your_rights'), ENT_QUOTES, 'UTF-8') ?></a>
                     <a href="<?= htmlspecialchars(url('login'), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(__('common.login'), ENT_QUOTES, 'UTF-8') ?></a>
                 </nav>
@@ -64,7 +65,7 @@ $legalActiveSection = $legalActiveSection ?? '';
     <?php endif; ?>
     <?php require base_path('views/partials/demo_nda_session_widget.php'); ?>
     <?php if (is_file(base_path('public/assets/js/cookie_consent.js'))): ?>
-    <script defer src="<?= htmlspecialchars($baseUrl, ENT_QUOTES, 'UTF-8') ?>/assets/js/cookie_consent.js"></script>
+    <script defer src="<?= htmlspecialchars(asset_url('assets/js/cookie_consent.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
     <?php endif; ?>
     <script>
     (function () {

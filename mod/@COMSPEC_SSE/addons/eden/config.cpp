@@ -21,6 +21,9 @@ class CfgFunctions {
             class edenWriteField {};
             class edenInitEntity {};
             class edenAiProfiles {};
+            class edenCatalogue {};
+            class edenDocTypes {};
+            class edenCountries {};
             class domexGetNode {};
             class domexApplyObject {};
         };
@@ -55,6 +58,40 @@ class Cfg3DEN {
             attributeSave = "['save', _this controlsGroupCtrl 100] call comspec_sse_fnc_edenAiProfiles";
             class Controls: Controls { class Title: Title {}; class Value: Value {}; };
         };
+        // Listes du site de la communauté (catalogue SSE, comspec_sse_fnc_edenCatalogue) : lues si la connexion Athena du
+        // menu COMSPEC SSE est ouverte, sinon la valeur enregistrée est gardée et résolue au lancement de la mission.
+        class COMSPEC_SSE_CatCaseCombo: Combo {
+            attributeLoad = "['load', [_this controlsGroupCtrl 100, _value, 'cases', 'Aucun dossier']] call comspec_sse_fnc_edenCatalogue";
+            attributeSave = "['save', _this controlsGroupCtrl 100] call comspec_sse_fnc_edenCatalogue";
+            class Controls: Controls { class Title: Title {}; class Value: Value {}; };
+        };
+        class COMSPEC_SSE_CatLoreCombo: Combo {
+            attributeLoad = "['load', [_this controlsGroupCtrl 100, _value, 'lore', 'Aucune personne']] call comspec_sse_fnc_edenCatalogue";
+            attributeSave = "['save', _this controlsGroupCtrl 100] call comspec_sse_fnc_edenCatalogue";
+            class Controls: Controls { class Title: Title {}; class Value: Value {}; };
+        };
+        class COMSPEC_SSE_CatWantedCombo: Combo {
+            attributeLoad = "['load', [_this controlsGroupCtrl 100, _value, 'wanted', 'Aucun avis']] call comspec_sse_fnc_edenCatalogue";
+            attributeSave = "['save', _this controlsGroupCtrl 100] call comspec_sse_fnc_edenCatalogue";
+            class Controls: Controls { class Title: Title {}; class Value: Value {}; };
+        };
+        class COMSPEC_SSE_CatContextCombo: Combo {
+            attributeLoad = "['load', [_this controlsGroupCtrl 100, _value, 'contexts', 'Laisser le terminal décider']] call comspec_sse_fnc_edenCatalogue";
+            attributeSave = "['save', _this controlsGroupCtrl 100] call comspec_sse_fnc_edenCatalogue";
+            class Controls: Controls { class Title: Title {}; class Value: Value {}; };
+        };
+        // Types de documents du registre (CfgComspecDocuments, extensions comprises) : comspec_sse_fnc_edenDocTypes.
+        class COMSPEC_SSE_DocTypeCombo: Combo {
+            attributeLoad = "['load', [_this controlsGroupCtrl 100, _value]] call comspec_sse_fnc_edenDocTypes";
+            attributeSave = "['save', _this controlsGroupCtrl 100] call comspec_sse_fnc_edenDocTypes";
+            class Controls: Controls { class Title: Title {}; class Value: Value {}; };
+        };
+        // Pays des papiers (registre CfgComspecCountries : pays réels, puis pays fictifs d'Arma) : comspec_sse_fnc_edenCountries.
+        class COMSPEC_SSE_CountryCombo: Combo {
+            attributeLoad = "['load', [_this controlsGroupCtrl 100, _value]] call comspec_sse_fnc_edenCountries";
+            attributeSave = "['save', _this controlsGroupCtrl 100] call comspec_sse_fnc_edenCountries";
+            class Controls: Controls { class Title: Title {}; class Value: Value {}; };
+        };
     };
     // Groupe entier : même réglage pour chaque unité, repris à son apparition (fn_idRegistry « kit »).
     class Group {
@@ -72,21 +109,25 @@ class Cfg3DEN {
                         defaultValue = "''";
                         typeName = "STRING";
                     };
+                    // Valeur : auto | none | alias (card, passport, license, card_license, card_passport, military) | clé du
+                    // registre (id_card, press_card…) | liste « clé1,clé2 » (fn_edenDocTypes).
                     class COMSPEC_ID_GroupCarry {
                         displayName = "Papiers";
-                        tooltip = "Automatique : selon le camp de chaque IA.";
+                        tooltip = "Automatique : selon le camp de chaque IA. Sinon un papier intégré, ou un type d'une extension de documents (entre parenthèses : le nom de l'extension).";
                         property = "COMSPEC_ID_GroupCarry";
-                        control = "Combo";
+                        control = "COMSPEC_SSE_DocTypeCombo";
                         expression = "if (isServer && {_value isNotEqualTo 'auto'}) then { _this setVariable ['COMSPEC_ID_GroupCarry', _value]; };";
                         defaultValue = "'auto'";
                         typeName = "STRING";
-                        class values {
-                            class Auto { name = "Automatique"; value = "auto"; default = 1; };
-                            class None { name = "Aucun"; value = "none"; };
-                            class Card { name = "Carte d'identité"; value = "card"; };
-                            class Passport { name = "Passeport"; value = "passport"; };
-                            class Military { name = "Carte militaire"; value = "military"; };
-                        };
+                    };
+                    class COMSPEC_ID_GroupCountry {
+                        displayName = "$STR_COMSPEC_SSE_ID_SetCountry";
+                        tooltip = "$STR_COMSPEC_SSE_ID_GroupCountryTip";
+                        property = "COMSPEC_ID_GroupCountry";
+                        control = "COMSPEC_SSE_CountryCombo";
+                        expression = "if (isServer && {_value isNotEqualTo 'auto'}) then { _this setVariable ['COMSPEC_ID_GroupCountry', _value]; };";
+                        defaultValue = "'auto'";
+                        typeName = "STRING";
                     };
                     class COMSPEC_ID_GroupBehaviour {
                         displayName = "Comportement au contrôle";
@@ -419,6 +460,14 @@ class Cfg3DEN {
                             class LEVANT { name = "$STR_COMSPEC_SSE_CFG_A8FA522986"; value = "LEVANT"; };
                             class AFRICA_SAHEL { name = "$STR_COMSPEC_SSE_CFG_30B56C8107"; value = "AFRICA_SAHEL"; };
                             class RUSSIA { name = "$STR_COMSPEC_SSE_CFG_D031524C84"; value = "RUSSIA"; };
+                            class AFGHANISTAN { name = "$STR_COMSPEC_SSE_CFG_C691536877"; value = "AFGHANISTAN"; };
+                            class UKRAINE { name = "$STR_COMSPEC_SSE_CFG_C951EC00F1"; value = "UKRAINE"; };
+                            class BALKANS { name = "$STR_COMSPEC_SSE_CFG_C52FC21291"; value = "BALKANS"; };
+                            class LATAM { name = "$STR_COMSPEC_SSE_CFG_2949B1C8D4"; value = "LATAM"; };
+                            class SE_ASIA { name = "$STR_COMSPEC_SSE_CFG_0AAC951D6C"; value = "SE_ASIA"; };
+                            class HORN_AFRICA { name = "$STR_COMSPEC_SSE_CFG_B843A59A7B"; value = "HORN_AFRICA"; };
+                            class LIBYA { name = "$STR_COMSPEC_SSE_CFG_99B8FE1D42"; value = "LIBYA"; };
+                            class YEMEN { name = "$STR_COMSPEC_SSE_CFG_3F45ACE1B9"; value = "YEMEN"; };
                             class GENERIC { name = "$STR_COMSPEC_SSE_CFG_C2C5747AD0"; value = "GENERIC"; };
                             class RANDOM { name = "$STR_COMSPEC_SSE_CFG_6DBD11FF8A"; value = "RANDOM"; };
                         };

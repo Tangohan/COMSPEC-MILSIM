@@ -81,6 +81,30 @@ final class BackOfficeLegacyRedirectsTest extends TestCase
             ['/back-office/documents/types', ['onglet' => 'vieux'], '/back-office/doctrine?onglet=types'],
             ['/back-office/nouveautes-organisation', [], '/back-office/mise-a-niveau?onglet=nouveautes'],
             ['/back-office/ressources/effectifs/alertes', [], '/back-office/ressources/effectifs/a-traiter?onglet=alertes'],
+            // Demandes RH : les trois écrans de décision deviennent des filtres de la file unique (un seul saut).
+            ['/back-office/ressources/effectifs/elevations', ['all' => '1'], '/back-office/demandes-rh?all=1&onglet=elevations'],
+            ['/back-office/personnel/corrections', ['vue' => 'historique'], '/back-office/demandes-rh?vue=historique&onglet=corrections'],
+            ['/back-office/ressources/effectifs/mobilite', ['statut' => 'all'], '/back-office/demandes-rh?statut=all&onglet=mobilite'],
+            ['/back-office/organisation/grades', [], '/back-office/referentiels/grades?onglet=avancement'],
+            ['/back-office/referentiels/grades/catalogue', [], '/back-office/referentiels/grades?onglet=catalogue'],
+            // Pages « Ma situation » : passées dans JNET (/jnet/moi), un seul saut, requête conservée (détail : JnetMaSituationFoundationTest).
+            ['/back-office/ma-situation/ma-fiche', ['onglet' => 'suivi'], '/jnet/moi/ma-fiche?onglet=suivi'],
+            ['/back-office/ma-situation/ma-fiche/modifier', [], '/jnet/moi/ma-fiche/modifier'],
+            ['/back-office/ma-situation/mes-demarches', [], '/jnet/moi/mes-demarches'],
+            ['/back-office/ma-situation/unite', [], '/jnet/moi/unite'],
+            ['/back-office/ma-situation/evenements', ['vue' => 'calendrier', 'mois' => '2026-12'], '/jnet/moi/evenements?vue=calendrier&mois=2026-12'],
+            ['/back-office/ma-situation/avancement', [], '/jnet/moi/avancement'],
+            ['/back-office/ma-situation/carriere', [], '/jnet/moi/carriere'],
+            ['/back-office/ma-situation/decorations', [], '/jnet/moi/decorations'],
+            ['/back-office/ma-situation/qualifications', [], '/jnet/moi/qualifications'],
+            ['/back-office/ma-situation/coffre', [], '/jnet/moi/coffre'],
+            ['/back-office/ma-situation/dotation', [], '/jnet/moi/dotation'],
+            ['/back-office/ma-situation/carnet-de-vol', [], '/jnet/moi/carnet-de-vol'],
+            ['/back-office/ma-situation/mes-papiers', [], '/jnet/moi/mes-papiers'],
+            ['/back-office/ma-situation/liaison-atak', [], '/jnet/moi/liaison-atak'],
+            ['/back-office/ma-situation/appareils', [], '/jnet/moi/appareils'],
+            ['/back-office/ma-situation/premiere-liaison', [], '/jnet/moi/premiere-liaison'],
+            ['/back-office/ma-situation/musique', [], '/jnet/moi/musique'],
         ];
     }
 
@@ -146,6 +170,11 @@ final class BackOfficeLegacyRedirectsTest extends TestCase
             '/back-office/roleplay/regles-phases' => 'save',
             '/back-office/documents/types' => 'typesSave',
             '/back-office/documents/nomenclature' => 'nomenclatureSave',
+            // Demandes RH : les décisions gardent leurs adresses et leurs contrôleurs (droits inchangés).
+            '/back-office/ressources/effectifs/elevations/5/statut' => 'updateElevationRequestStatus',
+            '/back-office/personnel/corrections/5/decide' => 'decide',
+            '/back-office/personnel/corrections/lot' => 'decideBatch',
+            '/back-office/ressources/effectifs/mobilite/5/statut' => 'resolveMobility',
         ];
         foreach ($posts as $path => $action) {
             [$route] = $this->match('POST', $path);

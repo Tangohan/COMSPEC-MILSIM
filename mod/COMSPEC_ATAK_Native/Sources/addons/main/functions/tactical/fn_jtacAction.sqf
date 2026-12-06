@@ -9,7 +9,7 @@
     Appareil sans joueur (ou appels passés à la radio) : le JTAC note lui-même les appels du pilote (« radio »).
 
       "save"                          garde la saisie (avant un redessin)     "tick" : rafraîchit le contrôle en cours
-      "tab", clé | "view", clé        onglet (SIT, BRIEF, CTRL, LOG) | vue JTAC ou ÉQUIPAGE
+      "tab", clé | "view", clé        onglet (CKIN, SIT, BRIEF, CTRL, LOG) | vue JTAC ou ÉQUIPAGE
       "code", n | "lock" | "unlock"   code laser ACE, cible verrouillée (laser ou visée), cible effacée
       "pick", "tgt" | "ip"            cible ou IP pointés sur la carte ; "picked", position (retour de la carte)
       "air", netId | "type", n | "method", t | "ord", nom | "mark", m   appareil et plan d'attaque
@@ -29,6 +29,7 @@
       "setCs" | "csPick", texte       indicatif JTAC (profil)               "prefill" / "clearFree" : lignes libres
       "destToggle", netId | "destPlayers" | "mapPlayers"   destinataires, bascules « Joueurs uniquement »
       "sendAir"                       envoie le brief aux pilotes choisis (et indicatifs saisis)
+    Reprise depuis le TOC web / la version mobile : fn_jtacTocImport ; fiche de check-in CAS (onglet CKIN) : fn_jtacCkin.
       "airOpen", ref | "airAck", [ref, statut] | "airDel", ref | "airReadAll" | "airDelAll"   (pilote) espace BRIEFS AIR
       "setAirCs" | "airCsPick", texte (pilote) indicatif de son aéronef
 */
@@ -103,6 +104,8 @@ private _emit = {
     true
 };
 private _save = {
+    // Fiche CKIN affichée : sa saisie est gardée elle aussi (changement d'onglet, de vue).
+    ["save"] call comspec_atak_native_fnc_jtacCkin;
     if (_s getOrDefault ["clearing", false]) exitWith {};
     private _form = uiNamespace getVariable ["COMSPEC_ATAK_Form", createHashMap];
     {
@@ -113,7 +116,7 @@ private _save = {
             if ((trim _v) isEqualTo (_s getOrDefault ["auto_" + _x, ""])) then { _v = ""; };
             _s set [_x, _v];
         };
-    } forEach ["jIp", "j5", "j9", "jFah", "jThreat", "jDc", "jBda", "jCs", "jDest", "jRem", "aCs", "jL1", "jL2", "jL3", "jL4", "jL5", "jL6", "jL7", "jL8", "jL9", "jF1", "jF2", "jF3", "jF4", "jF5"];
+    } forEach ["jIp", "j5", "j9", "jFah", "jThreat", "jDc", "jBda", "jCs", "jDest", "jRem", "jName", "aCs", "jL1", "jL2", "jL3", "jL4", "jL5", "jL6", "jL7", "jL8", "jL9", "jF1", "jF2", "jF3", "jF4", "jF5"];
 };
 // Rafraîchissement (XEH_postInitClient, 3 s) : seulement les vues sans saisie, mission en cours.
 if (_act isEqualTo "tick") exitWith {
@@ -255,7 +258,7 @@ switch (_act) do {
         private _m = _s getOrDefault ["msn", createHashMap];
         // Même appareil : nouveau brief de la même mission (correction) ; sinon nouvelle mission.
         if ((count _m) isEqualTo 0 || {(_m getOrDefault ["step", 0]) >= 7}) then {
-            _m = createHashMapFromArray [["id", format ["%1-%2", getPlayerUID player, round (diag_tickTime * 1000)]], ["air", _air], ["log", []]];
+            _m = createHashMapFromArray [["id", format ["%1-%2", getPlayerUID player, (round (diag_tickTime * 1000)) toFixed 0]], ["air", _air], ["log", []]];
             _s set ["msn", _m];
         };
         _m set ["air", _air];
@@ -475,17 +478,21 @@ switch (_act) do {
         } forEach (_s getOrDefault ["dest", []]);
         {
             private _t = toUpper (trim _x);
-            if (_t isNotEqualTo "" && {(_dest findIf { (toUpper (_x select 0)) isEqualTo _t }) < 0}) then {
-                private _ki = _known findIf { (toUpper (_x select 1)) isEqualTo _t };
+            // Clé d'indicatif (fn_airBrief "key") : « TIGER6 » tapé trouve l'appareil « TIGER 6 » ou « Tiger-6 ».
+            private _tk = ["key", _t] call comspec_atak_native_fnc_airBrief;
+            if (_tk isNotEqualTo "" && {(_dest findIf { (["key", _x select 0] call comspec_atak_native_fnc_airBrief) isEqualTo _tk }) < 0}) then {
+                private _ki = _known findIf { (["key", _x select 1] call comspec_atak_native_fnc_airBrief) isEqualTo _tk };
                 private _who = if (_ki >= 0) then { (_known select _ki) select 0 } else {
                     private _side = side group player;
-                    (allPlayers select { alive _x && {side group _x isEqualTo _side} && {(toUpper ([_x] call comspec_atak_native_fnc_unitCallsign)) isEqualTo _t} }) param [0, objNull]
+                    (allPlayers select { alive _x && {side group _x isEqualTo _side} && {(["key", [_x] call comspec_atak_native_fnc_unitCallsign] call comspec_atak_native_fnc_airBrief) isEqualTo _tk} }) param [0, objNull]
                 };
                 _dest pushBack [_t, _who];
             };
         } forEach ((_s getOrDefault ["jDest", ""]) splitString ",;");
-        private _ref = ["send", [_fmt, _lines, _rem, _dest, "", _free]] call comspec_atak_native_fnc_airBrief;
+        private _ref = ["send", [_fmt, _lines, _rem, _dest, "", _free, trim (_s getOrDefault ["jName", ""])]] call comspec_atak_native_fnc_airBrief;
         if (_ref isEqualTo "") exitWith {};
+        _s deleteAt "jName";
+        _s set ["clearing", true];
         // Lignes conseillées vides : rappel, l'envoi est parti quand même.
         private _want = [[3, 4, 5], [1, 2, 3]] select (_fmt isEqualTo "5");
         private _empty = (_want select { (_lines param [_x, ""]) in ["", "-"] }) apply { _x + 1 };

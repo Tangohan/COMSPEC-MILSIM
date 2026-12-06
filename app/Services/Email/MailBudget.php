@@ -60,6 +60,8 @@ final class MailBudget
         EmailEvents::EMAIL_VERIFICATION,
         EmailEvents::USER_REGISTER_CONFIRMATION,
         EmailEvents::PASSWORD_RESET,
+        EmailEvents::PLATFORM_BAN_APPEAL_LINK,
+        EmailEvents::PLATFORM_BAN_APPEAL_UPDATE,
         EmailEvents::LOGIN_SECURITY_OTP,
         EmailEvents::LOGIN_OTP_MAILBOX_SELF_TEST,
         EmailEvents::INTERTEAM_COOPERATION_OTP,
@@ -69,6 +71,7 @@ final class MailBudget
 
     /** Alertes destinées à l'exploitation de la plateforme : regroupées dans le récapitulatif. */
     public const OPS_EVENTS = [
+        EmailEvents::PLATFORM_BAN_APPEAL_SUBMITTED,
         'error_alert',
         EmailEvents::PLATFORM_ACCOUNT_CREATED,
         EmailEvents::PLATFORM_ACCOUNT_EMAIL_VERIFIED,
@@ -135,6 +138,9 @@ final class MailBudget
         EmailEvents::USER_REGISTER_CONFIRMATION => 'Confirmation d’inscription',
         EmailEvents::REGISTER_SECURITY_COMPANION => 'Sécurité et démarrage rapide (après inscription)',
         EmailEvents::PASSWORD_RESET => 'Mot de passe oublié',
+        EmailEvents::PLATFORM_BAN_APPEAL_LINK => 'Lien de contestation d’un bannissement',
+        EmailEvents::PLATFORM_BAN_APPEAL_SUBMITTED => 'Nouvelle contestation de bannissement (exploitation)',
+        EmailEvents::PLATFORM_BAN_APPEAL_UPDATE => 'Suivi d’une contestation de bannissement',
         EmailEvents::LOGIN_SECURITY_OTP => 'Code de connexion',
         EmailEvents::LOGIN_OTP_MAILBOX_SELF_TEST => 'Code de test (préférences)',
         EmailEvents::INTERTEAM_COOPERATION_OTP => 'Code de coopération',
@@ -157,6 +163,7 @@ final class MailBudget
         EmailEvents::ORG_LOW_MEMBERS_REMINDER => 'Communauté à un ou deux membres (rappel aux responsables)',
         EmailEvents::ORG_LOW_MEMBERS_ADMIN_DIGEST => 'Organisations à supprimer (résumé admin)',
         EmailEvents::YEAR_REVIEW_READY => 'Rétrospective annuelle prête',
+        EmailEvents::DATA_CAMPAIGN_REMINDER => 'Fiabilisation des données : rappel au membre',
         EmailEvents::PLAN_PAYMENT_DECLARED => 'Paiement PayPal à vérifier (admin)',
         EmailEvents::PLAN_PAYMENT_DECIDED => 'Paiement PayPal confirmé ou refusé',
         EmailEvents::TENANT_INTERNAL_MESSAGE_THREAD => 'Messagerie interne',

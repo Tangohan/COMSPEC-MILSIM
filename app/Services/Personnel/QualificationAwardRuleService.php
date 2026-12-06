@@ -768,13 +768,20 @@ final class QualificationAwardRuleService
 
     /**
      * Matrice membres × qualifications de la page Effectifs > Qualifications.
+     * $onlyUserIds limite le calcul à ces membres (espace d'unité : un onglet n'évalue que sa page de membres) ;
+     * sans lui, tous les membres, comme la page Effectifs.
      *
+     * @param list<int>|null $onlyUserIds
      * @return array{definitions: list<array<string, mixed>>, members: list<array<string, mixed>>, cells: array<int, array<int, array<string, mixed>>>, counts: array<string, int>, units: list<array{id: int, name: string, short: string}>, coverage: array<int, array<int, int>>, totals: array<int, int>, unlinked_academy: int}
      */
-    public function matrix(int $tenantId): array
+    public function matrix(int $tenantId, ?array $onlyUserIds = null): array
     {
         unset($this->ctx[$tenantId]);
         $ctx = $this->context($tenantId);
+        if ($onlyUserIds !== null) {
+            $keep = array_flip(array_map('intval', $onlyUserIds));
+            $ctx['members'] = array_intersect_key($ctx['members'], $keep);
+        }
         $defs = array_values($ctx['definitions']);
         $settingsByDef = [];
         foreach ($defs as $d) {
@@ -1178,5 +1185,14 @@ final class QualificationAwardRuleService
         }
         $this->transitions->transition($tenantId, $awardId, $approve ? QualificationAdminStatus::OBTAINED : QualificationAdminStatus::FAILED, $actorId, $approve ? 'Validée par un responsable' : 'Refusée par un responsable');
         unset($this->ctx[$tenantId]);
+    }
+
+    /** Annule l'ajournement (ou le refus) d'une proposition faite par erreur ; voir QualificationStatusTransitionService::reopenFailed. */
+    public function reopen(int $tenantId, int $awardId, int $actorId): string
+    {
+        $to = $this->transitions->reopenFailed($tenantId, $awardId, $actorId);
+        unset($this->ctx[$tenantId]);
+
+        return $to;
     }
 }

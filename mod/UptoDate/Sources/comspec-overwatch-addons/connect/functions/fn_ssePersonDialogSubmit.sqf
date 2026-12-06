@@ -2,6 +2,7 @@
     Soumet la fiche SSE (identité + armes) puis photo / biométrie optionnelles.
 */
 if (!hasInterface) exitWith {};
+if !(["can"] call comspec_overwatch_connect_fnc_seekBattery) exitWith { ["render"] call comspec_overwatch_connect_fnc_seekBattery; };
 // Bouton = contexte non planifié : SubmitSsePerson est un POST synchrone (jusqu'à 8 s), on passe en
 // spawn pour que extAwait ne fige pas le jeu. Le verrou évite une fiche en double si le bouton est
 // recliqué pendant l'attente.
@@ -88,8 +89,10 @@ if (_status isEqualTo "") then { _status = "civil"; };
 
 private _circCtrl = _disp displayCtrl 9506;
 private _circIdx = lbCurSel _circCtrl;
-private _circ = if (_circIdx < 0) then { "controle" } else { _circCtrl lbData _circIdx };
-if (_circ isEqualTo "") then { _circ = "controle"; };
+private _circ = if (_circIdx < 0) then { "exploitation_site_sensible" } else { _circCtrl lbData _circIdx };
+if (_circ isEqualTo "") then { _circ = "exploitation_site_sensible"; };
+// Fiche gardée sur le poste : le libellé lisible, pas le code envoyé au site.
+private _circLabel = if (_circIdx < 0) then { _circ } else { _circCtrl lbText _circIdx };
 
 private _age = -1;
 if (_ageStr isNotEqualTo "") then {
@@ -188,12 +191,14 @@ if (!(_sig isEqualType [])) then { _sig = []; };
 private _sigJson = "null";
 if ((count _sig) >= 4) then {
     _sigJson = format [
-        '{"callsign":"%1","terminal_uid":"%2","atak_id":"%3","signed_at":"%4",%5}',
+        '{"callsign":"%1","terminal_uid":"%2","atak_id":"%3","signed_at":"%4",%5%6}',
         [_sig select 0] call _escape,
         [_sig select 1] call _escape,
         [_sig select 2] call _escape,
         [_sig select 3] call _escape,
-        _locFrag
+        _locFrag,
+        // Traits de la signature tracée au pad (points 0..1000) : le site redessine le PNG.
+        ["json"] call comspec_overwatch_connect_fnc_seekSignPad
     ];
 };
 
@@ -224,9 +229,17 @@ private _sampleArr = [];
 {
     if ((_x isEqualType []) && {(count _x) >= 3}) then {
         _x params ["_k", "_q", "_r"];
+        // Détail par doigt (NFIQ) ou par œil, et motifs de capture (main non capturable, bandage, post-mortem…) :
+        // champs facultatifs, le site les range avec l'échantillon et les montre sur la fiche SEEK.
+        private _det = _x param [3, []];
+        if (!(_det isEqualType [])) then { _det = []; };
+        private _nts = _x param [5, []];
+        if (!(_nts isEqualType [])) then { _nts = []; };
+        private _detJson = ((_det select { _x isEqualType 0 }) apply { str (round _x) }) joinString ",";
+        private _ntsJson = ((_nts select { _x isEqualType "" }) apply { format ['"%1"', [_x] call _escape] }) joinString ",";
         _sampleArr pushBack format [
-            '{"kind":"%1","quality":%2,"lab_reference":"%3",%4}',
-            [_k] call _escape, _q, [_r] call _escape, _locFrag
+            '{"kind":"%1","quality":%2,"lab_reference":"%3","detail":[%4],"notes":[%5],%6}',
+            [_k] call _escape, _q, [_r] call _escape, _detJson, _ntsJson, _locFrag
         ];
     };
 } forEach _samples;
@@ -417,7 +430,7 @@ private _sheetLines = [];
     if (_val isNotEqualTo "") then { _sheetLines pushBack [_lab, _val]; };
 } forEach [
     ["Nom", _last], ["Prénom", _first], ["Alias", _alias], ["Âge", _age], ["Nationalité", _nat], ["Langue", _lang],
-    ["Signes particuliers", _marks], ["Affiliation", _affil], ["Déclaration", _stmt], ["Circonstance", _circ],
+    ["Signes particuliers", _marks], ["Affiliation", _affil], ["Déclaration", _stmt], ["Contexte d’acquisition", _circLabel],
     ["Dossier", _caseCode], ["Grille", _grid]
 ];
 {

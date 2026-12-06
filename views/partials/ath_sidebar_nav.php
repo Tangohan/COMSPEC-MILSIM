@@ -70,7 +70,10 @@ $navAtakSessionsActive = $boNavAtakOperators;
 $navAtakOpActive = str_starts_with($p, 'back-office/atak/fiche-operateur');
 $navAtakControlActive = str_starts_with($p, 'back-office/atak/controle-serveur');
 $navAtakRelaysActive = str_starts_with($p, 'back-office/atak/relays-network');
-$navAtakRoleplayActive = str_starts_with($p, 'back-office/atak/roleplay') || str_starts_with($p, 'back-office/atak/roleplay');
+$navAtakRoleplayActive = str_starts_with($p, 'back-office/atak/roleplay');
+$navOverwatchActive = $p === 'atak';
+// Départs : la page exige « statut des comptes » ; sans ce droit l’entrée du menu est masquée (le contrôle de la page ne change pas).
+$canManageMemberStatus = \App\Support\EffectifsLmsAccess::canManageStatus($gate);
 $navRolesActive = $boNavRolesPermissions;
 $navRolesTableActive = $boNavRoles;
 $navProfilsActive = $boNavRolesPresets;
@@ -110,6 +113,7 @@ $navAt = static function (string ...$prefixes) use ($p): bool {
     return false;
 };
 $effPath = effectifs_workspace_path();
+$navChainOnglet = (string) ($_GET['onglet'] ?? '');
 
 $isFullTenant = ($tenantType ?? \App\Services\Community\TenantTypeConfig::TYPE_FULL) === \App\Services\Community\TenantTypeConfig::TYPE_FULL;
 
@@ -121,17 +125,30 @@ $isFullTenant = ($tenantType ?? \App\Services\Community\TenantTypeConfig::TYPE_F
 
 // ——— EFFECTIFS ———
 $membersChildren = array_values(array_filter([
+    // Vue plein écran « logiciel » : profils Bureau des effectifs et Complet seulement.
+    \App\Services\Community\TenantTypeConfig::rosterBureauMode((string) ($tenantType ?? \App\Services\Community\TenantTypeConfig::TYPE_FULL))
+        ? ['label' => 'Bureau des effectifs', 'href' => effectifs_desk_url(), 'active' => $navAt(effectifs_desk_path())]
+        : null,
     ['label' => 'Liste des membres', 'href' => effectifs_workspace_url(), 'active' => $p === $effPath || $boNavUsers],
     ['label' => 'Affectations', 'href' => effectifs_workspace_url('affectations'), 'active' => $navAt($effPath . '/affectations')],
-    ['label' => 'Chaîne de commandement', 'href' => effectifs_workspace_url('chaine'), 'active' => $navAt($effPath . '/chaine')],
+    // Chaîne de commandement : la chaîne, l’adéquation de l’organisation, ses échelons attendus et la doctrine des
+    // fonctions (mêmes pages que la sous-navigation de l’espace, App\Support\CommandChainNav).
+    [
+        'label' => 'Chaîne de commandement',
+        'children' => [
+            ['label' => 'Vue de la chaîne', 'href' => effectifs_workspace_url('chaine'), 'active' => $p === $effPath . '/chaine'],
+            ['label' => 'Adéquation de l’organisation', 'href' => effectifs_workspace_url('chaine/adequation'), 'active' => $navAt($effPath . '/chaine/adequation') && $navChainOnglet !== 'echelons'],
+            ['label' => 'Échelons attendus', 'href' => effectifs_workspace_url('chaine/adequation') . '?onglet=echelons', 'active' => $navAt($effPath . '/chaine/adequation') && $navChainOnglet === 'echelons'],
+            ['label' => 'Doctrine des fonctions', 'href' => url('back-office/roles-functions'), 'active' => $navDoctrineActive],
+        ],
+    ],
     ['label' => 'Qualifications des membres', 'href' => effectifs_workspace_url('qualifications'), 'active' => $navAt($effPath . '/qualifications')],
-    $canMemberModeration
-        ? ['label' => 'Sanctions & absences', 'href' => url('back-office/moderation'), 'active' => $navSanctionsActive]
+    $canManageMemberStatus
+        ? ['label' => 'Anciens membres', 'href' => effectifs_workspace_url('departs'), 'active' => $navAt($effPath . '/departs')]
         : null,
-    ['label' => 'Départs', 'href' => effectifs_workspace_url('departs'), 'active' => $navAt($effPath . '/departs')],
-    ['label' => 'Comptes en double', 'href' => effectifs_workspace_url('doublons'), 'active' => $navAt($effPath . '/doublons')],
-    ['label' => 'Personnes sans compte', 'href' => effectifs_workspace_url('sans-comptes'), 'active' => $navAt($effPath . '/sans-comptes')],
+    ['label' => 'Sans compte', 'href' => effectifs_workspace_url('sans-comptes'), 'active' => $navAt($effPath . '/sans-comptes')],
     ['label' => 'Tableaux de données', 'href' => effectifs_workspace_url('tableaux'), 'active' => $navAt($effPath . '/tableaux')],
+    // Sanctions : groupe « Discipline ». Registre des droits et circuits : « Droits et accès ». Positions : « Référentiels » (Configuration).
     // Profils sans recrutement : les invitations quittent le bloc « Recrutement » (masqué) pour rester sous la main.
     !$isFullTenant
         ? ['label' => 'Invitations', 'href' => url('back-office/invitations'), 'active' => $navAt('back-office/invitations')]
@@ -150,34 +167,43 @@ $recruitChildren = array_values(array_filter([
     ['label' => 'Codes d’invitation prioritaires', 'href' => url('back-office/recruitments/codes-invitation'), 'active' => $navAt('back-office/recruitments/codes-invitation')],
 ], static fn (?array $row): bool => is_array($row)));
 
+// Demandes RH : une seule entrée pour les élévations, les corrections de fiches et la mobilité (back-office/demandes-rh,
+// un onglet par type). Elle est montrée à qui voyait au moins l’une des trois anciennes entrées.
+$hrRequestsLegacyPaths = ['back-office/personnel/corrections', $effPath . '/elevations', $effPath . '/mobilite'];
+$hrRequestsVisible = false;
+foreach ($hrRequestsLegacyPaths as $hrRequestsLegacyPath) {
+    $hrRequestsVisible = $hrRequestsVisible || $boHrefAllowed(url($hrRequestsLegacyPath));
+}
 $rhChildren = [
     [
         'label' => 'Suivi des dossiers',
-        'children' => [
-            ['label' => 'À traiter et alertes', 'href' => effectifs_workspace_url('a-traiter'), 'active' => $navAt($effPath . '/a-traiter')],
-            ['label' => 'Corrections de fiches', 'href' => url('back-office/personnel/corrections'), 'active' => $navAt('back-office/personnel/corrections')],
-            ['label' => 'Demandes d’accès élevé', 'href' => effectifs_workspace_url('elevations'), 'active' => $navAt($effPath . '/elevations')],
+        'children' => array_values(array_filter([
+            ['label' => 'À traiter', 'href' => effectifs_workspace_url('a-traiter'), 'active' => $navAt($effPath . '/a-traiter')],
+            $hrRequestsVisible
+                ? ['label' => 'Demandes RH', 'href' => url('back-office/demandes-rh'), 'active' => $navAt('back-office/demandes-rh', ...$hrRequestsLegacyPaths)]
+                : null,
             ['label' => 'Documents RH', 'href' => effectifs_workspace_url('documents-rh'), 'active' => $navAt($effPath . '/documents-rh')],
-        ],
+        ], static fn (?array $row): bool => is_array($row))),
     ],
     [
         'label' => 'Carrière',
         'children' => [
             ['label' => 'Avancement', 'href' => url('back-office/rh/avancement'), 'active' => $navAt('back-office/rh/avancement')],
             ['label' => 'Ancienneté', 'href' => url('back-office/organisation/anciennete'), 'active' => $navAt('back-office/organisation/anciennete')],
-            ['label' => 'Mobilité', 'href' => effectifs_workspace_url('mobilite'), 'active' => $navAt($effPath . '/mobilite')],
-            ['label' => 'Relève et succession', 'href' => effectifs_workspace_url('vivier'), 'active' => $navAt($effPath . '/vivier')],
+            ['label' => 'Vivier', 'href' => effectifs_workspace_url('vivier'), 'active' => $navAt($effPath . '/vivier')],
         ],
     ],
-    ['label' => 'Réglages RH', 'href' => effectifs_workspace_url('reglages'), 'active' => $navAt($effPath . '/reglages')],
 ];
 
-// ——— ORGANISATION ———
+// Réglages RH : entrée de Configuration (il était le dernier lien de « Dossiers RH »).
+$rhSettingsItem = ['label' => 'Réglages RH', 'href' => effectifs_workspace_url('reglages'), 'icon' => 'users', 'active' => $navAt($effPath . '/reglages')];
+
+// ——— ORGANISATION (Configuration) ———
+// L’organigramme reste au quotidien, sous Effectifs ; le reste se règle rarement et vit dans Configuration.
 $orbatChildren = [
     [
         'label' => 'Structure',
         'children' => [
-            ['label' => 'Organigramme', 'href' => orbat_page_url(), 'active' => !empty($boNavStructure) || $p === 'orbat'],
             ['label' => 'Groupes', 'href' => url('back-office/groups'), 'active' => $navAt('back-office/groups')],
             ['label' => 'Équipes', 'href' => url('back-office/teams'), 'active' => $navAt('back-office/teams')],
             ['label' => 'Catalogue de l’organisation', 'href' => url('back-office/organisation/catalogue'), 'active' => !empty($boNavCatalog)],
@@ -213,14 +239,19 @@ $referentialChildren = [
             ['label' => 'Cursus pilote', 'href' => url('back-office/referentiels/qualifications/cursus-pilote'), 'active' => $navAt('back-office/referentiels/qualifications/cursus-pilote')],
         ],
     ],
+    ['label' => 'Fonctions et emplois', 'href' => effectifs_workspace_url('fonctions'), 'active' => $navJobsActive],
+    ['label' => 'Positions administratives', 'href' => effectifs_workspace_url('positions'), 'active' => $navAt($effPath . '/positions')],
     ['label' => 'Dotation', 'href' => url('back-office/referentiels/dotation'), 'active' => $navAt('back-office/referentiels/dotation')],
 ];
 
+// ——— DROITS ET ACCÈS (Configuration) ———
 $accessChildren = [
-    ['label' => 'Rôles', 'href' => effectifs_workspace_url('roles'), 'active' => $navAccessActive && !$navAt($effPath . '/droits')],
-    ['label' => 'Droits par membre', 'href' => effectifs_workspace_url('droits'), 'active' => $navAt($effPath . '/droits')],
-    ['label' => 'Fonctions et emplois', 'href' => effectifs_workspace_url('fonctions'), 'active' => $navJobsActive],
-    ['label' => 'Accès au renseignement', 'href' => url('back-office/renseignement/acces'), 'active' => $navAt('back-office/renseignement')],
+    ['label' => 'Rôles et accès', 'href' => effectifs_workspace_url('roles'), 'active' => $navAccessActive && !$navAt($effPath . '/droits')],
+    ['label' => 'Registre des droits', 'href' => effectifs_workspace_url('registre-droits'), 'active' => $navAt($effPath . '/registre-droits')],
+    ['label' => 'Circuits de validation', 'href' => effectifs_workspace_url('circuits'), 'active' => $navAt($effPath . '/circuits')],
+    ['label' => 'Accès au renseignement', 'href' => url('back-office/renseignement/acces'), 'active' => $navAt('back-office/renseignement') && !$navAt('back-office/renseignement/fichiers')],
+    ['label' => 'Sécurité et blocages', 'href' => url('back-office/security-indicators'), 'active' => $navAt('back-office/security-indicators')],
+    ['label' => 'Journal d’audit', 'href' => url('back-office/audit'), 'active' => $boNavAudit],
 ];
 
 // ——— PILOTAGE ———
@@ -236,6 +267,7 @@ $indicatorsChildren = [
     ['label' => 'Conversion des communautés', 'href' => url('back-office/analytics/conversion'), 'active' => $navAt('back-office/analytics/conversion')],
     ['label' => 'Métriques joueurs', 'children' => $metricsChildren],
     ['label' => 'Qualité des données', 'href' => url('back-office/organisation/qualite-donnees'), 'active' => $navAt('back-office/organisation/qualite-donnees')],
+    ['label' => 'Fiabilisation des données', 'href' => url('back-office/organisation/fiabilisation'), 'active' => $navAt('back-office/organisation/fiabilisation')],
 ];
 
 // ——— ROLEPLAY ———
@@ -254,7 +286,7 @@ $eventsChildren = [
 
 $aarChildren = [
     ['label' => 'Comptes rendus post-op', 'href' => url('back-office/atak/comptes-rendus'), 'active' => $boNavAar],
-    ['label' => 'Remontées des joueurs', 'href' => url('back-office/remontees'), 'active' => $navAt('back-office/remontees')],
+    ['label' => 'Remontées (ouvre le bureau SSE)', 'href' => url('atak/sse/remontees'), 'active' => false],
     ['label' => 'Modèles de debriefing', 'href' => url('back-office/atak/comptes-rendus/modeles'), 'active' => $navAt('back-office/atak/comptes-rendus/modeles')],
 ];
 
@@ -273,7 +305,8 @@ $cooperationChildren = [
 ];
 
 $jnetChildren = [
-    ['label' => 'Espace commun', 'href' => url('jnet'), 'active' => $boNavJnetHome],
+    ['label' => 'Mon extranet', 'href' => url('jnet/espaces'), 'active' => $p === 'jnet/espaces'],
+    ['label' => 'Espace commun', 'href' => url('jnet?commun=1'), 'active' => $boNavJnetHome && $p !== 'jnet/espaces'],
     [
         'label' => 'Unité',
         'children' => [
@@ -288,6 +321,7 @@ $jnetChildren = [
             ['label' => 'Renseignement', 'href' => url('jnet/renseignement'), 'active' => $boNavJnetIntel],
             ['label' => 'Cibles', 'href' => url('jnet/cibles'), 'active' => $boNavJnetTargets],
             ['label' => 'Exploitation', 'href' => url('jnet/exploitation'), 'active' => $boNavJnetExploit],
+            ['label' => 'Comptes rendus', 'href' => url('jnet/comptes-rendus'), 'active' => $boNavJnetReports ?? false],
         ],
     ],
     [
@@ -321,7 +355,7 @@ $atakDeviceChildren = [
     [
         'label' => 'Opérateurs',
         'children' => [
-            ['label' => 'Sessions et connexions', 'href' => url('back-office/atak/operateurs'), 'active' => $navAtakSessionsActive],
+            ['label' => 'Sessions & connexions', 'href' => url('back-office/atak/operateurs'), 'active' => $navAtakSessionsActive],
             ['label' => 'Fiche opérateur', 'href' => url('back-office/atak/fiche-operateur'), 'active' => $navAtakOpActive],
         ],
     ],
@@ -372,7 +406,7 @@ $communityChildren = array_values(array_filter([
 ], static fn (?array $row): bool => is_array($row)));
 
 $messagesChildren = [
-    ['label' => 'Annonces', 'href' => url('back-office/alerts'), 'active' => $boNavAlerts],
+    ['label' => 'Centre de diffusion', 'href' => url('back-office/alerts'), 'active' => $boNavAlerts],
     ['label' => 'Mini-articles', 'href' => url('back-office/articles'), 'active' => !empty($boNavArticles)],
     [
         'label' => 'E-mails',
@@ -385,9 +419,10 @@ $messagesChildren = [
     ],
 ];
 $isOperatorBoNav = !empty($isOperatorBoNav);
+$isDelegatedStaff = $isOperatorBoNav && !empty($isDelegatedStaff);
 
 $opOnglet = (string) ($_GET['onglet'] ?? '');
-$opFicheBase = str_starts_with($p, 'back-office/ma-situation/ma-fiche')
+$opFicheBase = str_starts_with($p, 'jnet/moi/ma-fiche')
     || $p === 'personnel/me'
     || str_starts_with($p, 'personnel/me/');
 $opSuiviActive = $opFicheBase && $opOnglet === 'suivi';
@@ -422,43 +457,45 @@ if ($isOperatorBoNav) {
             'key' => 'pilotage',
             'label' => 'TABLEAU DE BORD ET SUIVI',
             'items' => [
-                ['label' => 'Tableau de bord', 'href' => url('back-office'), 'icon' => 'dash', 'active' => $boNavHome],
+                ['label' => 'Accueil', 'href' => url('back-office'), 'icon' => 'dash', 'active' => $boNavHome],
+                // Mon service (tâches, avis demandés par les circuits, agenda) : joignable depuis le back-office.
+                ['label' => 'Mon service', 'href' => url('mon-service'), 'icon' => 'pulse', 'active' => str_starts_with($p, 'mon-service')],
             ],
         ],
         [
             'key' => 'personnel',
             'label' => 'MA SITUATION',
             'items' => [
-                ['label' => 'Ma fiche', 'href' => url('back-office/ma-situation/ma-fiche'), 'icon' => 'users', 'active' => $opFicheActive],
-                ['label' => 'Mon unité', 'href' => url('back-office/ma-situation/unite'), 'icon' => 'ops', 'active' => str_starts_with($p, 'back-office/ma-situation/unite')],
+                ['label' => 'Ma fiche', 'href' => url('jnet/moi/ma-fiche'), 'icon' => 'users', 'active' => $opFicheActive],
+                ['label' => 'Mon unité', 'href' => url('jnet/moi/unite'), 'icon' => 'ops', 'active' => str_starts_with($p, 'jnet/moi/unite')],
                 [
                     'label' => 'Mes qualifications',
-                    'href' => url('back-office/ma-situation/qualifications'),
+                    'href' => url('jnet/moi/qualifications'),
                     'icon' => 'cert',
-                    'active' => str_starts_with($p, 'back-office/ma-situation/qualifications'),
+                    'active' => str_starts_with($p, 'jnet/moi/qualifications'),
                     'badge' => $opQualifBadge,
                     'warn' => $opQualifBadge !== null,
                     'notif' => $opQualifBadge !== null,
                 ],
-                ['label' => 'Mon carnet de vol', 'href' => url('back-office/ma-situation/carnet-de-vol'), 'icon' => 'path', 'active' => str_starts_with($p, 'back-office/ma-situation/carnet-de-vol')],
+                ['label' => 'Mon carnet de vol', 'href' => url('jnet/moi/carnet-de-vol'), 'icon' => 'path', 'active' => str_starts_with($p, 'jnet/moi/carnet-de-vol')],
                 [
                     'label' => 'Mon avancement',
-                    'href' => url('back-office/ma-situation/avancement'),
+                    'href' => url('jnet/moi/avancement'),
                     'icon' => 'path',
-                    'active' => str_starts_with($p, 'back-office/ma-situation/avancement'),
+                    'active' => str_starts_with($p, 'jnet/moi/avancement'),
                 ],
-                ['label' => 'Dossier de carrière', 'href' => url('back-office/ma-situation/carriere'), 'icon' => 'path', 'active' => str_starts_with($p, 'back-office/ma-situation/carriere')],
-                ['label' => 'Décorations', 'href' => url('back-office/ma-situation/decorations'), 'icon' => 'shield', 'active' => str_starts_with($p, 'back-office/ma-situation/decorations')],
-                ['label' => 'Ma dotation', 'href' => url('back-office/ma-situation/dotation'), 'icon' => 'gear', 'active' => str_starts_with($p, 'back-office/ma-situation/dotation')],
-                ['label' => 'Mon suivi', 'href' => url('back-office/ma-situation/ma-fiche') . '?onglet=suivi', 'icon' => 'path', 'active' => $opSuiviActive],
+                ['label' => 'Dossier de carrière', 'href' => url('jnet/moi/carriere'), 'icon' => 'path', 'active' => str_starts_with($p, 'jnet/moi/carriere')],
+                ['label' => 'Décorations', 'href' => url('jnet/moi/decorations'), 'icon' => 'shield', 'active' => str_starts_with($p, 'jnet/moi/decorations')],
+                ['label' => 'Ma dotation', 'href' => url('jnet/moi/dotation'), 'icon' => 'gear', 'active' => str_starts_with($p, 'jnet/moi/dotation')],
+                ['label' => 'Mon suivi', 'href' => url('jnet/moi/ma-fiche') . '?onglet=suivi', 'icon' => 'path', 'active' => $opSuiviActive],
                 [
                     'label' => 'Mon coffre',
-                    'href' => url('back-office/ma-situation/coffre'),
+                    'href' => url('jnet/moi/coffre'),
                     'icon' => 'cert',
-                    'active' => str_starts_with($p, 'back-office/ma-situation/coffre'),
+                    'active' => str_starts_with($p, 'jnet/moi/coffre'),
                 ],
-                ['label' => 'Mes papiers', 'href' => url('back-office/ma-situation/mes-papiers'), 'icon' => 'cert', 'active' => str_starts_with($p, 'back-office/ma-situation/mes-papiers')],
-                ['label' => 'Musique', 'href' => url('back-office/ma-situation/musique'), 'icon' => 'radio', 'active' => str_starts_with($p, 'back-office/ma-situation/musique')],
+                ['label' => 'Mes papiers', 'href' => url('jnet/moi/mes-papiers'), 'icon' => 'cert', 'active' => str_starts_with($p, 'jnet/moi/mes-papiers')],
+                ['label' => 'Musique', 'href' => url('jnet/moi/musique'), 'icon' => 'radio', 'active' => str_starts_with($p, 'jnet/moi/musique')],
                 ['label' => 'Mon compte', 'href' => url('account'), 'icon' => 'users', 'active' => $opMonCompteActive],
             ],
         ],
@@ -466,13 +503,13 @@ if ($isOperatorBoNav) {
             'key' => 'terrain',
             'label' => 'TERRAIN',
             'items' => [
-                ['label' => 'Overwatch', 'href' => url('atak'), 'icon' => 'ops', 'active' => $p === 'atak'],
-                ['label' => 'Ma liaison ATAK', 'href' => url('back-office/ma-situation/liaison-atak'), 'icon' => 'radio', 'active' => str_starts_with($p, 'back-office/ma-situation/liaison-atak') || str_starts_with($p, 'back-office/ma-situation/appareils') || str_starts_with($p, 'back-office/ma-situation/premiere-liaison')],
+                ['label' => 'Overwatch', 'href' => url('atak'), 'icon' => 'ops', 'active' => $navOverwatchActive],
+                ['label' => 'Ma liaison ATAK', 'href' => url('jnet/moi/liaison-atak'), 'icon' => 'radio', 'active' => str_starts_with($p, 'jnet/moi/liaison-atak') || str_starts_with($p, 'jnet/moi/appareils') || str_starts_with($p, 'jnet/moi/premiere-liaison')],
                 [
                     'label' => 'Événements',
-                    'href' => url('back-office/ma-situation/evenements'),
+                    'href' => url('jnet/moi/evenements'),
                     'icon' => 'cal',
-                    'active' => $p === 'evenements' || str_starts_with($p, 'evenements/') || str_starts_with($p, 'back-office/ma-situation/evenements'),
+                    'active' => $p === 'evenements' || str_starts_with($p, 'evenements/') || str_starts_with($p, 'jnet/moi/evenements'),
                     'badge' => $opEventsBadge,
                     'warn' => $opEventsBadge !== null,
                     'notif' => $opEventsBadge !== null,
@@ -485,9 +522,9 @@ if ($isOperatorBoNav) {
             'items' => [
                 [
                     'label' => 'Mes démarches',
-                    'href' => url('back-office/ma-situation/mes-demarches'),
+                    'href' => url('jnet/moi/mes-demarches'),
                     'icon' => 'path',
-                    'active' => str_starts_with($p, 'back-office/ma-situation/mes-demarches') || str_contains($p, 'mon-espace-rh'),
+                    'active' => str_starts_with($p, 'jnet/moi/mes-demarches') || str_contains($p, 'mon-espace-rh'),
                     'badge' => $opDemarchesBadge,
                     'warn' => $opDemarchesBadge !== null,
                     'notif' => $opDemarchesBadge !== null,
@@ -524,23 +561,32 @@ if ($isOperatorBoNav) {
             ],
         ],
     ];
-} else {
+}
+// Cadre délégué : les groupes opérateur sont gardés de côté, puis ajoutés sous les pages de gestion que ses droits ouvrent.
+$opNavGroups = $isDelegatedStaff ? $athNavGroups : null;
+if (!$isOperatorBoNav || $isDelegatedStaff) {
     // Pastilles des pages de gestion : config/back_office_menu.php (MenuDecorator), plus de compteur en dur ici.
-    $moderationChildren = [
+    // Discipline : sanctions et absences, signalements, quarantaine — chaque page garde son propre contrôle d’accès.
+    $disciplineChildren = array_values(array_filter([
+        $canMemberModeration
+            ? ['label' => 'Sanctions & absences', 'href' => url('back-office/moderation'), 'active' => $navSanctionsActive]
+            : null,
         [
             'label' => 'Signalements membres',
             'href' => url('back-office/signalements'),
             'active' => $navAt('back-office/signalements'),
         ],
         ['label' => 'Fichiers en quarantaine', 'href' => url('back-office/content-moderation'), 'active' => $navAt('back-office/content-moderation')],
-    ];
+    ], static fn (?array $row): bool => is_array($row)));
 
     $athNavGroups = [
         [
             'key' => 'pilotage',
             'label' => 'TABLEAU DE BORD ET SUIVI',
             'items' => array_values(array_filter([
-                ['label' => 'Tableau de bord', 'href' => url('back-office'), 'icon' => 'dash', 'active' => $boNavHome],
+                ['label' => 'Accueil', 'href' => url('back-office'), 'icon' => 'dash', 'active' => $boNavHome],
+                // Mon service (tâches, avis demandés par les circuits, agenda) : joignable depuis le back-office.
+                ['label' => 'Mon service', 'href' => url('mon-service'), 'icon' => 'pulse', 'active' => str_starts_with($p, 'mon-service')],
                 $canMurOperationnel
                     ? ['label' => 'Tableau opérationnel', 'href' => url('back-office/tableau-operationnel'), 'icon' => 'wall', 'active' => $boNavOpsBoard || $boNavPortalOpsBoard]
                     : null,
@@ -570,19 +616,20 @@ if ($isOperatorBoNav) {
                 ],
                 [
                     'label' => 'Dossiers RH',
-                    'href' => effectifs_workspace_url('a-traiter?onglet=surveiller'),
+                    'href' => effectifs_workspace_url('a-traiter'),
                     'icon' => 'path',
                     'children' => $rhChildren,
                 ],
-            ],
-        ],
-        [
-            'key' => 'organisation',
-            'label' => 'UNITÉS ET RÉFÉRENTIELS',
-            'items' => [
+                [
+                    'label' => 'Discipline',
+                    'href' => (string) ($disciplineChildren[0]['href'] ?? url('back-office/signalements')),
+                    'icon' => 'shield',
+                    'children' => $disciplineChildren,
+                ],
+                ['label' => 'Organigramme', 'href' => orbat_page_url(), 'icon' => 'orbat', 'active' => !empty($boNavStructure) || $p === 'orbat'],
                 [
                     'label' => 'Organisation',
-                    'href' => orbat_page_url(),
+                    'href' => url('back-office/groups'),
                     'icon' => 'orbat',
                     'children' => $orbatChildren,
                 ],
@@ -592,20 +639,12 @@ if ($isOperatorBoNav) {
                     'icon' => 'cert',
                     'children' => $referentialChildren,
                 ],
-            ],
-        ],
-        [
-            'key' => 'acces',
-            'label' => 'DROITS ET PERMISSIONS',
-            'items' => [
                 [
-                    'label' => 'Rôles et droits',
+                    'label' => 'Droits et accès',
                     'href' => (string) $accessChildren[0]['href'],
                     'icon' => 'shield',
                     'children' => $accessChildren,
                 ],
-                ['label' => 'Sécurité et blocages', 'href' => url('back-office/security-indicators'), 'icon' => 'cert', 'active' => $navAt('back-office/security-indicators')],
-                ['label' => 'Journal d’audit', 'href' => url('back-office/audit'), 'icon' => 'audit', 'active' => $boNavAudit],
             ],
         ],
         [
@@ -631,6 +670,7 @@ if ($isOperatorBoNav) {
                     'icon' => 'aar',
                     'children' => $aarChildren,
                 ],
+                ['label' => 'Fichiers SSE', 'href' => url('back-office/renseignement/fichiers'), 'icon' => 'audit', 'active' => $navAt('back-office/renseignement/fichiers')],
                 [
                     'label' => 'Coopérations inter-unités',
                     'href' => cooperation_mission_index_url(),
@@ -659,7 +699,7 @@ if ($isOperatorBoNav) {
             'key' => 'atak',
             'label' => 'ATAK · CARTE ET TERMINAUX',
             'items' => [
-                ['label' => 'Overwatch', 'href' => url('atak'), 'icon' => 'radio', 'active' => false],
+                ['label' => 'Overwatch', 'href' => url('atak'), 'icon' => 'radio', 'active' => $navOverwatchActive],
                 ['label' => 'Poste de situation', 'href' => url('back-office/atak'), 'icon' => 'ops', 'active' => $navAtakHubActive],
                 ['label' => 'Contrôle de mission', 'href' => url('back-office/atak/controle-serveur'), 'icon' => 'gear', 'active' => $navAtakControlActive],
                 [
@@ -680,33 +720,12 @@ if ($isOperatorBoNav) {
                     'icon' => 'box',
                     'children' => $materielChildren,
                 ],
-                [
-                    'label' => 'Configuration et mods',
-                    'href' => url('back-office/ressources/atak-config'),
-                    'icon' => 'plug',
-                    'children' => $atakResChildren,
-                ],
             ],
-        ],
-        [
-            'key' => 'academy',
-            'label' => 'FORMATIONS ET DOCUMENTS',
-            'items' => array_values(array_filter([
-                $canTraining
-                    ? ['label' => 'Formations', 'href' => url($lmsResPath), 'icon' => 'book', 'active' => $navFormationsActive]
-                    : null,
-                [
-                    'label' => 'Doctrine et documents',
-                    'href' => url('back-office/doctrine'),
-                    'icon' => 'aar',
-                    'children' => $doctrineChildren,
-                ],
-            ], static fn (?array $row): bool => is_array($row))),
         ],
         [
             'key' => 'communaute',
             'label' => 'COMMUNAUTÉ',
-            'items' => [
+            'items' => array_values(array_filter([
                 [
                     'label' => 'Vitrine et portail',
                     'href' => url('back-office/community'),
@@ -719,25 +738,39 @@ if ($isOperatorBoNav) {
                     'icon' => 'mail',
                     'children' => $messagesChildren,
                 ],
+                $canTraining
+                    ? ['label' => 'Formations', 'href' => url($lmsResPath), 'icon' => 'book', 'active' => $navFormationsActive]
+                    : null,
                 [
-                    'label' => 'Modération',
-                    'href' => url('back-office/signalements'),
-                    'icon' => 'shield',
-                    'children' => $moderationChildren,
+                    'label' => 'Doctrine et documents',
+                    'href' => url('back-office/doctrine'),
+                    'icon' => 'aar',
+                    'children' => $doctrineChildren,
                 ],
                 ['label' => 'Musique', 'href' => url('back-office/ressources/musique'), 'icon' => 'radio', 'active' => $navAt('back-office/ressources/musique')],
-                ['label' => 'Configuration initiale', 'href' => url('back-office/configuration-initiale'), 'icon' => 'rocket', 'active' => $boNavInitialSetup],
-            ],
+            ], static fn (?array $row): bool => is_array($row))),
         ],
         [
-            'key' => 'systeme',
-            'label' => 'RÉGLAGES ET INTÉGRATIONS',
+            // Niveau 3 : ce qu’on règle à l’installation puis rarement. Replié par défaut, sauf s’il contient la page courante
+            // ou si la personne l’a ouvert elle-même (back-office-sidebar.js). La page « Configuration » reste le sommaire.
+            'key' => 'configuration',
+            'label' => 'CONFIGURATION',
+            'collapsed' => true,
             'items' => array_values(array_filter([
                 ['label' => 'Configuration', 'href' => url('back-office/configuration'), 'icon' => 'gear', 'active' => $boNavConfig],
+                [
+                    'label' => 'ATAK',
+                    'href' => url('back-office/ressources/atak-config'),
+                    'icon' => 'plug',
+                    'children' => $atakResChildren,
+                ],
                 $canIntegrationsBo
                     ? ['label' => 'Intégrations', 'href' => url('back-office/integrations'), 'icon' => 'plug', 'active' => $boNavInteg]
                     : null,
+                $rhSettingsItem,
+                ['label' => 'Configuration initiale', 'href' => url('back-office/configuration-initiale'), 'icon' => 'rocket', 'active' => $boNavInitialSetup],
                 ['label' => 'Mises à jour', 'href' => url('back-office/mise-a-niveau'), 'icon' => 'rocket', 'active' => $navAt('back-office/mise-a-niveau')],
+                ['label' => 'Messages de la plateforme', 'href' => url('back-office/messages-plateforme'), 'icon' => 'radio', 'active' => $navAt('back-office/messages-plateforme')],
                 ['label' => 'Traçabilité du courrier', 'href' => url('back-office/courrier/traceabilite'), 'icon' => 'mail', 'active' => $navAt('back-office/courrier/traceabilite')],
                 ['label' => 'Export pour contrôle', 'href' => url('back-office/conformite/export-dossier'), 'icon' => 'audit', 'active' => $navAt('back-office/conformite')],
             ], static fn (?array $row): bool => is_array($row))),
@@ -745,8 +778,48 @@ if ($isOperatorBoNav) {
     ];
 }
 
+if ($opNavGroups !== null) {
+    // « Mon espace » : les groupes opérateur sans le tableau de bord (déjà en tête du menu de gestion).
+    foreach ($opNavGroups as $opGroup) {
+        if (($opGroup['key'] ?? '') === 'pilotage') {
+            continue;
+        }
+        $opGroup['key'] = 'mon-' . (string) ($opGroup['key'] ?? 'espace');
+        $athNavGroups[] = $opGroup;
+    }
+}
+
 // Droits : chaque page passe par $boHrefAllowed (type de communauté + Gate) — rien n’est ajouté au-delà.
 $athNavGroups = \App\Support\BackOfficeNavTree::filter($athNavGroups, $boHrefAllowed);
+if ($opNavGroups !== null) {
+    // Cadre délégué : une page déjà présente dans le menu de gestion (« Overwatch ») n’est pas répétée dans « Mon espace ».
+    $athManagedLinks = [];
+    $athCollectLinks = static function (array $nodes) use (&$athCollectLinks, &$athManagedLinks): void {
+        foreach ($nodes as $node) {
+            $kids = is_array($node['children'] ?? null) ? $node['children'] : [];
+            if ($kids === [] && (string) ($node['href'] ?? '') !== '') {
+                $athManagedLinks[(string) ($node['label'] ?? '') . '|' . (string) $node['href']] = true;
+            }
+            $athCollectLinks($kids);
+        }
+    };
+    foreach ($athNavGroups as $athGroup) {
+        if (!str_starts_with((string) ($athGroup['key'] ?? ''), 'mon-')) {
+            $athCollectLinks($athGroup['items'] ?? []);
+        }
+    }
+    foreach ($athNavGroups as $athGroupIndex => $athGroup) {
+        if (!str_starts_with((string) ($athGroup['key'] ?? ''), 'mon-')) {
+            continue;
+        }
+        $athNavGroups[$athGroupIndex]['items'] = array_values(array_filter(
+            $athGroup['items'] ?? [],
+            static fn (array $item): bool => ($item['children'] ?? []) !== []
+                || !isset($athManagedLinks[(string) ($item['label'] ?? '') . '|' . (string) ($item['href'] ?? '')])
+        ));
+    }
+    $athNavGroups = array_values(array_filter($athNavGroups, static fn (array $group): bool => ($group['items'] ?? []) !== []));
+}
 $athNavGroups = \App\Support\BackOfficeNavTree::resolve($athNavGroups, $p);
 if (function_exists('i18n_translate_nav_item')) {
     $athNavGroups = array_map('i18n_translate_nav_item', $athNavGroups);

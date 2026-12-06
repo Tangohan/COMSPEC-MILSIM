@@ -1952,12 +1952,17 @@
       state.currentMapSlug = slug;
       updateTheatreLabel();
       updateSyncBadge();
+      // Calques SSE (sse-map-layers.js) : carte prête. Seules les cartes du jeu ont des mètres Arma (monde et image : non pris en charge).
+      try {
+        window.dispatchEvent(new CustomEvent('comspec:tacmap-ready', { detail: { map: map, type: state.currentMapType, mapId: state.currentMapId, getMapId: function () { return state.currentMapId; } } }));
+      } catch (e) { /* l'événement est facultatif */ }
 
       mapIntervals.forEach(function (id) { clearInterval(id); });
       mapIntervals = [];
       if (!isWorld) {
-        mapIntervals.push(setInterval(syncUnits, syncMs));
-        mapIntervals.push(setInterval(refreshSecondaryLayers, Math.max(syncMs, 12000)));
+        // Onglet caché : aucune requête (lecture reprise au tick suivant, une fois l'onglet revenu).
+        mapIntervals.push(setInterval(function () { if (!document.hidden) syncUnits(); }, syncMs));
+        mapIntervals.push(setInterval(function () { if (!document.hidden) refreshSecondaryLayers(); }, Math.max(syncMs, 12000)));
         syncUnits();
         refreshSecondaryLayers();
       } else {

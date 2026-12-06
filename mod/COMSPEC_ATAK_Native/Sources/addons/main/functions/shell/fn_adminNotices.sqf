@@ -5,7 +5,8 @@
     Chaque nouvel avis : alerte de la couleur du genre dans l'écran du téléphone (jamais sur l'écran de jeu), notification, et carte en tête de l'app Alertes
     jusqu'à ce que le joueur appuie sur COMPRIS (validé sur Athena par « AdminControl.Ack »).
     Params : [action, argument]
-      "check"        client : demande les avis à Athena (toutes les 30 s au plus). Sans téléphone sur le joueur, seule la
+      "check"        client : demande les avis à Athena (toutes les 30 s au plus, 60 s téléphone rangé et terminal non
+                     compromis, 10 s avec le vrai téléphone ouvert). Sans téléphone sur le joueur, seule la
                      demande de réparation est traitée : un joueur dont le jeu plante en prenant un téléphone n'en a pas
       "show" ligne   alerte, notification et vibration pour un avis
       "ack" id       COMPRIS : retire la carte et prévient Athena
@@ -44,6 +45,10 @@ switch (_act) do {
         if (!hasInterface) exitWith {};
         // Vrai téléphone ouvert depuis le jeu (« Sur mon téléphone », fn_mobileQr) : ses envois arrivent toutes les 10 s.
         private _every = [30, 10] select ((missionNamespace getVariable ["COMSPEC_ATAK_MobileUntil", -1]) > diag_tickTime);
+        // Téléphone rangé et terminal non compromis : une requête par minute suffit (l'avis s'affiche dans l'écran du
+        // téléphone, jamais sur l'écran de jeu). Avant : toutes les 30 s pour chaque joueur relié, téléphone rangé compris.
+        if (_every isEqualTo 30 && {isNull ([] call comspec_atak_native_fnc_display)}
+            && {(count (missionNamespace getVariable ["COMSPEC_ATAK_CompActive", createHashMap])) isEqualTo 0}) then { _every = 55; }; // passage de 30 s : un sur deux
         if (diag_tickTime - (missionNamespace getVariable ["COMSPEC_ATAK_AdminNoticesAt", -1e9]) < _every) exitWith {};
         if !([] call comspec_atak_native_fnc_bridge) exitWith {};
         if (isNull player) exitWith {};
@@ -76,9 +81,25 @@ switch (_act) do {
             private _new = [];
             private _again = [];
             {
-                (_x splitString toString [9]) params [["_id", ""], ["_kind", "message"], ["_level", "info"], ["_title", ""], ["_body", ""], ["_ack", "1"], ["_meta", ""]];
+                // Découpe aux tabulations en gardant les colonnes vides : splitString les fusionne, et une ligne sans titre
+                // (réglages du CR de fin d'opération) décalait son contenu d'une colonne.
+                private _cols = [];
+                private _rest = _x;
+                private _ti = _rest find (toString [9]);
+                while {_ti >= 0} do {
+                    _cols pushBack (_rest select [0, _ti]);
+                    _rest = _rest select [_ti + 1];
+                    _ti = _rest find (toString [9]);
+                };
+                _cols pushBack _rest;
+                _cols params [["_id", ""], ["_kind", "message"], ["_level", "info"], ["_title", ""], ["_body", ""], ["_ack", "1"], ["_meta", ""]];
+                if (_kind isEqualTo "") then { _kind = "message"; };
+                if (_level isEqualTo "") then { _level = "info"; };
+                if (_ack isEqualTo "") then { _ack = "1"; };
                 // Ligne d'Athena vérifiée avant usage : identifiant numérique attendu, sinon ignorée avec une ligne [WARN].
-                if (_id isEqualTo "" || {(parseNumber _id) < 1}) then {
+                // Les réglages du CR de fin d'opération portent un identifiant « C<nombre> » : acceptés (journal du 14/11 :
+                // « Avis illisible ignoré : C1625425631 debrief_cfg » à chaque relève, réglages jamais appliqués).
+                if (_id isEqualTo "" || {(parseNumber _id) < 1 && {_kind isNotEqualTo "debrief_cfg"}}) then {
                     ["WARN", "ATHENA", format ["Avis illisible ignoré : %1", _x select [0, 60]]] call comspec_atak_native_fnc_log;
                     continue;
                 };
@@ -179,7 +200,7 @@ switch (_act) do {
     case "state";
     case "show": {
         if (!hasInterface) exitWith {};
-        _arg params [["_id", ""], ["_kind", "message"], "", ["_title", ""], ["_body", ""], "", "", ["_meta", ""]];
+        _arg params [["_id", ""], ["_kind", "message"], "", ["_title", ""], ["_body", ""], ["_needAck", false], "", ["_meta", ""]];
         (["style", _arg] call comspec_atak_native_fnc_adminNotices) params ["_t", "_msg", "_rgba", "_type"];
         // Compromission déclarée (manuelle) : mode « terminal compromis » ; levée ou certificat neuf : retour à la normale.
         private _m = ["meta", _meta] call comspec_atak_native_fnc_compromiseView;
@@ -206,7 +227,8 @@ switch (_act) do {
         if (_act isEqualTo "state") exitWith { call _render; };
         // Détail donné par Athena (motif, référence, numéro) sous le texte de l'avis.
         private _detail = [_msg, format ["%1 · %2", _msg, _body]] select (_kind isNotEqualTo "message" && {_body isNotEqualTo ""});
-        [toUpper _t, _detail, _from, _rgba, 14] call comspec_atak_native_fnc_fullAlert;
+        // Retour du propriétaire : les messages restaient « Affiché en jeu » car seul COMPRIS (app Alertes) validait ; OK du bandeau valide aussi.
+        [toUpper _t, _detail, _from, _rgba, 14, ["", _id] select (_needAck isEqualTo true)] call comspec_atak_native_fnc_fullAlert;
         [_type, format ["%1 : %2", _t, _detail], 12, 95, "ALERTS"] call comspec_atak_native_fnc_notify;
         call _render;
     };

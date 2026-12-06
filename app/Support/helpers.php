@@ -54,6 +54,53 @@ if (!function_exists('asset_url')) {
     }
 }
 
+if (!function_exists('athena_seasonal_logo')) {
+    /**
+     * Emblème Athena de saison : la variante de Noël du 1er au 31 décembre (fuseau du site), sinon null.
+     * ATHENA_SEASONAL_LOGO=0 la coupe ; ATHENA_SEASONAL_LOGO=xmas la force (aperçu hors saison).
+     * Ne concerne que l'emblème Athena, jamais le logo d'une communauté.
+     */
+    function athena_seasonal_logo(?\DateTimeInterface $now = null): ?string
+    {
+        $switch = strtolower(trim((string) env('ATHENA_SEASONAL_LOGO', '')));
+        if (in_array($switch, ['0', 'off', 'false', 'no'], true)) {
+            return null;
+        }
+        $xmas = 'assets/images/opt/athena-eagle-xmas-96.png';
+        if ($switch === 'xmas') {
+            return $xmas;
+        }
+        try {
+            $tz = new \DateTimeZone((string) env('APP_TIMEZONE', 'Europe/Paris'));
+        } catch (\Throwable) {
+            $tz = new \DateTimeZone('Europe/Paris');
+        }
+        $local = \DateTimeImmutable::createFromInterface($now ?? new \DateTimeImmutable('now'))->setTimezone($tz);
+
+        return $local->format('n') === '12' ? $xmas : null;
+    }
+}
+
+if (!function_exists('athena_seasonal_logo_img')) {
+    /**
+     * Balise <img> de l'emblème de saison, à poser dans le carré de marque (taille fixée par le carré : aucun
+     * décalage de mise en page). Chaîne vide hors saison : la vue garde alors son rendu habituel.
+     */
+    function athena_seasonal_logo_img(?\DateTimeInterface $now = null): string
+    {
+        $logo = athena_seasonal_logo($now);
+        if ($logo === null) {
+            return '';
+        }
+        $src = htmlspecialchars(asset_url($logo), ENT_QUOTES, 'UTF-8');
+        $src2x = htmlspecialchars(asset_url(str_replace('-96.png', '-192.png', $logo)), ENT_QUOTES, 'UTF-8');
+
+        return '<img src="' . $src . '" srcset="' . $src . ' 1x, ' . $src2x . ' 3x" alt="" aria-hidden="true"'
+            . ' width="96" height="96" loading="eager" decoding="async"'
+            . ' style="display:block;width:100%;height:100%;object-fit:contain">';
+    }
+}
+
 if (!function_exists('e')) {
     /**
      * Échappe une valeur pour l’HTML (vues).
@@ -689,11 +736,12 @@ if (!function_exists('email_html_layout')) {
     /**
      * Enveloppe HTML transactionnelle — Athena milsim / DSFR (épuré, tables, inline).
      *
-     * @param array{accent?: string, footer_note?: string, kicker?: string} $options
+     * @param array{accent?: string, footer_note?: string, kicker?: string, lang?: 'fr'|'en'} $options
      */
     function email_html_layout(string $preheader, string $heading, string $bodyHtml, array $options = []): string
     {
         $accent = (string) ($options['accent'] ?? 'emerald');
+        $language = ($options['lang'] ?? 'fr') === 'en' ? 'en' : 'fr';
         $accentHex = email_html_accent_hex($accent);
         $footerNote = isset($options['footer_note']) ? trim((string) $options['footer_note']) : '';
         $kicker = isset($options['kicker']) ? trim((string) $options['kicker']) : '';
@@ -711,7 +759,7 @@ if (!function_exists('email_html_layout')) {
 
         $wrappedBody = '<div style="font-family:' . $font . ';font-size:16px;line-height:1.65;color:#3a3a3a;">' . $bodyHtml . '</div>';
 
-        return '<!DOCTYPE html><html lang="fr"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">'
+        return '<!DOCTYPE html><html lang="' . $language . '"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">'
             . '<meta name="viewport" content="width=device-width,initial-scale=1.0">'
             . '<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">'
             . '<title>' . $h . '</title>'
@@ -843,6 +891,19 @@ if (!function_exists('registration_alert_inbox_email')) {
         }
 
         return null;
+    }
+}
+
+if (!function_exists('jnet_moi_url')) {
+    /**
+     * Adresse d'une page « Ma situation » du membre dans JNET (/jnet/moi/…) : jnet_moi_url('qualifications'),
+     * jnet_moi_url('avancement', [], 'mav-aff-title'). La table des pages est App\Support\JnetMemberPaths.
+     *
+     * @param array<string, scalar> $query
+     */
+    function jnet_moi_url(string $slug = '', array $query = [], string $fragment = ''): string
+    {
+        return \App\Support\JnetMemberPaths::url($slug, $query, $fragment);
     }
 }
 
@@ -1340,6 +1401,14 @@ if (!function_exists('back_office_nav_permission_rules')) {
                     'personnel.grades.manage', 'personnel.assignments.manage', 'personnel.status.manage',
                 ],
             ],
+            // Demandes RH : la file réunit élévations, corrections et mobilité ; visible de qui voyait l’un des trois
+            // anciens écrans (droits du bureau Effectifs et des corrections). La page ne liste que les types lisibles.
+            'back-office/demandes-rh' => [
+                'any_permissions' => [
+                    'organization.effectifs.hub.view', 'personnel.profile.update', 'personnel.assignments.manage',
+                    'personnel.grades.manage', 'personnel.status.manage', 'admin.organization', 'admin.access',
+                ],
+            ],
             'admin/system/advanced-fiche-edit' => [
                 'any_permissions' => ['admin.system'],
             ],
@@ -1430,7 +1499,7 @@ if (!function_exists('back_office_nav_rule_for_path')) {
     {
         $path = trim($path, '/');
         // La racine et les pages personnelles opérateur sont ouvertes à tout membre authentifié.
-        if ($path === 'back-office' || str_starts_with($path, 'back-office/ma-situation')) {
+        if ($path === 'back-office' || str_starts_with($path, 'back-office/ma-situation') || \App\Support\JnetMemberPaths::isMemberPath($path)) {
             return null;
         }
         if ($path === '') {
@@ -1925,7 +1994,7 @@ if (!function_exists('training_lms_redirect_legacy_bo_training_to_formation')) {
         if ($qs !== '') {
             $target .= (str_contains($target, '?') ? '&' : '?') . $qs;
         }
-        $code = strtoupper($request->method()) === 'POST' ? 307 : 302;
+        $code = strtoupper($request->method()) === 'POST' ? 307 : 301;
 
         return \App\Core\Response::redirect($target, $code);
     }
@@ -1944,7 +2013,7 @@ if (!function_exists('training_lms_admin_redirect_from_legacy')) {
             $target .= (str_contains($target, '?') ? '&' : '?') . $qs;
         }
 
-        return \App\Core\Response::redirect($target);
+        return \App\Core\Response::redirect($target, 301);
     }
 }
 
@@ -2001,6 +2070,44 @@ if (!function_exists('effectifs_workspace_url')) {
         $suffix = trim($suffix, '/');
 
         return $suffix === '' ? url($base) : url($base . '/' . $suffix);
+    }
+}
+
+if (!function_exists('effectifs_desk_path')) {
+    /**
+     * Chemin URL de la vue « logiciel » du Bureau des effectifs (page dédiée plein écran), sans slash initial.
+     */
+    function effectifs_desk_path(): string
+    {
+        return 'back-office/bureau-effectifs';
+    }
+}
+
+if (!function_exists('effectifs_desk_url')) {
+    /**
+     * Lien vers le Bureau des effectifs plein écran ; $suffix : 'donnees' (lecture JSON de la vue).
+     */
+    function effectifs_desk_url(string $suffix = ''): string
+    {
+        $suffix = trim($suffix, '/');
+
+        return $suffix === '' ? url(effectifs_desk_path()) : url(effectifs_desk_path() . '/' . $suffix);
+    }
+}
+
+if (!function_exists('effectifs_member_url')) {
+    /**
+     * Fiche d'un membre, avec en option une fenêtre ouverte d'emblée (?ouvrir=etat-civil, fonctions, langues,
+     * portrait, elevation, depart : voir eff-member.js ; un nom inconnu est ignoré) et une ancre de carte.
+     */
+    function effectifs_member_url(int $userId, string $open = '', string $anchor = ''): string
+    {
+        $url = effectifs_workspace_url('membres/' . $userId);
+        if ($open !== '' && preg_match('/^[a-z-]+$/', $open) === 1) {
+            $url .= '?ouvrir=' . $open;
+        }
+
+        return $anchor !== '' ? $url . '#' . ltrim($anchor, '#') : $url;
     }
 }
 
@@ -2084,6 +2191,12 @@ if (!function_exists('training_course_default_cover_url')) {
      */
     function training_course_default_cover_url(): string
     {
+        // L'original pèse 9,5 Mo (4800 × 3195) : la variante 1600 px (0,24 Mo) est servie quand elle est présente.
+        $light = 'assets/images/opt/formation-de-specialite-1600.jpg';
+        if (is_file(base_path('public/' . $light))) {
+            return rtrim(url(''), '/') . '/' . $light;
+        }
+
         return rtrim(url(''), '/') . '/assets/images/formation-de-specialite.jpg';
     }
 }
@@ -2507,10 +2620,10 @@ if (!function_exists('sse_ui_classification_options')) {
         }
 
         return [
-            'encadrement' => 'Encadrement',
-            'confidentiel' => 'Confidentiel',
-            'tres_restreint' => 'Diffusion très restreinte',
-            'interne' => 'Diffusion interne',
+            'encadrement' => 'Confidentiel (C)',
+            'confidentiel' => 'Secret (S)',
+            'tres_restreint' => 'Très secret (TS)',
+            'interne' => 'Information non classifiée contrôlée (CUI)',
         ];
     }
 }
@@ -2555,7 +2668,7 @@ if (!function_exists('sse_ui_classification_label')) {
         $code = sse_ui_classification_normalize($code ?? sse_ui_classification());
         $opts = sse_ui_classification_options();
 
-        return $opts[$code] ?? 'Confidentiel';
+        return $opts[$code] ?? 'Secret (S)';
     }
 }
 
@@ -2624,11 +2737,49 @@ if (!function_exists('member_name')) {
             $row['trigram'] = '';
         }
 
-        return \App\Support\MemberName::format(
-            $row,
-            \App\Services\Personnel\MemberNameSettings::formatFor($settings, $context),
-            $allowGrade && $settings['show_grade']
+        return \App\Support\MemberIdentity::display($row, $context, $tenantId, $allowGrade, $settings)['primary'];
+    }
+}
+
+if (!function_exists('member_label')) {
+    /**
+     * Nom d'un membre dont la ligne ne porte que id (ou user_id), display_name, callsign : le prénom et le nom du
+     * personnage sont repris de sa fiche, puis règle unique (indicatif, nom du compte, « Membre »). Texte brut.
+     *
+     * @param array<string, mixed> $row
+     */
+    function member_label(array $row, string $context = 'list', ?int $tenantId = null): string
+    {
+        return \App\Support\MemberIdentity::labelForUser($row, $context, $tenantId);
+    }
+}
+
+if (!function_exists('member_labels_preload')) {
+    /**
+     * Charge d'un coup l'identité du personnage des membres d'une liste avant une boucle d'appels à member_label().
+     *
+     * @param list<array<string, mixed>> $rows
+     */
+    function member_labels_preload(array $rows, string $idKey = 'id', ?int $tenantId = null): void
+    {
+        \App\Support\MemberIdentity::preload(
+            $tenantId ?? (int) \App\Core\Session::get('tenant_id'),
+            array_map(static fn ($r): int => is_array($r) ? (int) ($r[$idKey] ?? 0) : 0, $rows)
         );
+    }
+}
+
+if (!function_exists('member_identity')) {
+    /**
+     * Point unique d'affichage d'un membre : nom principal, ligne secondaire, indicatif, trigramme, origine du nom.
+     * Contextes « list », « card » ou « c2 ». Texte brut : la vue échappe. Voir App\Support\MemberIdentity.
+     *
+     * @param array<string, mixed> $row first_name, last_name, callsign, display_name, trigram, grade_short, anonymized
+     * @return array{primary: string, secondary: string, callsign: string, trigram: string, source: string}
+     */
+    function member_identity(array $row, string $context = 'list', ?int $tenantId = null, bool $allowGrade = true): array
+    {
+        return \App\Support\MemberIdentity::display($row, $context, $tenantId, $allowGrade);
     }
 }
 

@@ -30,10 +30,12 @@ final class PlayerDataRetentionCronJob implements CronJobInterface
         ['atak_ingest_player_daily', 'day < DATE_SUB(CURDATE(), INTERVAL 400 DAY)', 'Débit par joueur de plus de 13 mois'],
         ['atak_ingest_error_daily', 'day < DATE_SUB(CURDATE(), INTERVAL 400 DAY)', 'Rejets d’ingestion de plus de 13 mois'],
         ['atak_web_commands', "status NOT IN ('pending', 'accepted') AND created_at < DATE_SUB(NOW(), INTERVAL 30 DAY)", 'Commandes du poste vers les téléphones terminées depuis 30 jours'],
+        ['atak_toc_phone_events', "status NOT IN ('queued', 'delivered', 'running') AND created_at < DATE_SUB(NOW(), INTERVAL 180 DAY)", 'Journal des actions du poste TOC sur les téléphones de plus de 6 mois'],
         ['atak_unit_motion_samples', 'sampled_at < DATE_SUB(NOW(), INTERVAL 1 DAY)', 'Échantillons de mouvement des unités de plus d’un jour'],
         ['atak_unit_motion', 'computed_at < DATE_SUB(NOW(), INTERVAL 7 DAY)', 'État de mouvement des unités non recalculé depuis 7 jours'],
         ['atak_vehicle_position_history', 'recorded_at < DATE_SUB(NOW(), INTERVAL 365 DAY)', 'Historique de positions des véhicules de plus d’un an'],
         ['atak_chat_messages', 'created_at < DATE_SUB(NOW(), INTERVAL 365 DAY)', 'Messages du tchat ATAK de plus d’un an'],
+        ['player_sessions', 'started_at < DATE_SUB(NOW(), INTERVAL 400 DAY)', 'Sessions de jeu sur le serveur de plus de 13 mois'],
     ];
 
     private const BATCH = 5000;
@@ -57,8 +59,8 @@ final class PlayerDataRetentionCronJob implements CronJobInterface
     public function description(): string
     {
         return 'Efface les traces de jeu des comptes supprimés (carte, registre opérateur, mods, statistiques) '
-            . 'et les données de jeu périmées : unités sans signe de vie depuis 30 jours, sessions mortes, '
-            . 'demandes de liaison expirées, relevés anciens.';
+            . 'et les données de jeu périmées : unités sans signe de vie depuis 30 jours (24 heures dans la communauté '
+            . 'par défaut des comptes sans communauté), sessions mortes, demandes de liaison expirées, relevés anciens.';
     }
 
     /** @return array{ok: bool, summary: string, details: array<string, mixed>} */
@@ -96,6 +98,28 @@ final class PlayerDataRetentionCronJob implements CronJobInterface
             }
         }
 
+        // Communauté par défaut (comptes sans communauté) : pistes sans signe de vie depuis 24 h, et fichiers d'état
+        // des cartes réservées aux parties. Les communautés réelles gardent la règle des 30 jours ci-dessus.
+        try {
+            $defaultTenants = \App\Support\AtakPartyScope::defaultTenantIds($this->pdo);
+            $n = 0;
+            foreach ($defaultTenants as $tenantId) {
+                $n += \App\Support\AtakPartyScope::purgeStaleDefaultUnits($this->pdo, $tenantId, true)['deleted'];
+            }
+            if ($n > 0) {
+                $details['retention']['atak_units_default_community'] = $n;
+            }
+            if ($defaultTenants !== [] && function_exists('base_path')) {
+                $details['default_community_files'] = \App\Support\AtakPartyScope::sweepReservedMapFiles(
+                    base_path('storage/cache'),
+                    $defaultTenants,
+                    true
+                )['deleted'];
+            }
+        } catch (\Throwable $e) {
+            $details['errors']['atak_units_default_community'] = mb_substr($e->getMessage(), 0, 160);
+        }
+
         $ret = array_sum($details['retention']);
 
         return [
@@ -123,6 +147,7 @@ final class PlayerDataRetentionCronJob implements CronJobInterface
             'atak_terminals' => 'user_id',
             'game_player_mods' => null,
             'user_arma_playtime' => 'user_id',
+            'player_sessions' => 'user_id',
             'atak_screen_time' => 'user_id',
             'game_phone_identities' => 'user_id',
             'atak_operator_ids' => 'user_id',

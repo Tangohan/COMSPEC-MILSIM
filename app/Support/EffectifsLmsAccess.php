@@ -35,6 +35,50 @@ final class EffectifsLmsAccess
             || $gate->allows('personnel.profile.update');
     }
 
+    /**
+     * Lire ou télécharger les pièces du coffre RH (contrats, certificats, justificatifs) : les droits de gestion du
+     * dossier, pas simplement l'accès au tableur des effectifs. Un responsable d'affectation ou de grades n'ouvre pas
+     * le coffre.
+     */
+    public static function canViewHrDocuments(Gate $gate): bool
+    {
+        return self::canEditProfiles($gate) || $gate->allows('personnel.status.manage');
+    }
+
+    /**
+     * Voir le suivi du dossier (étapes, échéances, historique). Mêmes personnes que les pièces du coffre RH, donc ceux
+     * qui gèrent déjà le dossier : aucun accès nouveau à l'ouverture ; effectifs.suivi.view l'ouvre à d'autres, au choix
+     * de la communauté (page Niveaux d'accès), et n'est accordé à personne automatiquement.
+     */
+    public static function canViewSuivi(Gate $gate): bool
+    {
+        return self::canViewHrDocuments($gate) || $gate->allows('effectifs.suivi.view') || $gate->allows('effectifs.suivi.manage');
+    }
+
+    /**
+     * Modifier le suivi du dossier : administrateurs de la communauté (déjà maîtres de toute la fiche) ou droit
+     * effectifs.suivi.manage. Un responsable RH sans ce droit consulte mais ne modifie pas.
+     */
+    public static function canManageSuivi(Gate $gate): bool
+    {
+        return $gate->allows('admin.organization')
+            || $gate->allows('admin.access')
+            || $gate->allows('effectifs.suivi.manage');
+    }
+
+    /**
+     * Décerner une décoration depuis la fiche. Exactement les droits qui ouvrent l'écran des décorations
+     * (OrganizationAdminMiddleware, préfixe /back-office/referentiels/decorations) : aucun droit nouveau.
+     */
+    public static function canAwardDecorations(Gate $gate): bool
+    {
+        return $gate->allows('admin.organization')
+            || $gate->allows('admin.access')
+            || $gate->allows('site.support')
+            || $gate->allows('personnel.awards.manage')
+            || $gate->allows('personnel.badges.manage');
+    }
+
     public static function canManageStatus(Gate $gate): bool
     {
         return $gate->allows('admin.organization')

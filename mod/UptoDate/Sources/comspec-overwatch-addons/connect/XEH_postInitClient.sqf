@@ -22,12 +22,12 @@ if (([] call comspec_overwatch_connect_fnc_athenaMode) isEqualTo "off") then {
             ["notify"] call comspec_atak_native_fnc_athenaChoice;
         };
         // Sans ATAK natif : pas de fenêtre ouverte d'office par-dessus le jeu ; alerte dans le journal du téléphone,
-        // la question s'ouvre sur action du joueur (menu Échap › Service Athéna).
+        // la question s'ouvre sur action du joueur (menu Échap › ATHENA Configuration › Service Athéna).
         [
             format [
                 "%1 (%2)",
                 ("Votre unité utilise-t-elle le service Athéna ?" call comspec_overwatch_connect_fnc_tr),
-                ("menu Échap › Service Athéna" call comspec_overwatch_connect_fnc_tr)
+                ("menu Échap › ATHENA Configuration › Service Athéna" call comspec_overwatch_connect_fnc_tr)
             ],
             "link",
             "warn"
@@ -58,3 +58,9 @@ if (([] call comspec_overwatch_connect_fnc_athenaMode) isEqualTo "off") then {
     [] call comspec_overwatch_connect_fnc_aceLoadoutsRepair;
     [] call comspec_overwatch_connect_fnc_arsenalInitOverlay;
 }, [], 12] call CBA_fnc_waitAndExecute;
+
+// Catalogue SSE du site (listes du SEEK II, des modules Zeus et d'Eden) : les listes vivantes de la partie précédente
+// sont oubliées, puis le site est lu une fois la liaison établie. Le SEEK II ouvert se remet à jour à chaque lecture.
+["reset"] call comspec_overwatch_connect_fnc_sseCatalogue;
+[{ ["ensure"] call comspec_overwatch_connect_fnc_sseCatalogue; }, [], 25] call CBA_fnc_waitAndExecute;
+["comspec_sse_catalogueUpdated", { [false] call comspec_overwatch_connect_fnc_sseCatalogueSeek; }] call CBA_fnc_addEventHandler;

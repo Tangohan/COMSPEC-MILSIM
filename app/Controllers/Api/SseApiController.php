@@ -16,6 +16,8 @@ use App\Services\Sse\SseAutomationService;
 use App\Services\Sse\SseCrossMatchService;
 use App\Services\Sse\SseDigitalLabService;
 use App\Services\Sse\SseIntelFoundationService;
+use App\Services\Sse\SseSeekPhotoService;
+use App\Services\Sse\SseSignatureStrokes;
 use App\Services\Sse\SseTerrainService;
 use App\Services\Tactical\AtakActivityLogService;
 use App\Support\AtakArmaWriteGuard;
@@ -84,6 +86,8 @@ final class SseApiController
             $filters,
             static fn ($v) => $v !== null && $v !== ''
         ));
+        // Le jeu ne reçoit ni les dossiers clos ni les fiches verrouillées (habilitation du téléphone inconnue : échec fermé).
+        $persons = $this->persons->withoutGameHidden($tenantId, $persons);
         $summaries = $this->persons->biometricSummariesForPersons(
             $tenantId,
             array_map(static fn (array $p) => (int) ($p['id'] ?? 0), $persons)
@@ -121,6 +125,13 @@ final class SseApiController
         $body = $this->enrichSeekCaptureLocation($body);
         $mapId = $this->mapId($request, true);
 
+        // Traits de la signature tracée au SEEK II : traités à part (jamais gardés dans le journal de transmission).
+        $sigStrokes = null;
+        if (is_array($body['signature'] ?? null) && array_key_exists('strokes', $body['signature'])) {
+            $sigStrokes = $body['signature'];
+            unset($body['signature']['strokes'], $body['signature']['aspect']);
+        }
+
         $last = trim((string) ($body['last_name'] ?? ''));
         $first = trim((string) ($body['first_name'] ?? ''));
         $alias = trim((string) ($body['alias'] ?? ''));
@@ -149,6 +160,10 @@ final class SseApiController
 
         $samples = is_array($body['biometric_samples'] ?? null) ? $body['biometric_samples'] : [];
         $existing = $this->persons->findLikelyDuplicate($tenantId, $mapId, $data);
+        // Une fiche close ou verrouillée n'est ni renvoyée ni complétée depuis le terminal : la retransmission crée une fiche ouverte.
+        if ($existing !== null && $this->persons->withoutGameHidden($tenantId, [$existing]) === []) {
+            $existing = null;
+        }
         $existingSamples = [];
         if ($existing !== null) {
             $existingSamples = $this->persons->listBiometricSamples((int) $existing['id'], $tenantId);
@@ -191,7 +206,11 @@ final class SseApiController
                     (string) ($data['submitter_callsign'] ?? 'Terrain')
                 );
             }
+            $sigStored = $this->storeSeekSignature($sigStrokes, $existingId, $tenantId);
             $existing = $this->persons->findById($existingId, $tenantId) ?? $existing;
+            if ($sigStored !== null) {
+                $existing['signature_drawn'] = $sigStored;
+            }
             $existing['duplicate'] = true;
             $existing['updated'] = $filled !== [] || !empty($filing['newly_linked']);
             $existing['filing'] = $filing;
@@ -227,6 +246,19 @@ final class SseApiController
                         'pos_z' => $sample['pos_z'] ?? $body['pos_z'] ?? null,
                     ], static fn ($v) => $v !== null && $v !== '');
                 }
+                // Motifs et détail de capture du SEEK II (facultatifs) : rangés avec les conditions du relevé.
+                $captureNotes = \App\Support\SseCaptureNotes::notes($sample['notes'] ?? null);
+                $captureDetail = \App\Support\SseCaptureNotes::detail($sample['detail'] ?? null);
+                if ($captureNotes !== [] || $captureDetail !== []) {
+                    $cond = is_array($sample['conditions'] ?? null) ? $sample['conditions'] : [];
+                    if ($captureNotes !== []) {
+                        $cond['capture_notes'] = $captureNotes;
+                    }
+                    if ($captureDetail !== []) {
+                        $cond['capture_detail'] = $captureDetail;
+                    }
+                    $sample['conditions'] = $cond;
+                }
                 $this->persons->addBiometricSample($id, $tenantId, $sample);
             }
         }
@@ -253,8 +285,12 @@ final class SseApiController
         );
         $filedCaseId = !empty($filing['case']['id']) ? (int) $filing['case']['id'] : null;
 
+        $sigStored = $this->storeSeekSignature($sigStrokes, $id, $tenantId);
         $person = $this->persons->findById($id, $tenantId);
         if (is_array($person)) {
+            if ($sigStored !== null) {
+                $person['signature_drawn'] = $sigStored;
+            }
             $person['filing'] = $filing;
             $person['biometric_samples'] = $this->persons->listBiometricSamples($id, $tenantId);
 
@@ -387,7 +423,7 @@ final class SseApiController
         }
         $id = (int) ($params['id'] ?? 0);
         $person = $this->persons->findById($id, $r);
-        if ($person === null) {
+        if ($person === null || $this->persons->withoutGameHidden($r, [$person]) === []) {
             return Response::json(['error' => 'not_found', 'message' => 'Fiche introuvable.'], 404);
         }
         $person['biometric_samples'] = $this->persons->listBiometricSamples($id, $r);
@@ -411,6 +447,9 @@ final class SseApiController
         }
 
         $person = $this->persons->findByTargetUnit($r, $this->mapId($request), $netId);
+        if (is_array($person) && $this->persons->withoutGameHidden($r, [$person]) === []) {
+            $person = null;
+        }
         if (is_array($person)) {
             $person['biometric_samples'] = $this->persons->listBiometricSamples((int) $person['id'], $r);
         }
@@ -457,6 +496,16 @@ final class SseApiController
         }
         $userId = is_array($actor) && isset($actor['user_id']) ? (int) $actor['user_id'] : null;
         $filing['newly_linked'] = $this->cases->linkPerson($caseId, $personId, $tenantId, $userId, 'Classement depuis le terminal SEEK');
+        // Trace du pourquoi (Cerbère-Création / Cerbère-Liaison) : sans elle, le dossier « ouvert tout seul » n'explique rien.
+        \App\Services\Sse\SseProvenance::cerbere(
+            $tenantId,
+            ['person', $personId],
+            ['case', $caseId],
+            'filed_in',
+            !empty($found['created']) ? 'cerbere.create.case_from_code' : 'cerbere.link.case_terminal',
+            'Code « ' . $caseCode . ' » saisi par ' . $callsign . '.',
+            $userId
+        );
         $filing['linked'] = true;
         $filing['case'] = [
             'id' => $caseId,
@@ -484,8 +533,15 @@ final class SseApiController
             return $actor;
         }
 
+        // Cliché du terminal SEEK II envoyé avec la référence de la fiche signée (REC-…) : « SIGNER ET ENVOYER » ne crée pas
+        // de fiche personne, la photo n'avait donc aucun identifiant numérique où se joindre.
+        $recRef = (string) ($params['id'] ?? '');
+        if (SseSeekPhotoService::isRecReference($recRef)) {
+            return $this->seekPhotoStore($tenantId, $recRef, $actor);
+        }
+
         $person = $this->persons->findById($personId, $tenantId);
-        if ($person === null) {
+        if ($person === null || $this->persons->withoutGameHidden($tenantId, [$person]) === []) {
             return Response::json(['error' => 'not_found', 'message' => 'Fiche introuvable.'], 404);
         }
 
@@ -609,6 +665,49 @@ final class SseApiController
         return Response::json($photo ?? ['id' => $photoId, 'image_path' => $relative], 201);
     }
 
+    /**
+     * Cliché du visage d'une fiche SEEK II (POST /api/sse/persons/REC-…/photos). Rangé à la photothèque SSE, hors du dossier
+     * public, et relié à l'identité de la fiche ; voir SseSeekPhotoService.
+     *
+     * @param array<string, mixed> $actor
+     */
+    private function seekPhotoStore(int $tenantId, string $recRef, array $actor): Response
+    {
+        $file = TerrainUploadedImage::fromGlobals();
+        if ($file === null && TerrainUploadedImage::declaredBodyExceedsPostMax()) {
+            return Response::json(['error' => 'file_too_large', 'message' => 'La photo est trop lourde. Essayez une capture plus légère.'], 400);
+        }
+        if ($file === null) {
+            return Response::json(['error' => 'missing_image', 'message' => 'Aucune photo reçue. Reprenez la capture du visage.'], 400);
+        }
+        $author = trim((string) ($_POST['author'] ?? $_POST['author_callsign'] ?? $actor['callsign'] ?? ''));
+        try {
+            $result = (new SseSeekPhotoService())->store($tenantId, $recRef, $file, [
+                'angle' => (string) ($_POST['angle'] ?? 'face'),
+                'author' => $author,
+                'grid' => (string) ($_POST['grid_reference'] ?? $_POST['grid_ref'] ?? ''),
+                'caption' => (string) ($_POST['caption'] ?? ''),
+                'user_id' => isset($actor['user_id']) ? (int) $actor['user_id'] : null,
+            ]);
+        } catch (\PDOException $e) {
+            error_log('[sse/photos] fiche SEEK II : photo non enregistrée : ' . $e->getMessage());
+
+            return Response::json(['error' => 'unavailable', 'message' => 'Photo non enregistrée pour le moment.'], 503);
+        }
+        if (isset($result['error'])) {
+            return Response::json(['error' => $result['error'], 'message' => 'Photo refusée : rien n’a été enregistré.'], $result['status']);
+        }
+        $this->activityLog->record(
+            $tenantId,
+            self::DEFAULT_MAP_ID,
+            'SSE_PHOTO',
+            sprintf('Photo du visage jointe à la fiche SEEK II %s', $result['rec']),
+            $author !== '' ? $author : 'Terrain'
+        );
+
+        return Response::json(['id' => $result['id'], 'rec' => $result['rec'], 'identity_id' => $result['identity_id'], 'duplicate' => $result['duplicate']], $result['duplicate'] ? 200 : 201);
+    }
+
     public function personsBiometricsSim(Request $request, array $params = []): Response
     {
         if (!$this->authArma()) {
@@ -729,6 +828,24 @@ final class SseApiController
         }
 
         return Response::json(['wanted' => $items, 'count' => count($items)]);
+    }
+
+    /**
+     * Avis de recherche posés par la communauté (jeu de rôle), avec leurs codes de motifs et de mesures (code, libellé français et
+     * anglais), un signalement court et la liste des images décrites (type et légende, jamais l'image elle-même).
+     * Format stable : {"notices": [{id, ref, name, type, threat, armed, zone, reasons: [{code, fr, en}], measures: [...],
+     * physical: {...}, images: [{id, kind, caption, main}]}], "count": n}.
+     */
+    public function wantedNotices(Request $request, array $params = []): Response
+    {
+        $r = $this->requireTenant($request);
+        if ($r instanceof Response) {
+            return $r;
+        }
+        $limit = (int) ($request->query('limit') ?? 40);
+        $items = \App\Services\Sse\SseWantedNoticeData::forGame($r, $limit > 0 ? $limit : 40);
+
+        return Response::json(['notices' => $items, 'count' => count($items)]);
     }
 
     /**
@@ -1365,6 +1482,29 @@ final class SseApiController
     }
 
     /**
+     * Signature tracée au SEEK II : valide les traits, dessine le PNG et le range sur la fiche.
+     * Une signature refusée ne bloque jamais la fiche (la signature ATAK d'indicatif reste valable).
+     *
+     * @param array<string, mixed>|null $signature
+     * @return array{ok: bool, error?: string}|null null si aucun trait n'a été envoyé
+     */
+    private function storeSeekSignature(?array $signature, int $personId, int $tenantId): ?array
+    {
+        if ($signature === null) {
+            return null;
+        }
+        $res = SseSignatureStrokes::store($signature, $tenantId);
+        if (!$res['ok'] || empty($res['path'])) {
+            return ['ok' => false, 'error' => (string) ($res['error'] ?? 'Signature refusée.')];
+        }
+        if (!$this->persons->setSignatureImage($personId, $tenantId, (string) $res['path'])) {
+            return ['ok' => false, 'error' => 'Enregistrement de la signature impossible.'];
+        }
+
+        return ['ok' => true];
+    }
+
+    /**
      * Instantané des champs utiles transmis avec la fiche personne.
      *
      * @param array<string, mixed> $body
@@ -1377,7 +1517,7 @@ final class SseApiController
             'last_name', 'first_name', 'alias', 'status', 'age_estimated', 'nationality',
             'language_spoken', 'distinguishing_marks', 'affiliation', 'circumstances',
             'statements', 'confidence_level', 'grid_reference', 'submitter_callsign',
-            'submitter_steam_id', 'target_unit_netid', 'case_code', 'pos_x', 'pos_y', 'pos_z',
+            'submitter_steam_id', 'target_unit_netid', 'case_code', 'wanted_ref', 'pos_x', 'pos_y', 'pos_z',
             'capture_pos_x', 'capture_pos_y', 'capture_pos_z', 'biometrics_simulated',
             'consent_recorded', 'weapons', 'equipment', 'medical_context', 'identity_query',
             'signature', 'biometric_samples',

@@ -17,11 +17,6 @@ $photo = is_array($person['primary_photo'] ?? null) ? $person['primary_photo'] :
 $photoUrl = $photo ? (string) ($photo['url'] ?? '') : '';
 $pid = (int) ($person['id'] ?? 0);
 ?>
-<div class="breadcrumb">
-    Athena / SSE / Objets /
-    <a class="link" href="<?= $h(url('atak/sse/identites')) ?>">Identités</a> /
-    <strong><?= $h($idn) ?></strong>
-</div>
 
 <div class="iw-object-head">
     <?php if ($photoUrl !== ''): ?>
@@ -78,6 +73,13 @@ $pid = (int) ($person['id'] ?? 0);
         <a class="iw-btn" href="<?= $h(url('atak/sse/croisements')) ?>">Comparer / croiser</a>
     </div>
 </div>
+
+<?php if (is_array($work ?? null)) { require __DIR__ . '/persons/_workbar.php'; } ?>
+<?php require __DIR__ . '/_sheet_menu.php'; ?>
+<?php require __DIR__ . '/_person_registry.php'; ?>
+<?php \App\Services\Sse\Links\SseLinksWidget::render('person', $pid); ?>
+<?php \App\Services\Sse\SseIdentifierWidget::render('person', $pid); ?>
+<?php \App\Services\Sse\Attach\SseAttachWindow::section('person', $pid); ?>
 
 <div class="iw-confidence" style="margin-bottom:12px">
     <div><span>Fiabilité source</span><strong><?= $h((string) ($confidence['source'] ?? '—')) ?></strong></div>
@@ -218,6 +220,10 @@ $pid = (int) ($person['id'] ?? 0);
                     <dt>Import</dt><dd><?= $h($objectMeta['import'] ?? '—') ?></dd>
                     <dt>Intégrité</dt><dd><?= $h($objectMeta['integrity'] ?? '—') ?></dd>
                     <dt>Classification</dt><dd><?= $h($objectMeta['classification'] ?? '—') ?></dd>
+                    <?php $drawnSig = is_array($person['signature'] ?? null) ? (string) ($person['signature']['image_path'] ?? '') : ''; ?>
+                    <?php if ($drawnSig !== ''): ?>
+                        <dt>Signature SEEK II</dt><dd><img src="<?= $h(\App\Support\SseImageStorage::inlineSrc($drawnSig)) ?>" alt="Signature tracée au SEEK II" loading="lazy" style="max-height:64px;max-width:100%"></dd>
+                    <?php endif; ?>
                 </dl>
                 <?php if ($provenance !== []): ?>
                     <hr class="sse-sep">
@@ -230,14 +236,19 @@ $pid = (int) ($person['id'] ?? 0);
                 <?php endif; ?>
             </div>
             <p class="sse-note" style="margin-top:10px">
-                Distinction obligatoire : fait · déclaration · observation · corrélation automatique · hypothèse · conclusion validée.
-                Une corrélation algorithmique n’est jamais un fait confirmé.
+                Distinction obligatoire : fait · déclaration · observation · corrélation de Cerbère-Corrélation · hypothèse · conclusion validée.
+                Une corrélation de Cerbère-Corrélation n’est jamais un fait confirmé.
             </p>
         </div>
     </section>
 </div>
 
 <?php require __DIR__ . '/papers/_person_block.php'; ?>
+<?php if (!empty($sheetMenu['ready']) && ($sheetMenu['reason'] ?? null) === null) { require __DIR__ . '/_sheet_issues.php'; } ?>
 <?php
 $sseContent = ob_get_clean();
+if (is_array($work ?? null)) {
+    $sseExtraStyles = ($sseExtraStyles ?? '') . '<link rel="stylesheet" href="' . $h(asset_url('assets/css/sse-persons.css')) . '">';
+    $sseExtraScripts = ($sseExtraScripts ?? '') . '<script src="' . $h(asset_url('assets/js/sse-persons.js')) . '" defer></script>';
+}
 require __DIR__ . '/_layout.php';

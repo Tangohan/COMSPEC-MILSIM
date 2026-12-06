@@ -59,6 +59,18 @@ final class SseIdCheckInsightService
         'mrz_viz_dob' => 'Date de naissance de la bande MRZ différente du recto',
         'mrz_viz_name' => 'Nom de la bande MRZ différent du recto',
         'unknown_number' => 'Numéro jamais délivré',
+        // Contrôle et présentation des papiers entre joueurs (mod SSE, fn_idP2pClient) : niveau N0 « non fait ».
+        'p2p' => 'Contrôle joueur à joueur',
+        'p2p_accepted' => 'Papiers présentés à la demande',
+        'p2p_refused' => 'Refus de présenter ses papiers',
+        'p2p_no_answer' => 'Pas de réponse à la demande',
+        'p2p_presented' => 'Papiers présentés de sa propre initiative',
+        'p2p_show' => 'Papiers montrés',
+        'p2p_give' => 'Papiers remis en main',
+        'p2p_reason_no_papers' => 'Motif : n’a pas ses papiers sur lui',
+        'p2p_reason_not_now' => 'Motif : pas maintenant',
+        'p2p_reason_no_authority' => 'Motif : conteste l’autorité du contrôleur',
+        'p2p_reason_superior' => 'Motif : renvoie vers son supérieur',
     ];
 
     private Database $db;
@@ -115,6 +127,11 @@ final class SseIdCheckInsightService
             $readable = [];
             foreach (array_slice($raw, 0, 12) as $c) {
                 if (is_scalar($c) && (string) $c !== '') {
+                    // Nombre de papiers présentés entre joueurs : « p2p_docs:3 ».
+                    if (preg_match('/^p2p_docs:(\d{1,2})$/', (string) $c, $m) === 1) {
+                        $readable[] = (int) $m[1] > 1 ? (int) $m[1] . ' papiers présentés' : '1 papier présenté';
+                        continue;
+                    }
                     $readable[] = self::CODES[(string) $c] ?? (string) $c;
                 }
             }
@@ -554,7 +571,7 @@ final class SseIdCheckInsightService
         arsort($controllers);
         uksort($byVerdict, static fn (string $a, string $b): int => self::severity($b) <=> self::severity($a));
 
-        // Vérité de jeu (habilitation Confidentiel) : faux réellement présentés, d'après le registre.
+        // Vérité de jeu (habilitation Secret) : faux réellement présentés, d'après le registre.
         $realForgeries = null;
         if ($truth) {
             $realForgeries = 0;
@@ -629,6 +646,28 @@ final class SseIdCheckInsightService
             'created_at' => (string) ($r['created_at'] ?? ''),
             'photos' => count($photos[(int) $r['note_id']] ?? []),
         ], $rows);
+    }
+
+    /**
+     * Filtre d'adresse du tableau de bord : « map » (numéro de carte) et « op » (clé d'opération, « - » = hors opération).
+     *
+     * @return array{map: ?int, op: ?string, opRaw: string}
+     */
+    public static function parseScope(string $mapRaw, string $opRaw): array
+    {
+        $map = max(0, (int) $mapRaw);
+        $opRaw = trim($opRaw);
+        $opRaw = mb_substr($opRaw, 0, 64);
+
+        return ['map' => $map > 0 ? $map : null, 'op' => $opRaw === '' ? null : ($opRaw === '-' ? '' : $opRaw), 'opRaw' => $opRaw];
+    }
+
+    /** Chaîne d'adresse (« ?map=2&op=X ») qui garde le périmètre choisi sur les pages liées ; vide si aucun filtre. */
+    public static function scopeQuery(?int $map, string $opRaw, array $extra = []): string
+    {
+        $q = array_filter(['map' => $map !== null && $map > 0 ? (string) $map : '', 'op' => $opRaw] + $extra, static fn ($v): bool => (string) $v !== '');
+
+        return $q === [] ? '' : '?' . http_build_query($q);
     }
 
     /** Opérations proposées dans le filtre du tableau de bord. */

@@ -234,6 +234,18 @@ final class TenantTypeConfig
             return null;
         }
 
+        // Les pages « Ma situation » du membre (jnet/moi/…) suivent les règles de leur ancienne adresse
+        // (back-office/ma-situation/…) : sans cette traduction, le préfixe « jnet », toujours ouvert, ferait échapper la
+        // ligne ATAK, les effectifs et les opérations au profil de la communauté.
+        $legacy = \App\Support\JnetMemberPaths::toLegacy($uri);
+        if ($legacy !== null) {
+            $uri = $legacy;
+        }
+        // Les comptes rendus du JNET sont ceux du back-office ATAK : même module que /back-office/atak/comptes-rendus.
+        if ($uri === 'jnet/comptes-rendus' || str_starts_with($uri, 'jnet/comptes-rendus/')) {
+            return 'atak';
+        }
+
         // Préfixes toujours ouverts (compte, auth, navigation transversale).
         foreach ([
             'account',
@@ -349,6 +361,8 @@ final class TenantTypeConfig
             'back-office/ressources/effectifs/nouveau' => 'admin',
             'back-office/ressources/effectifs/roles' => 'admin',
             'back-office/ressources/effectifs/droits' => 'admin',
+            'back-office/ressources/effectifs/registre-droits' => 'admin',
+            'back-office/ressources/effectifs/circuits' => 'admin',
             'back-office/ressources/effectifs/doublons' => 'admin',
             'back-office/ressources/effectifs/departs' => 'admin',
             'back-office/organisation/structure' => 'personnel',
@@ -374,6 +388,7 @@ final class TenantTypeConfig
             'back-office/organisation/unites' => 'personnel',
             'back-office/organisation/grades' => 'personnel',
             'back-office/organisation/qualite-donnees' => 'personnel',
+            'back-office/organisation/fiabilisation' => 'personnel',
             'back-office/organisation/disponibilite' => 'personnel',
             'back-office/referentiels/qualifications' => 'personnel',
             'back-office/espace-aerien' => 'personnel',
@@ -384,6 +399,7 @@ final class TenantTypeConfig
             'back-office/onboarding-members' => 'personnel',
             'back-office/ma-situation/ma-fiche' => 'personnel',
             'back-office/ma-situation/unite' => 'personnel',
+            'back-office/ma-situation/fiabilisation' => 'personnel',
             'back-office/ma-situation/qualifications' => 'personnel',
             'back-office/ma-situation/avancement' => 'personnel',
             'back-office/ma-situation/carriere' => 'personnel',
@@ -516,6 +532,9 @@ final class TenantTypeConfig
         if ($path === '') {
             return false;
         }
+        // Les pages du membre (jnet/moi/…) ne sont pas l'extranet JNET : elles suivent la règle de leur ancienne adresse,
+        // sinon le profil qui retire « jnet » (effectifs, carte ATAK) les masquerait toutes.
+        $path = \App\Support\JnetMemberPaths::toLegacy($path) ?? $path;
         foreach (self::hiddenBackOfficePaths($tenantType) as $prefix) {
             if ($path === $prefix || str_starts_with($path, $prefix . '/')) {
                 return true;
@@ -541,6 +560,16 @@ final class TenantTypeConfig
     public static function rosterWithoutAccounts(string $tenantType): bool
     {
         return self::normalizeType($tenantType) === self::TYPE_EFFECTIFS;
+    }
+
+    /**
+     * Mode bureau du registre (fiches sans compte, import et export de tableur, grille « logiciel ») :
+     * propre au profil « Bureau des effectifs », ouvert aussi au profil « Complet ». Reste cloisonné par
+     * communauté (le type est celui de la communauté en cours) ; « Carte ATAK » n'y a pas accès.
+     */
+    public static function rosterBureauMode(string $tenantType): bool
+    {
+        return in_array(self::normalizeType($tenantType), [self::TYPE_EFFECTIFS, self::TYPE_FULL], true);
     }
 
     /**

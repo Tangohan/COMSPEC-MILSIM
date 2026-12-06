@@ -7,9 +7,16 @@
       "tick"            : entretien toutes les 5 s (PFH de XEH_postInitClient) : fin du brouilleur, purge, alerte de brouillage subi
       "scan"            : goniométrie à 3 km : téléphones ennemis et brouilleurs ; relèvement approximatif, bande de distance
       "clear"           : efface les relèvements     "locate" index : carte sur le point de relèvement
-      "geoAllowed"      : [autorisé, raison] pour la géolocalisation (réglages CBA « Géolocalisation (GEOLOC) »)
-      "geoLocate"       : localise le téléphone dont le numéro, l'IMEI ou la MAC est saisi (champ geoq)
-      "geoTrack" i      : suivi actif on/off (nouvelle position toutes les N s)   "geoDel" i   "geoMap" i : carte sur la position
+      "fixes"           : points estimés par recoupement, gardés dans COMSPEC_ATAK_EwFixes et renvoyés :
+                          [[position, rayon d'erreur (m), type, heure du dernier relèvement, recoupements, code de l'émetteur]...].
+                          Deux relèvements du même type et du même émetteur, de moins de 10 min, pris à plus de 150 m
+                          l'un de l'autre et qui se croisent à 15 degrés ou plus donnent un point ; le rayon vient des
+                          erreurs angulaires et de l'angle de croisement (50 à 1500 m). Chaque relèvement porte un code
+                          anonyme stable de l'émetteur (9e élément) : deux codes différents ne se croisent jamais, le
+                          code 0 (inconnu, relèvements du maillage) se croise avec tout.
+      "locateFix" index : carte sur le point estimé
+      "geoAllowed", "geoLocate", "geoTrack" i, "geoDel" i, "geoMap" i : onglet TRAÇAGE, passés à fn_traceAction
+                          (allowed, submit, track, del, map) : la position tracée vient du serveur (fn_traceServer)
     Entrée de brouilleur : [position, rayon, uid, camp, fin (serverTime), filtrage ami]. Chaque client ne réécrit que la
     sienne et retire les entrées expirées ; le tick remet la sienne si une écriture concurrente l'a effacée.
 */
@@ -36,75 +43,6 @@ private _allowed = {
     private _r = (toLower (roleDescription player)) + " ";
     (["guerre", "brouill", "sigint", "elint", "electronic warfare", "ew ", "ge "] findIf { (_r find _x) >= 0 }) >= 0
 };
-private _geoFix = {
-    params ["_e"];
-    private _u = _e get "unit";
-    private _hour = [dayTime, "HH:MM"] call BIS_fnc_timeToString;
-    private _prev = _e getOrDefault ["status", ""];
-    private _st = switch (true) do {
-        case (isNull _u || {!alive _u}): { "LOST" };
-        case !((_e get "qn") in ([_u, "norm"] call comspec_atak_native_fnc_phoneIdent)): { "LOST" };
-        case !([_u] call comspec_atak_native_fnc_hasDevice): { "OFF" };
-        // Batterie vide : la carte SIM en mode secours s'annonce encore aux relais (fn_simSos).
-        case (["active", _u] call comspec_atak_native_fnc_simSos): { "SOS" };
-        case (isPlayer _u && {!(_u getVariable ["COMSPEC_ATAK_Beacon", true])}): { "OFF" };
-        default { "OK" };
-    };
-    _e set ["status", _st];
-    _e set ["checked", time];
-    if (_st isEqualTo "SOS") exitWith {
-        private _fx = ["fix", _u] call comspec_atak_native_fnc_simSos;
-        if (_fx isEqualTo []) exitWith {
-            if (_prev isNotEqualTo "SOSNOREL") then {
-                ["WARNING", format ["GÉOLOC %1 : batterie vide, aucun relais n'entend sa carte SIM. Dernière position conservée", _e get "q"], 5, 40] call comspec_atak_native_fnc_notify;
-            };
-            _e set ["status", "SOSNOREL"];
-            false
-        };
-        _fx params ["_p", "_r", "_n"];
-        _e set ["pos", _p];
-        _e set ["rad", _r];
-        _e set ["t", time];
-        _e set ["hour", _hour];
-        _e set ["relays", _n];
-        if (_prev isNotEqualTo "SOS") then {
-            ["WARNING", format ["GÉOLOC %1 : batterie vide, localisé par la carte SIM en mode secours (%2)", _e get "q",
-                [format ["%1 relais", _n], "antennes"] select (_n isEqualTo 0)], 6, 50] call comspec_atak_native_fnc_notify;
-        };
-        true
-    };
-    if (_st isNotEqualTo "OK") exitWith {
-        if (_prev isNotEqualTo _st) then {
-            ["WARNING", format ["GÉOLOC %1 : %2", _e get "q", ["téléphone éteint ou hors réseau, dernière position conservée", "abonné introuvable (appareil changé ou détruit)"] select (_st isEqualTo "LOST")], 5, 40] call comspec_atak_native_fnc_notify;
-        };
-        false
-    };
-    // Triangulation par antennes : position décalée dans le rayon d'incertitude.
-    private _prec = (missionNamespace getVariable ["comspec_atak_native_geoloc_precision", 150]) max 10;
-    private _r = _prec * (0.6 + random 0.8);
-    private _p = (getPosATL _u) getPos [random (_r * 0.8), random 360];
-    _e set ["pos", [_p select 0, _p select 1, 0]];
-    _e set ["rad", round _r];
-    _e set ["t", time];
-    _e set ["hour", _hour];
-    if (isPlayer _u && {missionNamespace getVariable ["comspec_atak_native_geoloc_warn", false]}) then {
-        ["comspec_atak_native_geoWarn", [], _u] call CBA_fnc_targetEvent;
-    };
-    // Le résultat (et non la vraie position) part au poste : cercle de probabilité sur la carte Overwatch.
-    if ([] call comspec_atak_native_fnc_bridge && {!isNil "comspec_overwatch_connect_fnc_emitTelemetryEvent"}) then {
-        ["geoloc", createHashMapFromArray [
-            ["x", _p select 0], ["y", _p select 1], ["radius", round _r], ["q", _e get "qn"],
-            ["label", format ["GÉOLOC %1", _e get "q"]], ["grid", [_p, 8] call comspec_atak_native_fnc_gridRef]
-        ], 1] call comspec_overwatch_connect_fnc_emitTelemetryEvent;
-    };
-    true
-};
-private _geoAllowed = {
-    if !(missionNamespace getVariable ["comspec_atak_native_geoloc_enabled", true]) exitWith { [false, "Géolocalisation désactivée sur ce serveur."] };
-    if ((missionNamespace getVariable ["comspec_atak_native_geoloc_ew_only", false]) && {!(call _allowed)}) exitWith { [false, "Réservé aux opérateurs de guerre électronique sur cette mission."] };
-    [true, ""]
-};
-
 switch (_act) do {
     case "allowed": { _ret = call _allowed; };
     case "set": { _f set [_arg, _val]; call _rerender; };
@@ -130,13 +68,8 @@ switch (_act) do {
         call _rerender;
     };
     case "tick": {
-        // Suivis GÉOLOC actifs : nouvelle position à l'intervalle réglé.
-        private _every = (missionNamespace getVariable ["comspec_atak_native_geoloc_refresh", 30]) max 10;
-        private _geoChanged = false;
-        {
-            if ((_x getOrDefault ["track", false]) && {(time - (_x getOrDefault ["checked", -1e9])) >= _every}) then { [_x] call _geoFix; _geoChanged = true; };
-        } forEach (missionNamespace getVariable ["COMSPEC_ATAK_GeoTracks", []]);
-        if (_geoChanged) then { call _rerender; };
+        // Numéros tracés (fn_traceAction) : suivis à leur rythme, requêtes restées sans réponse.
+        ["tick"] call comspec_atak_native_fnc_traceAction;
         private _mine = missionNamespace getVariable ["COMSPEC_ATAK_EwMine", []];
         if ((count _mine) > 0 && {(_mine select 4) < _now || {!alive player}}) then {
             ["stop", "auto"] call comspec_atak_native_fnc_ewAction;
@@ -199,15 +132,17 @@ switch (_act) do {
             private _err = 2 + 10 * ((_d / 3000) min 1.5);
             private _brg = ((_from getDir _pos) + (random [-_err, 0, _err]) + 360) mod 360;
             private _band = switch (true) do { case (_d < 500): { [0, 500] }; case (_d < 1000): { [500, 1000] }; case (_d < 2000): { [1000, 2000] }; case (_d < 3000): { [2000, 3000] }; default { [3000, 4500] }; };
-            _bearings pushBack [_from, _brg, _band select 0, _band select 1, _kind, time, _err, _hour];
+            // Code anonyme stable de l'émetteur (le même d'un relevé à l'autre) : le recoupement ne croise que le même émetteur.
+            private _code = 0;
+            { _code = (_code * 31 + _x) mod 9973; } forEach (toArray _id);
+            _bearings pushBack [_from, _brg, _band select 0, _band select 1, _kind, time, _err, _hour, _code];
             if (_tx && {_forEachIndex < 8}) then {
-                private _code = 0;
-                { _code = (_code * 31 + _x) mod 9973; } forEach (toArray _id);
                 (["COMSPECExtension", "SendSigint", [format ["GE %1-%2", ["EMETTEUR", "BROUILLEUR"] select (_kind isEqualTo "BROUILLEUR"), _code], str round (_from select 0), str round (_from select 1), str round _brg]] call comspec_overwatch_connect_fnc_extDirect);
             };
         } forEach _hits;
         while { (count _bearings) > 15 } do { _bearings deleteAt 0; };
         missionNamespace setVariable ["COMSPEC_ATAK_EwBearings", _bearings];
+        ["fixes"] call comspec_atak_native_fnc_ewAction;
         if ((count _hits) > 0) then {
             ["SUCCESS", format ["Goniométrie : %1 émission(s) relevée(s)", count _hits], 4, 40] call comspec_atak_native_fnc_notify;
             [] call comspec_atak_native_fnc_vibrate;
@@ -216,70 +151,58 @@ switch (_act) do {
         };
         call _rerender;
     };
-    case "geoAllowed": { _ret = call _geoAllowed; };
-    case "geoLocate": {
-        (call _geoAllowed) params ["_ok", "_why"];
-        if !(_ok) exitWith { ["WARNING", _why, 3, 20] call comspec_atak_native_fnc_notify; };
-        private _q = ["geoq", _f getOrDefault ["geoq", ""]] call comspec_atak_native_fnc_formValue;
-        _f set ["geoq", _q];
-        private _qn = toString ((toArray toUpper _q) select { (_x >= 48 && _x <= 57) || {_x >= 65 && _x <= 90} });
-        // Numéro international (+33 6…, 0033 6…) ramené au format national.
-        if ((_qn find "0033") isEqualTo 0) then { _qn = _qn select [2]; };
-        if ((_qn find "33") isEqualTo 0 && {(count _qn) isEqualTo 11}) then { _qn = "0" + (_qn select [2]); };
-        if ((count _qn) < 8) exitWith { ["WARNING", "Saisissez un numéro, un IMEI ou une adresse MAC complète", 3, 20] call comspec_atak_native_fnc_notify; };
-        private _next = uiNamespace getVariable ["COMSPEC_ATAK_GeoNext", 0];
-        if (diag_tickTime < _next) exitWith { ["WARNING", format ["Requête opérateur en cours : réessayez dans %1 s", ceil (_next - diag_tickTime)], 3, 20] call comspec_atak_native_fnc_notify; };
-        uiNamespace setVariable ["COMSPEC_ATAK_GeoNext", diag_tickTime + 10];
-        private _ai = missionNamespace getVariable ["comspec_atak_native_geoloc_ai", true];
-        private _target = objNull; private _kind = "";
+    // Ancienne GÉOLOC : passe au traçage de numéro (fn_traceAction, requête au serveur).
+    case "geoAllowed": { _ret = ["allowed"] call comspec_atak_native_fnc_traceAction; };
+    case "geoLocate": { ["submit"] call comspec_atak_native_fnc_traceAction; };
+    case "geoTrack": { ["track", _arg] call comspec_atak_native_fnc_traceAction; };
+    case "geoDel": { ["del", _arg] call comspec_atak_native_fnc_traceAction; };
+    case "geoMap": { ["map", _arg] call comspec_atak_native_fnc_traceAction; };
+    case "clear": { missionNamespace setVariable ["COMSPEC_ATAK_EwBearings", []]; missionNamespace setVariable ["COMSPEC_ATAK_EwFixes", []]; call _rerender; };
+    case "fixes": {
+        private _b = (missionNamespace getVariable ["COMSPEC_ATAK_EwBearings", []]) select { (time - (_x select 5)) <= 600 };
+        private _raw = [];
+        for "_i" from 0 to ((count _b) - 2) do {
+            (_b select _i) params ["_p1", "_a1", "_n1", "_f1", "_k1", "_t1", "_e1", "", ["_c1", 0]];
+            for "_j" from (_i + 1) to ((count _b) - 1) do {
+                (_b select _j) params ["_p2", "_a2", "_n2", "_f2", "_k2", "_t2", "_e2", "", ["_c2", 0]];
+                if (_k1 isNotEqualTo _k2 || {(_p1 distance2D _p2) < 150} || {_c1 != 0 && {_c2 != 0} && {_c1 != _c2}}) then { continue; };
+                // Angle de croisement des deux droites (0 à 90 degrés) : trop fermé, le point n'a pas de sens.
+                private _df = abs (((_a1 - _a2 + 540) mod 360) - 180);
+                private _cross = _df min (180 - _df);
+                if (_cross < 15) then { continue; };
+                // Demi-droites p + s.d (d = [sin cap, cos cap]) : le point doit être devant les deux goniomètres.
+                private _den = (sin _a1) * (cos _a2) - (cos _a1) * (sin _a2);
+                private _dx = (_p2 select 0) - (_p1 select 0);
+                private _dy = (_p2 select 1) - (_p1 select 1);
+                private _s = (_dx * (cos _a2) - _dy * (sin _a2)) / _den;
+                private _u = (_dx * (cos _a1) - _dy * (sin _a1)) / _den;
+                if (_s <= 0 || {_u <= 0}) then { continue; };
+                // Cohérent avec les bandes de distance des deux relèvements (30 % de marge).
+                if (_s < _n1 * 0.7 || {_s > _f1 * 1.3} || {_u < _n2 * 0.7} || {_u > _f2 * 1.3}) then { continue; };
+                _raw pushBack [[(_p1 select 0) + _s * (sin _a1), (_p1 select 1) + _s * (cos _a1), 0],
+                    (((((_s * tan _e1) max (_u * tan _e2)) / (sin _cross)) max 50) min 1500), _k1, _t1 max _t2, [_c1, _c2] select (_c1 isEqualTo 0)];
+            };
+        };
+        // Points voisins du même type : un seul point (moyenne), plus sûr à chaque recoupement de plus.
+        private _out = [];
         {
-            private _ids = [_x, "norm"] call comspec_atak_native_fnc_phoneIdent;
-            private _k = _ids find _qn;
-            if (_k >= 0) exitWith { _target = _x; _kind = ["NUMÉRO", "IMEI", "MAC"] select _k; };
-        } forEach (allUnits select { alive _x && {isPlayer _x || _ai} && {[_x] call comspec_atak_native_fnc_hasDevice} });
-        if (isNull _target || {!(_target getVariable ["COMSPEC_ATAK_Traceable", true])}) exitWith {
-            ["WARNING", format ["GÉOLOC : aucun abonné ne correspond à %1", _q], 4, 30] call comspec_atak_native_fnc_notify;
-        };
-        private _ts = side group _target;
-        private _sideKey = switch (_ts) do { case west: { "west" }; case east: { "east" }; case resistance: { "guer" }; default { "civ" }; };
-        if (_ts isEqualTo (side group player) && {_target isNotEqualTo player} && {!(missionNamespace getVariable ["comspec_atak_native_geoloc_own", false])} && {!(["ownOk", _target] call comspec_atak_native_fnc_simSos)}) exitWith {
-            ["WARNING", "GÉOLOC : numéro de votre camp, traçage non autorisé", 4, 30] call comspec_atak_native_fnc_notify;
-        };
-        if !(missionNamespace getVariable [format ["comspec_atak_native_geoloc_%1", _sideKey], true]) exitWith {
-            ["WARNING", "GÉOLOC : opérateur hors d'atteinte, ce camp n'est pas traçable sur cette mission", 4, 30] call comspec_atak_native_fnc_notify;
-        };
-        private _list = missionNamespace getVariable ["COMSPEC_ATAK_GeoTracks", []];
-        private _e = createHashMapFromArray [["q", _q], ["qn", _qn], ["kind", _kind], ["unit", _target], ["pos", []], ["rad", 0], ["t", -1], ["hour", ""], ["track", false], ["status", ""]];
-        if ([_e] call _geoFix) then {
-            ["SUCCESS", format ["GÉOLOC %1 : position à %2 m près, %3", _q, _e get "rad", [_e get "pos", 6] call comspec_atak_native_fnc_gridRef], 5, 40] call comspec_atak_native_fnc_notify;
-            [] call comspec_atak_native_fnc_vibrate;
-        };
-        _list = _list select { (_x get "qn") isNotEqualTo _qn };
-        _list pushBack _e;
-        while { (count _list) > 6 } do { _list deleteAt 0; };
-        missionNamespace setVariable ["COMSPEC_ATAK_GeoTracks", _list];
-        call _rerender;
+            _x params ["_pt", "_r", "_k", "_t", "_c"];
+            private _i = _out findIf { (_x select 2) isEqualTo _k && {(_x select 5) isEqualTo _c} && {((_x select 0) distance2D _pt) < ((_x select 1) max _r)} };
+            if (_i < 0) then { _out pushBack [_pt, _r, _k, _t, 1, _c]; } else {
+                (_out select _i) params ["_p0", "_r0", "", "_t0", "_n0"];
+                _out set [_i, [[((_p0 select 0) * _n0 + (_pt select 0)) / (_n0 + 1), ((_p0 select 1) * _n0 + (_pt select 1)) / (_n0 + 1), 0],
+                    ((_r0 min _r) * 0.85) max 50, _k, _t0 max _t, _n0 + 1, _c]];
+            };
+        } forEach _raw;
+        missionNamespace setVariable ["COMSPEC_ATAK_EwFixes", _out];
+        _ret = _out;
     };
-    case "geoTrack": {
-        private _e = (missionNamespace getVariable ["COMSPEC_ATAK_GeoTracks", []]) param [_arg, createHashMap];
-        if ((count _e) isEqualTo 0) exitWith {};
-        _e set ["track", !(_e getOrDefault ["track", false])];
-        if (_e get "track") then { [_e] call _geoFix; };
-        call _rerender;
-    };
-    case "geoDel": {
-        private _list = missionNamespace getVariable ["COMSPEC_ATAK_GeoTracks", []];
-        if (_arg isEqualType 0 && {_arg < count _list}) then { _list deleteAt _arg; };
-        call _rerender;
-    };
-    case "geoMap": {
-        private _e = (missionNamespace getVariable ["COMSPEC_ATAK_GeoTracks", []]) param [_arg, createHashMap];
-        private _p = _e getOrDefault ["pos", []];
-        if ((count _p) < 2) exitWith {};
+    case "locateFix": {
+        private _fx = (missionNamespace getVariable ["COMSPEC_ATAK_EwFixes", []]) param [_arg, []];
+        if ((count _fx) < 2) exitWith {};
         ["MAP"] call comspec_atak_native_fnc_navigate;
-        [{ [_this, 0.06] call comspec_atak_native_fnc_mapCenter; }, [_p select 0, _p select 1]] call comspec_atak_native_fnc_nextFrame;
+        [{ [_this, 0.08] call comspec_atak_native_fnc_mapCenter; }, [(_fx select 0) select 0, (_fx select 0) select 1]] call comspec_atak_native_fnc_nextFrame;
     };
-    case "clear": { missionNamespace setVariable ["COMSPEC_ATAK_EwBearings", []]; call _rerender; };
     case "locate": {
         private _b = (missionNamespace getVariable ["COMSPEC_ATAK_EwBearings", []]) param [_arg, []];
         if ((count _b) < 4) exitWith {};

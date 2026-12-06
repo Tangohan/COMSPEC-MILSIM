@@ -1,54 +1,54 @@
 <?php
 declare(strict_types=1);
 /**
- * Contenu JNET embarqué dans la coque back-office ATHENA.
+ * Contenu d'une page JNET (flashs, page, retours de chargement), repris par la coque views/jnet/_page.php.
  * @var string $jnetInnerView
  * @var string $activeNav
- * @var int $jnetUnreadMail
  */
 $h = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 $inner = (string) ($jnetInnerView ?? 'jnet.home');
 $activeNav = (string) ($activeNav ?? 'home');
-$unreadMail = (int) ($jnetUnreadMail ?? 0);
+// Pages du membre (/jnet/moi) : le contrôleur a déjà lu ses messages (success/error) pour les donner à la vue ; ils sont
+// affichés ici, une seule fois (la vue du corps ne les revoit pas), avec ceux restés en session.
+$memberShell = !empty($jnetMemberShell);
+$passedError = $memberShell && is_scalar($error ?? null) ? trim((string) $error) : '';
+$passedSuccess = $memberShell && is_scalar($success ?? null) ? trim((string) $success) : '';
 $error = \App\Core\Session::getFlash('error');
 $success = \App\Core\Session::getFlash('success');
+if ($memberShell) {
+    $error = $error ?: ($passedError !== '' ? $passedError : null);
+    $success = $success ?: ($passedSuccess !== '' ? $passedSuccess : null);
+}
+// Les pages du membre affichaient avant, dans la coque du back-office, aussi les avertissements, les informations et les
+// refus d'accès (AccessDeniedStayMiddleware renvoie sur la page d'origine avec le message en session) : ils sont repris ici.
+$extraFlashes = [];
+if ($memberShell) {
+    foreach (['toast_error' => 'jnet-flash--err', 'toast_warning' => 'jnet-flash--err', 'warning' => '', 'info' => ''] as $flashKey => $flashClass) {
+        $flashText = \App\Core\Session::getFlash($flashKey);
+        if (is_scalar($flashText) && trim((string) $flashText) !== '') {
+            $extraFlashes[] = ['class' => $flashClass, 'text' => trim((string) $flashText)];
+        }
+    }
+}
 
-$tabs = [
-    ['id' => 'home', 'label' => 'Espace commun', 'path' => 'jnet'],
-    ['id' => 'unit', 'label' => 'Fiche d’unité', 'path' => 'jnet/unite'],
-    ['id' => 'personnel', 'label' => 'Personnel', 'path' => 'jnet/personnel'],
-    ['id' => 'operations', 'label' => 'Opérations', 'path' => 'jnet/operations'],
-    ['id' => 'intelligence', 'label' => 'Renseignement', 'path' => 'jnet/renseignement'],
-    ['id' => 'targets', 'label' => 'Cibles', 'path' => 'jnet/cibles'],
-    ['id' => 'exploitation', 'label' => 'Exploitation', 'path' => 'jnet/exploitation'],
-    ['id' => 'library', 'label' => 'Bibliothèque', 'path' => 'jnet/bibliotheque'],
-    ['id' => 'inbox', 'label' => 'Messagerie', 'path' => 'jnet/courrier', 'count' => $unreadMail],
-    ['id' => 'system', 'label' => 'Système', 'path' => 'jnet/systeme'],
-];
 ?>
 <div class="jnet-embed">
-    <nav class="jnet-bo-tabs" aria-label="Sections de l’extranet d’unité">
-        <?php foreach ($tabs as $tab): ?>
-            <?php
-            $count = (int) ($tab['count'] ?? 0);
-            $isActive = $activeNav === ($tab['id'] ?? '');
-            ?>
-            <a href="<?= $h(url((string) $tab['path'])) ?>" class="jnet-bo-tabs__item<?= $isActive ? ' is-active' : '' ?>">
-                <?= $h((string) $tab['label']) ?>
-                <?php if ($count > 0): ?><i><?= min(99, $count) ?></i><?php endif; ?>
-            </a>
-        <?php endforeach; ?>
-    </nav>
-
     <?php if ($error): ?>
         <div class="jnet-flash jnet-flash--err" role="alert"><?= $h((string) $error) ?></div>
     <?php endif; ?>
     <?php if ($success): ?>
         <div class="jnet-flash jnet-flash--ok" role="status"><?= $h((string) $success) ?></div>
     <?php endif; ?>
+    <?php foreach ($extraFlashes as $extraFlash): ?>
+        <div class="jnet-flash<?= $extraFlash['class'] !== '' ? ' ' . $h($extraFlash['class']) : '' ?>" role="<?= $extraFlash['class'] !== '' ? 'alert' : 'status' ?>"><?= $h($extraFlash['text']) ?></div>
+    <?php endforeach; ?>
 
     <div class="jnet-stage jnet-stage--bo">
         <?php
+        if ($memberShell) {
+            // Affichés ci-dessus : la vue du corps ne les affiche pas une seconde fois.
+            unset($error, $success);
+        }
         $viewFile = base_path('views/' . str_replace('.', '/', $inner) . '.php');
         if (is_file($viewFile)) {
             require $viewFile;

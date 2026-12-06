@@ -29,6 +29,9 @@ final class SseIdRealCountryTest extends TestCase
     private const ICAO = [
         'GBR' => 'GBR', 'GRC' => 'GRC', 'USA' => 'USA', 'DEU' => 'D', 'AUT' => 'AUT', 'COL' => 'COL', 'FRA' => 'FRA',
         'BEL' => 'BEL', 'ESP' => 'ESP', 'POL' => 'POL', 'UKR' => 'UKR', 'RUS' => 'RUS', 'IRQ' => 'IRQ', 'SYR' => 'SYR', 'AFG' => 'AFG',
+        // Pays des kits de contenu SSE (config/sse_kits).
+        'LBN' => 'LBN', 'YEM' => 'YEM', 'LBY' => 'LBY', 'MLI' => 'MLI', 'NER' => 'NER', 'TCD' => 'TCD', 'SOM' => 'SOM', 'SRB' => 'SRB',
+        'ALB' => 'ALB', 'MEX' => 'MEX', 'PHL' => 'PHL',
     ];
 
     protected function setUp(): void
@@ -166,8 +169,9 @@ final class SseIdRealCountryTest extends TestCase
         self::assertSame('DE@######', $de['number_format']);
         self::assertSame('europe', $de['zone']);
         self::assertSame(['de', 'en', 'fr'], $de['languages']);
-        self::assertSame(['id_card' => 10, 'passport' => 10, 'driving_license' => 15, 'military_id' => 15], $de['validity']);
-        self::assertSame(['passport', 'driving_license', 'military_id'], $repo->findByCode(1, 'GBR')['doc_types']);
+        // Papiers du registre du mod (SseDocumentTypes) : titre de séjour (durée de la carte) et certificat d'immatriculation compris.
+        self::assertSame(['id_card' => 10, 'passport' => 10, 'driving_license' => 15, 'residence_permit' => 10, 'vehicle_registration' => 15, 'military_id' => 15], $de['validity']);
+        self::assertSame(['passport', 'driving_license', 'residence_permit', 'vehicle_registration', 'military_id'], $repo->findByCode(1, 'GBR')['doc_types']);
         self::assertNull($repo->findByCode(2, 'DEU'), 'autre communauté : rien d’imposé');
 
         // Rejouer : déjà présent ; archivé : rétabli ; édition : univers, MRZ et format verrouillés, pas de drapeau.
@@ -232,16 +236,31 @@ final class SseIdRealCountryTest extends TestCase
         $html = (string) ob_get_clean();
         $faces = substr_count($html, 'class="idw-face ');
         self::assertSame(5, $faces);
-        self::assertSame($faces, substr_count($html, 'class="idw-watermark"'), 'filigrane sur chaque face');
-        self::assertSame($faces, substr_count($html, RC::FACE_MENTION), 'mention sur chaque face');
+        // Marquage discret par défaut : aperçu propre à l'écran, marque incrustée dans l'image exportée.
+        self::assertSame('discreet', $preview['marking']);
+        self::assertSame(0, substr_count($html, 'idw-watermark'));
+        self::assertStringContainsString('data-marking="discreet"', $html);
         self::assertStringContainsString('idw-zone--americas', $html);
+        // Pays réel : le réglage « aucun marquage visible » retombe sur discret, non désactivable.
+        $none = SseIdWorkshopService::previewModel($doc, $identity, $us, 'none');
+        self::assertSame('discreet', $none['marking']);
+        self::assertTrue($none['marking_locked']);
+        // Mode standard (ancien rendu) : filigrane et mention sur chaque face.
+        $std = SseIdWorkshopService::previewModel($doc, $identity, $us, 'standard');
+        ob_start();
+        $preview = $std;
+        require dirname(__DIR__, 2) . '/views/atak/sse/papers/_doc_preview.php';
+        $htmlStd = (string) ob_get_clean();
+        self::assertSame($faces, substr_count($htmlStd, 'class="idw-watermark"'), 'filigrane sur chaque face (standard)');
+        self::assertSame($faces, substr_count($htmlStd, RC::FACE_MENTION), 'mention sur chaque face (standard)');
 
         $css = self::read('public/assets/css/sse-id-workshop.css');
         self::assertMatchesRegularExpression('/\.idw-watermark \{[^}]*inset: -40%;[^}]*rotate\(-24deg\)/s', $css, 'diagonale sur toute la surface');
         $js = self::read('public/assets/js/sse-id-workshop.js');
         self::assertStringContainsString("var BAND = 'DOCUMENT DE JEU – SANS VALEUR", $js);
         self::assertLessThan(strpos($js, "canvas.toDataURL('image/png')"), strpos($js, 'stampGameMarks(canvas);'), 'marques incrustées avant l’export');
-        self::assertStringContainsString("ctx.fillText('SIMULATION", $js);
+        self::assertStringContainsString("var MICRO = 'Document de jeu – sans valeur", $js);
+        self::assertStringContainsString("if (m === 'none' && real) return 'discreet';", $js, 'pays réel : jamais sans marque, même DOM retouché');
     }
 
     public function testImportScreenAndFormsCarryTheGuardrails(): void
@@ -251,10 +270,10 @@ final class SseIdRealCountryTest extends TestCase
         self::assertStringContainsString('name="guardrails" value="1" required', $view);
         self::assertStringContainsString('name="codes[]"', $view);
         self::assertStringContainsString('\App\Core\Csrf::field()', $view);
-        self::assertStringContainsString('idr-spec__wm', $view);
+        self::assertStringNotContainsString('idr-spec__wm', $view);
         self::assertStringContainsString('RC::FACE_MENTION', $view);
         self::assertStringContainsString("url('atak/sse/papiers/pays/reels')", self::read('views/atak/sse/papers/countries.php'));
-        self::assertStringContainsString('Ajouter des pays réels (simulation)', self::read('views/atak/sse/papers/countries.php'));
+        self::assertStringContainsString('Ajouter des pays réels', self::read('views/atak/sse/papers/countries.php'));
         $form = self::read('views/atak/sse/papers/country_form.php');
         self::assertStringContainsString('<?php if ($real): ?>', $form);
         self::assertStringContainsString('Aucune image téléversée : pas d’armoiries', $form);
@@ -281,9 +300,9 @@ final class SseIdRealCountryTest extends TestCase
         self::assertFalse($by['DEU']['fictional']);
         self::assertSame('europe', $by['DEU']['zone']);
         self::assertSame('Deutschland', $by['DEU']['name_native']);
-        self::assertSame(['passport' => 10, 'driving_license' => 10, 'military_id' => 10], $by['GBR']['validity']);
+        self::assertSame(['passport' => 10, 'driving_license' => 10, 'residence_permit' => 10, 'vehicle_registration' => 10, 'military_id' => 10], $by['GBR']['validity']);
         self::assertSame(['#1C2541', '#C8102E'], $by['GBR']['colors']);
-        self::assertSame(['id_card', 'passport', 'driving_license', 'military_id'], $by['DEU']['doc_types']);
+        self::assertSame(['id_card', 'passport', 'driving_license', 'residence_permit', 'vehicle_registration', 'military_id'], $by['DEU']['doc_types']);
         self::assertFalse($by['ALT']['real_sim']);
         self::assertSame('', $by['ALT']['zone']);
     }
@@ -330,14 +349,21 @@ final class SseIdRealCountryTest extends TestCase
             }
         }
         $countries = self::read('mod/@COMSPEC_SSE/addons/identity/functions/fn_idCountries.sqf');
-        self::assertStringContainsString('missionNamespace getVariable ["comspec_sse_id_realSim", false]', $countries, 'réservé à l’univers réaliste-simulation');
-        self::assertStringContainsString('"comspec_sse_id_realSim", "CHECKBOX"', self::read('mod/@COMSPEC_SSE/addons/identity/functions/fn_idInitSettings.sqf'));
-        self::assertStringContainsString('], false] call _add;', self::read('mod/@COMSPEC_SSE/addons/identity/functions/fn_idInitSettings.sqf'));
+        // Mod : pays réels du registre CfgComspecCountries proposés d'office (France, Allemagne, États-Unis… d'abord) ; les pays
+        // stylisés du site restent le repli d'un pays importé par le paquet Athena et absent du registre.
+        self::assertStringContainsString('[] call comspec_sse_fnc_idRealCountries', $countries);
+        self::assertStringContainsString('configFile >> "CfgComspecCountries"', $countries);
         self::assertStringContainsString('class idRealCountries {};', self::read('mod/@COMSPEC_SSE/addons/identity/config.cpp'));
         $mrz = self::read('mod/@COMSPEC_SSE/addons/identity/functions/fn_idMrz.sqf');
         self::assertStringContainsString('getOrDefault ["mrzIssuer", ""]', $mrz);
         $viewer = self::read('mod/@COMSPEC_SSE/addons/identity/functions/fn_idViewerOnLoad.sqf');
-        self::assertStringContainsString('"eu", "am", "ot"', $viewer);
+        // Zone de style -> gabarit générique (eu, am, ot) : la fenêtre passe la zone à idDocTypes, qui choisit le fichier.
+        self::assertStringContainsString('["texture", [_type, _side, _lc, _zone]] call comspec_sse_fnc_idDocTypes', $viewer);
+        self::assertStringContainsString('_zone in ["europe", "americas", "other"]', $viewer);
+        self::assertStringContainsString(
+            '(["ot", "eu", "am"] select ((["other", "europe", "americas"] find (toLower _zone)) max 0))',
+            self::read('mod/@COMSPEC_SSE/addons/identity/functions/fn_idDocTypes.sqf')
+        );
         foreach (['eu', 'am', 'ot'] as $z) {
             foreach (["tpl_card_{$z}_recto_co", "tpl_card_{$z}_verso_co", "tpl_passport_{$z}_co", "tpl_license_{$z}_recto_co"] as $f) {
                 self::assertFileExists(dirname(__DIR__, 2) . '/mod/@COMSPEC_SSE/addons/identity/data/' . $f . '.paa');

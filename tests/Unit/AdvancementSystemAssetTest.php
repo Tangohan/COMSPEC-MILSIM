@@ -27,13 +27,15 @@ final class AdvancementSystemAssetTest extends TestCase
         self::assertStringContainsString('function run_advancement_grade_migration', $migration);
         self::assertStringContainsString('run_advancement_grade_migration($pdo)', $runner);
 
-        self::assertStringContainsString("'/back-office/organisation/grades'", $routes);
+        // La liste des règles d'avancement est un onglet du référentiel des grades (BackOfficeTabs) : seules ses sous-pages ont leur route.
+        self::assertStringContainsString("'/back-office/organisation/grades/create'", $routes);
+        self::assertSame('back-office/referentiels/grades?onglet=avancement', \App\Support\BackOfficeLegacyRedirects::target('back-office/organisation/grades'));
         self::assertStringContainsString("'/back-office/rh/avancement'", $routes);
         self::assertStringContainsString("'/back-office/rh/avancement/{id}/commission/classer'", $routes);
         self::assertStringContainsString("'/back-office/organisation/grades/ordre-auto'", $routes);
         self::assertStringContainsString('exceptional_override', $migration);
         self::assertStringContainsString("'/api/avancement/campagnes/{id}/publier'", $routes);
-        self::assertStringContainsString("'/back-office/ma-situation/avancement'", $routes);
+        self::assertStringContainsString("'/jnet/moi/avancement'", $routes);
         self::assertStringContainsString("'/back-office/ma-situation/avancement/demande'", $routes);
         self::assertStringContainsString("'/back-office/ma-situation/avancement/affectation'", $routes);
         self::assertStringContainsString('AdvancementEligibilityService::class', $container);

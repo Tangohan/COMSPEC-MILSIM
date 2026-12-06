@@ -4,39 +4,41 @@ declare(strict_types=1);
 
 namespace App\Controllers\Admin;
 
-use App\Core\Csrf;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
-use App\Repositories\SseCaseRepository;
+use App\Services\Intel\IntelIntakeDesk;
+use App\Services\Intel\IntelIntakePresenter;
 use App\Services\Intel\IntelIntakeService;
-use App\Services\Intel\IntelPlayerFeedService;
-use App\Services\Intel\IntelPlayerIdentity;
-use App\Services\Intel\IntelRedaction;
-use App\Services\Sse\SseClearanceService;
+use App\Services\Sse\SseAccessCodeService;
 use App\Services\Sse\SseRedactionService;
+use App\Services\Sse\SseAccessPolicy;
+use App\Support\SseAccessCatalog;
 
 /**
- * Back-office « Remontées » : tous les comptes rendus et toutes les fiches de renseignement dans un fil de suivi,
- * à la manière des pull requests (liste ouverte / close, fil de discussion, attribution, état d'exploitation).
- *   GET  /back-office/remontees                        liste (onglets, filtres)
- *   GET  /back-office/remontees/joueurs                tableau par joueur (un compteur par catégorie de remontée)
- *   GET  /back-office/remontees/joueurs/{key}          fil chronologique de tout ce qu'un joueur a remonté
- *   GET  /back-office/remontees/{source}/{id}          fil d'une remontée
- *   POST /back-office/remontees/{source}/{id}/{action} commentaire, état, attribution, type, données,
- *                                                      caviardage, flou, suppression, restauration
- * Accès : administrateurs de la communauté et responsables SSE (gestion des dossiers ou délivrance des accès).
+ * Anciennes adresses du back-office « Remontées » : toutes les pages vivent désormais dans le bureau SSE
+ * (App\Controllers\Web\SseIntakeController, /atak/sse/remontees/*). Chaque adresse renvoie vers son équivalent :
+ *   GET  /back-office/remontees                         → 302 /atak/sse/remontees (filtres conservés)
+ *   GET  /back-office/remontees/joueurs                 → 302 /atak/sse/remontees/joueurs
+ *   GET  /back-office/remontees/joueurs/{key}           → 302 /atak/sse/remontees/joueurs/{key}
+ *   GET  /back-office/remontees/{source}/{id}           → 302 /atak/sse/remontees/{source}/{id} (même identifiant)
+ *   GET  /back-office/remontees/{source}/{id}/suggestions → 302 même chemin au bureau
+ *   POST /back-office/remontees/{source}/{id}/{action}  → 307 même chemin au bureau (corps et noms de champs conservés)
+ * 302 et non 301 : la redirection dépend de la session (sans accès au bureau SSE, une page l'explique au lieu de
+ * renvoyer vers le sas) et ne doit pas rester en cache dans le navigateur.
+ *
+ * Restent ici les règles partagées : l'ancien droit d'accès (allowed), l'accès aux fiches des membres, le badge du
+ * tableau de bord et les listes des fenêtres (suggest), utilisés par le bureau.
  */
 final class AdminIntelIntakeController
 {
-    private const ACTIONS = ['comment', 'state', 'assign', 'type', 'edit', 'redact', 'unredact', 'blur', 'delete', 'restore'];
+    public const SSE_BASE = 'atak/sse/remontees';
 
-    public function __construct(
-        private ?IntelIntakeService $intake = null,
-        private ?SseClearanceService $clearance = null,
-        private ?IntelPlayerFeedService $feed = null,
-    ) {
-        $this->intake ??= new IntelIntakeService();
+    /**
+     * @param (\Closure(): bool)|null $sseReachable la session peut-elle entrer au bureau SSE ? (tests)
+     */
+    public function __construct(private ?\Closure $sseReachable = null)
+    {
     }
 
     public static function allowed(): bool
@@ -44,195 +46,132 @@ final class AdminIntelIntakeController
         if (!function_exists('can')) {
             return false;
         }
+        $legacy = false;
         foreach (['admin.system', 'admin.organization', 'admin.access', 'atak.sse.case.manage', 'atak.sse.grant'] as $perm) {
             if (can($perm)) {
-                return true;
+                $legacy = true;
+                break;
             }
         }
 
-        return false;
+        // Remontées du renseignement : section Dossiers d'enquête, niveau « écrire » (SseAccessPolicy), garde d'origine ci-dessus.
+        return SseAccessPolicy::sessionAllows('dossiers', SseAccessCatalog::LEVEL_WRITE, ['guest' => false, 'legacy' => $legacy, 'door_mode' => SseAccessPolicy::DOOR_ENTRY]);
+    }
+
+    /** Lien vers la fiche du membre et identifiant Steam : réservés aux administrateurs de la communauté. */
+    public static function canSeeMembers(): bool
+    {
+        return function_exists('can') && (can('admin.organization') || can('admin.access') || can('admin.system'));
     }
 
     public function index(Request $request, array $params = []): Response
     {
-        $guard = $this->guard();
-        if ($guard instanceof Response) {
-            return $guard;
-        }
-        $tenantId = $guard;
-        $ready = $this->intake->schemaReady();
-        $tab = (string) ($request->query('etat') ?? 'open');
-        $tab = in_array($tab, ['open', 'closed', 'mine', 'deleted', 'all'], true) || isset(IntelIntakeService::STATES[$tab]) ? $tab : 'open';
-        $source = (string) ($request->query('source') ?? '');
-        $source = isset(IntelIntakeService::SOURCES[$source]) ? $source : '';
-        $filters = [
-            'source' => $source,
-            'type' => strtoupper(trim((string) ($request->query('type') ?? ''))),
-            'q' => mb_substr(trim((string) ($request->query('q') ?? '')), 0, 80),
-            'assignee' => (string) ($request->query('attribue') ?? ''),
-        ];
-        $me = (int) Session::get('user_id');
-        $listFilters = $filters + [
-            'state' => $tab === 'mine' ? 'open' : ($tab === 'deleted' ? 'all' : $tab),
-            'deleted' => $tab === 'deleted',
-        ];
-        if ($tab === 'mine') {
-            $listFilters['assignee'] = 'me';
-        }
-        $items = $ready ? $this->intake->listItems($tenantId, $listFilters, $me) : [];
-        // Les extraits de la liste respectent aussi les caviardages.
-        if ($items !== []) {
-            $level = $this->viewerLevel();
-            foreach (['cr', 'fiche'] as $src) {
-                $ids = array_column(array_filter($items, static fn (array $i): bool => $i['source'] === $src), 'id');
-                $red = $this->intake->redactions($tenantId, $src, $ids);
-                foreach ($items as &$it) {
-                    if ($it['source'] === $src && isset($red[$it['id']])) {
-                        $it['title'] = IntelRedaction::apply((string) $it['title'], $red[$it['id']], $level, $me);
-                        $it['redacted'] = true;
-                    }
-                }
-                unset($it);
-            }
-        }
+        return $this->guardAndRedirect($request, self::SSE_BASE);
+    }
 
-        return Response::view('layout.main', [
-            'content' => 'admin.intel.intake_index',
-            'title' => 'Remontées',
-            'pageTitle' => 'Remontées',
-            'intakeReady' => $ready,
-            'intakeItems' => $items,
-            'intakeCounts' => $ready ? $this->intake->counts($tenantId, $filters, $me) : ['open' => 0, 'closed' => 0, 'mine' => 0, 'deleted' => 0, 'states' => []],
-            'intakeTab' => $tab,
-            'intakeFilters' => $filters,
-            'intakeTypes' => $source !== '' ? IntelIntakeService::typeOptions($source) : IntelIntakeService::typeOptions('cr') + IntelIntakeService::typeOptions('fiche'),
-            'intakeMembers' => $ready ? $this->intake->members($tenantId) : [],
-        ]);
+    public function players(Request $request, array $params = []): Response
+    {
+        return $this->guardAndRedirect($request, self::SSE_BASE . '/joueurs');
+    }
+
+    public function player(Request $request, array $params = []): Response
+    {
+        return $this->guardAndRedirect($request, self::SSE_BASE . '/joueurs/' . rawurlencode((string) ($params['key'] ?? '')));
     }
 
     public function show(Request $request, array $params = []): Response
     {
-        $guard = $this->guard();
-        if ($guard instanceof Response) {
-            return $guard;
+        return $this->guardAndRedirect($request, self::itemPath($params));
+    }
+
+    public function suggestions(Request $request, array $params = []): Response
+    {
+        return $this->guardAndRedirect($request, self::itemPath($params) . '/suggestions');
+    }
+
+    /** Les formulaires restés ouverts sur l'ancienne page : 307, le navigateur renvoie le même corps au bureau. */
+    public function action(Request $request, array $params = []): Response
+    {
+        return $this->guardAndRedirect($request, self::itemPath($params) . '/' . rawurlencode((string) ($params['action'] ?? '')), 307);
+    }
+
+    /** @param array<string, mixed> $params */
+    private static function itemPath(array $params): string
+    {
+        return self::SSE_BASE . '/' . rawurlencode((string) ($params['source'] ?? '')) . '/' . (int) ($params['id'] ?? 0);
+    }
+
+    /** Équivalent au bureau, filtres de l'adresse conservés (valeurs simples seulement). */
+    public static function target(string $path, array $query = []): string
+    {
+        $query = array_filter($query, static fn ($v, $k): bool => is_string($k) && is_scalar($v) && (string) $v !== '', ARRAY_FILTER_USE_BOTH);
+
+        return url($path) . ($query !== [] ? '?' . http_build_query($query) : '');
+    }
+
+    private function guardAndRedirect(Request $request, string $path, int $status = 302): Response
+    {
+        if (!Session::get('user_id')) {
+            return Response::redirect(url('login'));
         }
-        $tenantId = $guard;
-        if (!$this->intake->schemaReady()) {
-            return Response::redirect(url('back-office/remontees'));
+        $target = self::target($path, $status === 307 ? [] : $request->queryParams());
+        if (!$this->reachable()) {
+            // Ancien droit du back-office sans entrée au bureau : une page claire plutôt que le sas ou une page vide.
+            return Response::view('layout.main', [
+                'content' => 'admin.intel.intake_moved',
+                'title' => 'Remontées',
+                'pageTitle' => 'Remontées',
+                'movedTarget' => $target,
+                'movedHadAccess' => self::allowed(),
+            ])->setStatusCode(403);
         }
-        $source = (string) ($params['source'] ?? '');
-        $item = $this->intake->find($tenantId, $source, (int) ($params['id'] ?? 0));
+
+        return Response::redirect($target, $status);
+    }
+
+    private function reachable(): bool
+    {
+        if ($this->sseReachable !== null) {
+            return ($this->sseReachable)();
+        }
+        try {
+            $svc = new SseAccessCodeService();
+
+            return $svc->hasActiveClearance() || $svc->canEnterWithoutCode();
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * @return list<array{value: string, label: string, kind: string}>
+     */
+    public static function suggest(IntelIntakeDesk $desk, int $tenantId, string $source, int $id, string $kind, string $query, bool $canLink): array
+    {
+        $query = mb_substr(trim($query), 0, 80);
+        $item = $desk->intake()->schemaReady() ? $desk->intake()->find($tenantId, $source, $id) : null;
         if ($item === null) {
-            Session::flash('error', 'Remontée introuvable.');
-
-            return Response::redirect(url('back-office/remontees'));
+            return [];
         }
-        $me = (int) Session::get('user_id');
-        $this->intake->recordRead($tenantId, $source, (int) $item['id'], $me, 'bo');
-        $senderKey = null;
-        try {
-            $senderKey = $this->feed()->keyFor($tenantId, $item['sender']['user_id'], $item['sender']['steam'], $item['sender']['callsign']);
-        } catch (\Throwable) {
+        if ($kind === 'transmettre') {
+            return $desk->advisor()->forwardTargets($tenantId, $query);
         }
-
-        return Response::view('layout.main', [
-            'content' => 'admin.intel.intake_show',
-            'title' => $item['ref'] . ' · Remontées',
-            'pageTitle' => 'Remontées',
-            'intake' => $item,
-            'intakeViewerLevel' => $this->viewerLevel(),
-            'intakeViewerId' => $me,
-            'intakeTypes' => IntelIntakeService::typeOptions($source),
-            'intakeMembers' => $this->intake->members($tenantId),
-            'intakeLevels' => SseCaseRepository::CLASSIFICATION_LABELS,
-            'intakeSenderKey' => $senderKey,
-            'intakeCanSeeMembers' => self::canSeeMembers(),
-            'csrfToken' => Csrf::token(),
-        ]);
-    }
-
-    /**
-     * GET /back-office/remontees/joueurs : une ligne par joueur, un compteur par catégorie de remontée.
-     */
-    public function players(Request $request, array $params = []): Response
-    {
-        $guard = $this->guard();
-        if ($guard instanceof Response) {
-            return $guard;
+        if ($kind === 'lien') {
+            return $canLink && $source === 'fiche' ? $desk->linkSearch($query) : [];
         }
-        $tenantId = $guard;
-        $period = IntelPlayerFeedService::normalizePeriod((string) ($request->query('periode') ?? '30j'));
-        $q = mb_substr(trim((string) ($request->query('q') ?? '')), 0, 80);
-        $sort = (string) ($request->query('tri') ?? 'total');
-        $sort = in_array($sort, ['total', 'last', 'name'], true) || isset(IntelPlayerFeedService::CATEGORIES[$sort]) ? $sort : 'total';
-        $data = ['players' => [], 'sources' => []];
-        try {
-            $data = $this->feed()->players($tenantId, $period);
-        } catch (\Throwable) {
+        if ($kind !== 'doublon' || mb_strlen($query) < 2) {
+            return [];
         }
-        $players = self::filterPlayers($data['players'], $q);
-        $players = self::sortPlayers($players, $sort);
-        $totals = array_fill_keys(array_keys(IntelPlayerFeedService::CATEGORIES), 0);
-        foreach ($players as $p) {
-            foreach ($p['counts'] as $cat => $n) {
-                $totals[$cat] += (int) $n;
+        $out = [];
+        foreach ($desk->intake()->listItems($tenantId, ['state' => 'all', 'q' => $query], 0, 9) as $it) {
+            if ($it['source'] === $source && $it['id'] === $id) {
+                continue;
             }
+            // Référence et type seulement : le titre peut porter un passage caviardé.
+            $out[] = ['value' => $it['source'] . '/' . $it['id'], 'label' => $it['ref'] . ' — ' . $it['type_label'] . ' · ' . IntelIntakePresenter::when((string) $it['at']), 'kind' => IntelIntakeService::SOURCES[$it['source']]];
         }
 
-        return Response::view('layout.main', [
-            'content' => 'admin.intel.intake_players',
-            'title' => 'Remontées par joueur',
-            'pageTitle' => 'Remontées',
-            'playersRows' => $players,
-            'playersTotals' => $totals,
-            'playersSources' => $data['sources'],
-            'playersPeriod' => $period,
-            'playersQuery' => $q,
-            'playersSort' => $sort,
-            'intakeToTreat' => $this->intake->countToTreat($tenantId),
-            'backOfficePageCss' => ['remontees-joueurs.css'],
-        ]);
-    }
-
-    /**
-     * GET /back-office/remontees/joueurs/{key} : tout ce qu'un joueur a remonté, dans l'ordre chronologique.
-     */
-    public function player(Request $request, array $params = []): Response
-    {
-        $guard = $this->guard();
-        if ($guard instanceof Response) {
-            return $guard;
-        }
-        $tenantId = $guard;
-        $key = (string) ($params['key'] ?? '');
-        $period = IntelPlayerFeedService::normalizePeriod((string) ($request->query('periode') ?? 'tout'));
-        $cat = (string) ($request->query('categorie') ?? '');
-        $cat = isset(IntelPlayerFeedService::CATEGORIES[$cat]) ? $cat : '';
-        $data = ['player' => null, 'items' => [], 'truncated' => false];
-        if (IntelPlayerIdentity::validKey($key)) {
-            try {
-                $data = $this->feed()->timeline($tenantId, $key, $period);
-            } catch (\Throwable) {
-            }
-        }
-        if ($data['player'] === null) {
-            Session::flash('error', 'Joueur introuvable ou sans remontée.');
-
-            return Response::redirect(url('back-office/remontees/joueurs'));
-        }
-        $items = $cat !== '' ? array_values(array_filter($data['items'], static fn (array $i): bool => $i['cat'] === $cat)) : $data['items'];
-
-        return Response::view('layout.main', [
-            'content' => 'admin.intel.intake_player',
-            'title' => ($data['player']['callsign'] !== '' ? $data['player']['callsign'] : 'Joueur') . ' · Remontées',
-            'pageTitle' => 'Remontées',
-            'playerCard' => $data['player'],
-            'playerItems' => $items,
-            'playerTruncated' => $data['truncated'],
-            'playerPeriod' => $period,
-            'playerCategory' => $cat,
-            'playerCanSeeMembers' => self::canSeeMembers(),
-        ]);
+        return $out;
     }
 
     /**
@@ -279,7 +218,7 @@ final class AdminIntelIntakeController
         return $players;
     }
 
-    /** Badge du menu latéral : nombre de remontées « À traiter » (null si zéro, inaccessible ou en erreur). */
+    /** Badge du tableau de bord : nombre de remontées « À traiter » (null si zéro, inaccessible ou en erreur). */
     public static function asideBadge(): ?string
     {
         try {
@@ -293,119 +232,6 @@ final class AdminIntelIntakeController
         } catch (\Throwable) {
             return null;
         }
-    }
-
-    /** Lien vers la fiche du membre : réservé aux administrateurs de la communauté. */
-    private static function canSeeMembers(): bool
-    {
-        return function_exists('can') && (can('admin.organization') || can('admin.access') || can('admin.system'));
-    }
-
-    private function feed(): IntelPlayerFeedService
-    {
-        return $this->feed ??= new IntelPlayerFeedService();
-    }
-
-    public function action(Request $request, array $params = []): Response
-    {
-        $guard = $this->guard();
-        if ($guard instanceof Response) {
-            return $guard;
-        }
-        $tenantId = $guard;
-        $source = (string) ($params['source'] ?? '');
-        $id = (int) ($params['id'] ?? 0);
-        $action = (string) ($params['action'] ?? '');
-        $back = url('back-office/remontees/' . rawurlencode($source) . '/' . $id);
-        if (!in_array($action, self::ACTIONS, true) || !$this->intake->schemaReady() || $this->intake->find($tenantId, $source, $id) === null) {
-            Session::flash('error', 'Action impossible.');
-
-            return Response::redirect(url('back-office/remontees'));
-        }
-        $actor = $this->actor();
-        $in = static fn (string $k, string $d = ''): string => trim((string) $request->input($k, $d));
-        $ok = match ($action) {
-            'comment' => $this->intake->comment($tenantId, $source, $id, $actor, $in('body')),
-            'state' => $this->intake->setState($tenantId, $source, $id, $actor, $in('state'), $in('note'), $in('target')),
-            'assign' => $this->intake->assign($tenantId, $source, $id, $actor, (int) $in('user_id', '0') ?: null),
-            'type' => $this->intake->changeType($tenantId, $source, $id, $actor, $in('type')),
-            'edit' => $this->intake->updateData($tenantId, $source, $id, $actor, array_intersect_key($request->all(), IntelIntakeService::EDITABLE[$source] ?? []), $this->viewerLevel()) !== [],
-            'redact' => $this->redactAllowed() && $this->intake->addRedaction(
-                $tenantId, $source, $id, $actor, $in('field', 'body'), (string) $request->input('phrase', ''), $in('level'),
-                array_map('intval', (array) $request->input('allowed', [])), $in('reason')
-            ),
-            'unredact' => $this->redactAllowed() && $this->intake->removeRedaction($tenantId, $source, $id, $actor, (int) $in('redaction_id', '0')),
-            'blur' => $source === 'fiche' && $this->intake->setBlur($tenantId, $id, $actor, (int) $in('attachment_id', '0'), $in('blurred') === '1'),
-            'delete' => $this->intake->delete($tenantId, $source, $id, $actor, $in('reason')),
-            'restore' => $this->intake->restore($tenantId, $source, $id, $actor),
-        };
-        $messages = [
-            'comment' => ['Commentaire ajouté.', 'Le commentaire est vide.'],
-            'state' => ['État mis à jour.', match ($in('state')) {
-                'doublon' => 'Remontée d’origine introuvable : indiquez sa référence (CR-12, FRM-…, ou le lien cr/12), autre que celle-ci.',
-                'transmise' => 'Indiquez à qui la remontée est transmise (échelon, cellule ou référence du dossier SSE).',
-                default => 'État inchangé.',
-            }],
-            'assign' => ['Attribution mise à jour.', 'Membre introuvable.'],
-            'type' => ['Type de fiche changé.', 'Type inchangé ou inconnu.'],
-            'edit' => ['Données enregistrées.', 'Aucune modification.'],
-            'redact' => ['Passage caviardé.', 'Passage introuvable dans le champ choisi (copiez-le tel qu’il est écrit), ou caviardage réservé aux habilités « Très restreint ».'],
-            'unredact' => ['Caviardage levé.', 'Caviardage introuvable ou réservé aux habilités « Très restreint ».'],
-            'blur' => ['Pièce jointe mise à jour.', 'Pièce jointe introuvable.'],
-            'delete' => ['Remontée supprimée. Elle reste restaurable depuis l’onglet Supprimées.', 'Suppression impossible.'],
-            'restore' => ['Remontée restaurée.', 'Restauration impossible.'],
-        ];
-        Session::flash($ok ? 'success' : 'error', $messages[$action][$ok ? 0 : 1]);
-
-        return Response::redirect($action === 'delete' && $ok ? url('back-office/remontees') : $back . ($action === 'comment' ? '#fil-fin' : ''));
-    }
-
-    /** Caviarder : réservé au plus haut niveau, sinon on pourrait cacher à soi-même… ou lever ce qu'on ne lit pas. */
-    private function redactAllowed(): bool
-    {
-        return $this->viewerLevel() === SseCaseRepository::CLASS_RESTRICTED;
-    }
-
-    private function viewerLevel(): string
-    {
-        try {
-            $this->clearance ??= new SseClearanceService();
-
-            return $this->clearance->maxLevel();
-        } catch (\Throwable) {
-            return function_exists('can') && (can('admin.access') || can('atak.sse.grant'))
-                ? SseCaseRepository::CLASS_RESTRICTED
-                : SseCaseRepository::CLASS_INTERNAL;
-        }
-    }
-
-    /** @return array{id: int, label: string} */
-    private function actor(): array
-    {
-        $label = '';
-        foreach (['callsign', 'display_name', 'username'] as $k) {
-            $label = trim((string) (Session::get($k) ?? ''));
-            if ($label !== '') {
-                break;
-            }
-        }
-
-        return ['id' => (int) Session::get('user_id'), 'label' => $label !== '' ? $label : 'Administrateur'];
-    }
-
-    private function guard(): int|Response
-    {
-        if (!Session::get('user_id')) {
-            return Response::redirect(url('login'));
-        }
-        $tenantId = (int) Session::get('tenant_id');
-        if ($tenantId < 1 || !self::allowed()) {
-            Session::flash('error', 'Accès réservé aux administrateurs et aux responsables du renseignement.');
-
-            return Response::redirect(url('dashboard'));
-        }
-
-        return $tenantId;
     }
 
     /** Libellé d'un niveau, pour les vues. */

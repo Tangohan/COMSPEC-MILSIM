@@ -26,7 +26,7 @@ if !(_seen isEqualType []) then { _seen = []; };
 
 // Admin (selon les droits) et Poste TOC (au PC de TOC) ne passent pas par le Store.
 // Copies : l'état de chaque app (clé st) ne doit pas rester dans le cache de fn_appList.
-private _apps = (([] call comspec_atak_native_fnc_appList) select { !((_x get "id") in ["Admin", "Toc"]) && {(_x get "id") isNotEqualTo "Pilot" || {["on"] call comspec_atak_native_fnc_pilotMode}} }) apply { +_x };
+private _apps = (([] call comspec_atak_native_fnc_appList) select { !((_x get "id") in ["Admin", "Toc"]) && {!(_x getOrDefault ["hidden", false])} && {(_x get "id") isNotEqualTo "Pilot" || {["on"] call comspec_atak_native_fnc_pilotMode}} }) apply { +_x };
 { _x set ["st", ["state", _x get "id"] call comspec_atak_native_fnc_appInstall]; } forEach _apps;
 private _isIn = { (_this get "st") in ["system", "required", "installed"] };
 private _nIn = { _x call _isIn } count _apps;
@@ -36,6 +36,10 @@ private _imposed = _apps select { (_x get "st") in ["required", "forbidden"] };
 private _rows = [];
 _rows pushBack ["strip", "<t font='COMSPEC_BarlowBold'>APP STORE</t>  <t color='" + (COMSPEC_ATAK_Th get "hexTextMuted") + "'>COMSPEC ATAK</t>",
     format ["<t align='right' color='" + (COMSPEC_ATAK_Th get "hexTextMuted") + "'>%1 installée(s) · %2 à installer</t>", _nIn, _nOut], [0.09, 0.12, 0.11, 1]];
+// Mode Essentiel (4.18.0, fn_essentialMode) : l'accueil ne montre que les apps de base, ici tout reste installable.
+if (["on"] call comspec_atak_native_fnc_essentialMode) then {
+    _rows pushBack ["text", format ["<t size='0.85' color='" + (COMSPEC_ATAK_Th get "hexWarn") + "'>%1</t>", ("Mode Essentiel actif : l'accueil ne montre que les apps de base. Rien n'est désinstallé, coupez le mode dans Réglages ou depuis l'accueil.") call comspec_atak_native_fnc_tr], [0.16, 0.13, 0.06, 0.9]];
+};
 if ((count _imposed) > 0) then {
     private _who = [];
     { { _who pushBackUnique _x; } forEach ((["source", _x get "id"] call comspec_atak_native_fnc_appInstall) splitString " +"); } forEach _imposed;
@@ -70,7 +74,7 @@ if (_query isNotEqualTo "") then {
     private _q = toLower _query;
     _list = _list select {
         private _t = toLower ([_x get "name", _x get "section", _x get "desc"] joinString " ");
-        (_t find _q) >= 0 || {((toLower ([_x get "name", _x get "section", _x get "desc"] call comspec_atak_native_fnc_tr) joinString " ") find _q) >= 0}
+        (_t find _q) >= 0 || {((toLower (([_x get "name", _x get "section", _x get "desc"] call comspec_atak_native_fnc_tr) joinString " ")) find _q) >= 0}
     };
 };
 

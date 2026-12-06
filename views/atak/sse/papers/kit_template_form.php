@@ -16,11 +16,9 @@ $dis = $rights['manage'] ? '' : ' disabled';
 $sseExtraStyles = ($sseExtraStyles ?? '') . '<link rel="stylesheet" href="' . $h(asset_url('assets/css/sse-id-workshop.css')) . '">';
 require __DIR__ . '/_subnav.php';
 ?>
-<div class="breadcrumb">Athena / SSE / <a class="link" href="<?= $h(url('atak/sse/papiers')) ?>">Identités &amp; documents</a> / <a class="link" href="<?= $h(url('atak/sse/papiers/kits-types')) ?>">Kits types</a> / <strong><?= $h($id > 0 ? $t['name'] : 'Nouveau kit') ?></strong></div>
 
 <div class="page-heading">
     <div>
-        <div class="page-heading-overline">Kit documentaire type // <?= $h(W::label(W::KIT_CATEGORIES, (string) $t['category'])) ?></div>
         <h1><?= $h($id > 0 ? $t['name'] : 'Nouveau kit type') ?></h1>
         <p>Le contenu du kit sert de point de départ : chaque membre équipé reçoit ses propres papiers, que l’on peut ensuite retoucher dans l’atelier.</p>
     </div>
@@ -86,7 +84,7 @@ require __DIR__ . '/_subnav.php';
         <fieldset>
             <legend>Couverture et légende</legend>
             <div class="idp-statuses">
-                <div><label for="k-phone">Téléphone simulé</label><input id="k-phone" name="phone" value="<?= $h($t['phone'] ?? '') ?>" maxlength="40" placeholder="+000 00 00 00 00"<?= $dis ?>></div>
+                <div><label for="k-phone">Téléphone</label><input id="k-phone" name="phone" value="<?= $h($t['phone'] ?? '') ?>" maxlength="40" placeholder="+000 00 00 00 00"<?= $dis ?>></div>
                 <div><label for="k-address">Adresse (fictive)</label><input id="k-address" name="address" value="<?= $h($t['address'] ?? '') ?>" maxlength="255"<?= $dis ?>></div>
                 <div style="grid-column: 1 / -1"><label for="k-bio">Biographie</label><textarea id="k-bio" name="biography" maxlength="2000"<?= $dis ?>><?= $h($t['biography'] ?? '') ?></textarea></div>
                 <div style="grid-column: 1 / -1"><label for="k-legend">Légende (histoire à tenir)</label><textarea id="k-legend" name="legend" maxlength="2000"<?= $dis ?>><?= $h($t['legend'] ?? '') ?></textarea></div>

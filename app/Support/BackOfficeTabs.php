@@ -11,14 +11,20 @@ use App\Controllers\Admin\AdminAtakRealismController;
 use App\Controllers\Admin\AdminAtakSquadsController;
 use App\Controllers\Admin\AdminFireTeamsController;
 use App\Controllers\Admin\AdminPlayerMetricsController;
+use App\Controllers\Admin\EffectifsWorkspaceController;
+use App\Controllers\Admin\HrRequestsController;
 use App\Controllers\Admin\Organization\AdminDoctrineController;
 use App\Controllers\Admin\Organization\ConfigurationUpdateController;
+use App\Controllers\Admin\Organization\AdvancementAdminController;
 use App\Controllers\Admin\Organization\DoctrineAdminController;
+use App\Controllers\Admin\Organization\GradeReferentielController;
 use App\Controllers\Admin\Organization\MissionPlanningController;
 use App\Controllers\Admin\Organization\MissionsPortalController;
 use App\Controllers\Admin\Organization\PersonnelPhaseAdminController;
+use App\Controllers\Admin\Organization\RankCatalogAdminController;
 use App\Controllers\Admin\Organization\RoleplayFollowupAdminController;
 use App\Controllers\Admin\RhDossierWorkspaceController;
+use App\Controllers\Web\PersonnelCorrectionController;
 use App\Core\Container;
 use App\Core\Request;
 use App\Core\Response;
@@ -42,9 +48,10 @@ final class BackOfficeTabs
 
     /**
      * Page d’accueil (chemin sans slash) → onglet par défaut + onglets repris d’anciennes pages.
-     * « bar » = afficher la barre d’onglets commune (false quand la page a déjà la sienne).
+     * « bar » = afficher la barre d’onglets commune (false quand la page a déjà la sienne). Un onglet peut aussi porter
+     * « bar » => false : la barre commune est alors masquée sur cet onglet seulement (son écran a déjà sa barre).
      *
-     * @var array<string, array{label: string, handler: array{0: class-string, 1: string}, middleware: list<class-string>, bar: bool, tabs: array<string, array{label: string, legacy: string, handler: array{0: class-string, 1: string}, middleware: list<class-string>}>}>
+     * @var array<string, array{label: string, handler: array{0: class-string, 1: string}, middleware: list<class-string>, bar: bool, tabs: array<string, array{label: string, legacy: string, handler: array{0: class-string, 1: string}, middleware: list<class-string>, bar?: bool}>}>
      */
     public const FAMILIES = [
         'back-office/missions' => [
@@ -115,6 +122,17 @@ final class BackOfficeTabs
                 'types' => ['label' => 'Types de documents', 'legacy' => 'back-office/documents/types', 'handler' => [AdminDoctrineController::class, 'types'], 'middleware' => self::ORG],
             ],
         ],
+        // Référentiel des grades : l’échelle (systèmes, grades), les règles d’avancement (ordre et filières) et le catalogue OTAN.
+        'back-office/referentiels/grades' => [
+            'label' => 'Grades',
+            'handler' => [GradeReferentielController::class, 'index'],
+            'middleware' => self::ORG,
+            'bar' => true,
+            'tabs' => [
+                'avancement' => ['label' => 'Règles d’avancement', 'legacy' => 'back-office/organisation/grades', 'handler' => [AdvancementAdminController::class, 'grades'], 'middleware' => self::ORG],
+                'catalogue' => ['label' => 'Catalogue OTAN', 'legacy' => 'back-office/referentiels/grades/catalogue', 'handler' => [RankCatalogAdminController::class, 'index'], 'middleware' => self::ORG],
+            ],
+        ],
         'back-office/mise-a-niveau' => [
             'label' => 'Mises à jour',
             'handler' => [ConfigurationUpdateController::class, 'index'],
@@ -122,6 +140,20 @@ final class BackOfficeTabs
             'bar' => true,
             'tabs' => [
                 'nouveautes' => ['label' => 'Nouveautés', 'legacy' => 'back-office/nouveautes-organisation', 'handler' => [ConfigurationUpdateController::class, 'novelties'], 'middleware' => self::ORG],
+            ],
+        ],
+        // Demandes RH : la file unique (accueil) + les anciens écrans de décision, un par type. Les droits restent ceux
+        // de chaque ancien écran ; l'accueil ne liste que les types que la personne peut lire (HrRequestsDesk).
+        // Élévations et Mobilité sont servies dans la coque Effectifs, qui a sa propre barre d'onglets : pas de seconde barre.
+        'back-office/demandes-rh' => [
+            'label' => 'Demandes RH',
+            'handler' => [HrRequestsController::class, 'index'],
+            'middleware' => [AuthMiddleware::class],
+            'bar' => true,
+            'tabs' => [
+                'elevations' => ['label' => 'Élévations', 'legacy' => 'back-office/ressources/effectifs/elevations', 'handler' => [EffectifsWorkspaceController::class, 'elevationRequests'], 'middleware' => self::ORG, 'bar' => false],
+                'corrections' => ['label' => 'Corrections', 'legacy' => 'back-office/personnel/corrections', 'handler' => [PersonnelCorrectionController::class, 'index'], 'middleware' => [AuthMiddleware::class]],
+                'mobilite' => ['label' => 'Mobilité', 'legacy' => 'back-office/ressources/effectifs/mobilite', 'handler' => [RhDossierWorkspaceController::class, 'mobility'], 'middleware' => self::ORG, 'bar' => false],
             ],
         ],
         // Effectifs : la barre d’onglets du bureau existe déjà (views/admin/effectifs_workspace/shell.php).
@@ -160,14 +192,19 @@ final class BackOfficeTabs
     }
 
     /**
-     * Lien vers l’onglet qui remplace une ancienne page (ou url() inchangé si ce n’en est pas une).
+     * Lien vers l’onglet qui remplace une ancienne page (ou url() inchangé si ce n’en est pas une),
+     * avec des paramètres de requête en plus (filtres, page).
+     *
+     * @param array<string, scalar> $query
      */
-    public static function urlFor(string $legacyPath): string
+    public static function urlFor(string $legacyPath, array $query = []): string
     {
         $legacyPath = trim($legacyPath, '/');
         $map = self::legacyRedirects();
+        $target = $map[$legacyPath] ?? $legacyPath;
+        $qs = $query === [] ? '' : (str_contains($target, '?') ? '&' : '?') . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
 
-        return url($map[$legacyPath] ?? $legacyPath);
+        return url($target) . $qs;
     }
 
     /**
@@ -219,6 +256,9 @@ final class BackOfficeTabs
         }
         $base = trim($currentPath, '/');
         $known = isset($family['tabs'][$onglet]);
+        if ($known && ($family['tabs'][$onglet]['bar'] ?? true) === false) {
+            return null;
+        }
         $items = [['label' => $family['label'], 'href' => url($base), 'active' => !$known]];
         foreach ($family['tabs'] as $key => $tab) {
             if ($allowed !== null && !$allowed($tab['legacy'])) {

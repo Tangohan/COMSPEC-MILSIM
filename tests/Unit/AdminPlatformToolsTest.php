@@ -24,6 +24,8 @@ final class AdminPlatformToolsTest extends TestCase
     private const TOUCHED_ROUTES = [
         'get /admin',
         'get /admin/recherche',
+        'post /admin/users/selection/apercu',
+        'post /admin/users/selection/appliquer',
         'get /admin/analytics',
         'get /admin/audit',
         'get /admin/maintenance',
@@ -148,6 +150,31 @@ final class AdminPlatformToolsTest extends TestCase
         self::assertStringNotContainsString('SQLSTATE', (string) $r['error']);
     }
 
+    public function testPickerSearchesOnlyTheRequestedDirectoryAndDoesNotCacheResults(): void
+    {
+        $users = $this->createMock(UserRepository::class);
+        $users->expects(self::once())->method('searchAccountsForPlatformOperator')->with('stef', 12)
+            ->willReturn([['id' => 7, 'email' => 'stef@example.test', 'display_name' => 'Stef']]);
+        $tenants = $this->createMock(TenantRepository::class);
+        $tenants->expects(self::once())->method('searchForPlatformAdmin')->with('Aigles', 12)
+            ->willReturn([['id' => 2, 'name' => 'Les Aigles']]);
+        $controller = new SystemAdminSearchController($users, $tenants);
+
+        $savedQuery = $_GET;
+        try {
+            $_GET = ['fragment' => 'choix', 'type' => 'account', 'q' => 'stef'];
+            $accounts = $controller->index(new Request());
+            $_GET = ['fragment' => 'choix', 'type' => 'organization', 'q' => 'Aigles'];
+            $organizations = $controller->index(new Request());
+        } finally {
+            $_GET = $savedQuery;
+        }
+
+        self::assertSame('private, no-store', $accounts->headerValue('Cache-Control'));
+        self::assertSame([7], array_column(json_decode($accounts->body(), true)['items'], 'id'));
+        self::assertSame([2], array_column(json_decode($organizations->body(), true)['items'], 'id'));
+    }
+
     public function testSearchPageRendersResultsWithQuickActions(): void
     {
         Gate::getInstance()->setPlatformAdmin(true); // l’administrateur du site voit les e-mails en clair
@@ -228,7 +255,7 @@ final class AdminPlatformToolsTest extends TestCase
     {
         $routes = (string) file_get_contents(self::root() . '/routes/web.php');
         // Anciennes adresses : renvoi vers la page de pilotage, toujours réservé à l'administrateur du site.
-        self::assertMatchesRegularExpression("#router->get\\('/admin/ops-center', fn \\([^)]*\\) => \\\\App\\\\Core\\\\Response::redirect\\(url\\('admin'\\)\\), \\[AuthMiddleware::class, SystemAdminMiddleware::class\\]\\);#", $routes);
+        self::assertMatchesRegularExpression("#router->get\\('/admin/ops-center', fn \\([^)]*\\) => \\\\App\\\\Core\\\\Response::redirect\\(url\\('admin'\\), 301\\), \\[AuthMiddleware::class, SystemAdminMiddleware::class\\]\\);#", $routes);
         self::assertMatchesRegularExpression("#router->get\\('/admin/system/exploitation', fn \\([^)]*\\) => \\\\App\\\\Core\\\\Response::redirect\\(url\\('admin'\\) \\. '\\?' \\. http_build_query\\(\\['onglet' => [^\\n]*\\[AuthMiddleware::class, SystemAdminMiddleware::class\\]\\);#", $routes);
         self::assertFileDoesNotExist(self::root() . '/app/Controllers/Admin/System/SystemOpsCenterController.php');
         self::assertFileDoesNotExist(self::root() . '/views/admin/system/ops_center.php');

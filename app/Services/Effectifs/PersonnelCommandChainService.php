@@ -109,9 +109,14 @@ final class PersonnelCommandChainService
         });
 
         $roleByUser = [];
+        $callsignByUser = [];
         foreach ($membersByUnit as $unitKey => $list) {
             foreach ($list as $m) {
                 $muid = (int) ($m['user_id'] ?? 0);
+                $cs = trim((string) ($m['callsign'] ?? ''));
+                if ($muid > 0 && $cs !== '') {
+                    $callsignByUser[$muid] ??= $cs;
+                }
                 if ($muid > 0 && (int) ($primaryByUser[$muid] ?? 0) === (int) $unitKey) {
                     $roleByUser[$muid] ??= trim((string) ($m['role_name'] ?? ''));
                 }
@@ -135,6 +140,8 @@ final class PersonnelCommandChainService
                 'unit_id' => $unitId,
                 'unit_name' => $unitId > 0 ? trim((string) ($unitsById[$unitId]['name'] ?? '')) : '',
                 'role_name' => (string) ($roleByUser[$userId] ?? ''),
+                // Indicatif radio, seulement s’il ne sert pas déjà de nom affiché.
+                'callsign' => ($callsignByUser[$userId] ?? '') !== $label ? (string) ($callsignByUser[$userId] ?? '') : '',
                 'reports_to_id' => $reportsTo,
                 'reports_to_label' => $reportsTo > 0 ? ($labels[$reportsTo] ?? '—') : '',
                 'chain_labels' => array_values(array_filter(array_map(
@@ -199,6 +206,34 @@ final class PersonnelCommandChainService
         }
 
         return $empty;
+    }
+
+    /**
+     * Identifiants des supérieurs hiérarchiques d'un membre, directs et indirects (du N+1 jusqu'au sommet). Même règle que
+     * l'écran Chaîne, sans calculer les libellés de toute la communauté. Une erreur de lecture se propage : l'appelant
+     * (accès aux images confidentielles) refuse alors, il ne devine rien.
+     *
+     * @return list<int>
+     */
+    public function chainIdsForUser(int $tenantId, int $userId): array
+    {
+        if ($tenantId < 1 || $userId < 1) {
+            return [];
+        }
+        $unitsById = [];
+        foreach ($this->units->allForTenant($tenantId) as $u) {
+            $id = (int) ($u['id'] ?? 0);
+            if ($id > 0) {
+                $unitsById[$id] = $u;
+            }
+        }
+
+        return array_values(array_map('intval', self::resolveChainIds(
+            $userId,
+            $unitsById,
+            $this->assignments->primaryUnitIdByUserForTenant($tenantId),
+            self::commandedUnitIdsByUser($unitsById)
+        )));
     }
 
     /**

@@ -27,6 +27,8 @@ final class EmailEvents
     public const ORG_LOW_MEMBERS_ADMIN_DIGEST = 'ORG_LOW_MEMBERS_ADMIN_DIGEST';
     /** Rétrospective annuelle publiée — e-mail au joueur (une fois par année). */
     public const YEAR_REVIEW_READY = 'YEAR_REVIEW_READY';
+    /** Campagne de fiabilisation des données : rappel au membre qui n'a pas encore confirmé sa fiche. */
+    public const DATA_CAMPAIGN_REMINDER = 'DATA_CAMPAIGN_REMINDER';
     public const NEW_COMMUNITY_MEMBER = 'NEW_COMMUNITY_MEMBER';
     /** Membre a quitté la communauté — notification aux responsables. */
     public const MEMBER_LEFT_COMMUNITY_STAFF = 'MEMBER_LEFT_COMMUNITY_STAFF';
@@ -42,6 +44,10 @@ final class EmailEvents
     public const EMAIL_VERIFICATION = 'EMAIL_VERIFICATION';
     public const COMMUNITY_INVITATION = 'COMMUNITY_INVITATION';
     public const PASSWORD_RESET = 'PASSWORD_RESET';
+    public const PLATFORM_BAN_APPEAL_LINK = 'PLATFORM_BAN_APPEAL_LINK';
+    public const PLATFORM_BAN_APPEAL_SUBMITTED = 'PLATFORM_BAN_APPEAL_SUBMITTED';
+    /** Accusé de réception et décision d'une contestation de bannissement, envoyés à la personne sanctionnée. */
+    public const PLATFORM_BAN_APPEAL_UPDATE = 'PLATFORM_BAN_APPEAL_UPDATE';
     /** Compte créé par l’admin communauté : lien pour définir le mot de passe. */
     public const TENANT_USER_SETUP = 'TENANT_USER_SETUP';
     public const COMMUNITY_CONTACT = 'COMMUNITY_CONTACT';
@@ -215,6 +221,9 @@ final class EmailEvents
         self::EMAIL_VERIFICATION,
         self::COMMUNITY_INVITATION,
         self::PASSWORD_RESET,
+        self::PLATFORM_BAN_APPEAL_LINK,
+        self::PLATFORM_BAN_APPEAL_SUBMITTED,
+        self::PLATFORM_BAN_APPEAL_UPDATE,
         self::TENANT_USER_SETUP,
         self::COMMUNITY_CONTACT,
         self::PROFILE_INCOMPLETE_REMINDER,
@@ -283,5 +292,6 @@ final class EmailEvents
         self::MEMBER_INTEGRATION_REFERENT_MESSAGE,
         self::MEMBER_INTEGRATION_COMPLETED,
         self::YEAR_REVIEW_READY,
+        self::DATA_CAMPAIGN_REMINDER,
     ];
 }

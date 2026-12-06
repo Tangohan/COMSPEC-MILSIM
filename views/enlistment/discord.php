@@ -9,90 +9,146 @@ $discordInviteUrl = trim((string) ($discordInviteUrl ?? ''));
 $discordQuestions = is_array($discordQuestions ?? null) ? $discordQuestions : [];
 $enlistmentContext = is_array($enlistmentContext ?? null) ? $enlistmentContext : [];
 $isAuthenticated = !empty($enlistmentContext['isAuthenticated']);
-$accountTheme = 'light';
+// Habillage sombre, le même que la page publique de la communauté (community-public-dark.css) : on arrive ici par son
+// bouton « Rejoindre ». Les blocs communs (identité, consentement) sortent leur version sombre (classes ce-*).
+$accountTheme = 'dark';
 $accountNeedsDiscord = true;
+$h = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+$loginStepUrl = (string) ($enlistmentContext['loginStepUrl'] ?? url('login'));
+$registerStepUrl = (string) ($enlistmentContext['registerStepUrl'] ?? url('register'));
+$discordStepUrl = $loginStepUrl . (str_contains($loginStepUrl, '?') ? '&' : '?') . 'discord=1';
+$edBranding = is_array($tenantBranding ?? null) ? $tenantBranding : [];
+$edLogo = trim((string) ($edBranding['logo_url'] ?? ''));
+$edBanner = trim((string) ($edBranding['banner_url'] ?? ''));
+foreach (['edLogo', 'edBanner'] as $edKey) {
+    if ($$edKey !== '' && preg_match('#^https?://#i', $$edKey) !== 1) {
+        $$edKey = url(ltrim($$edKey, '/'));
+    }
+}
+$edPrimary = trim((string) ($edBranding['primary_color'] ?? ''));
+$edStyle = preg_match('/^#[0-9a-fA-F]{6}$/', $edPrimary) === 1 ? '--cp-tenant-primary:' . $edPrimary . ';' : '';
+$edSlug = trim((string) ($tenant['slug'] ?? ''));
+$edCommunityUrl = $edSlug !== '' ? url('c/' . rawurlencode($edSlug)) : url('');
+$edLetter = mb_strtoupper(mb_substr($tenantName, 0, 1));
 ?>
-<div class="max-w-2xl mx-auto px-4 py-12">
-    <h1 class="text-2xl font-black uppercase tracking-tight text-slate-900 mb-2">Rejoindre <?= htmlspecialchars($tenantName, ENT_QUOTES, 'UTF-8') ?> sur Discord</h1>
-    <p class="text-sm text-slate-600 mb-6">Le recrutement de cette communauté se fait via un échange sur Discord. Ouvrez le serveur, puis répondez aux quelques questions ci-dessous pour créer votre fiche de candidature.</p>
-
-    <?php if ($discordInviteUrl !== ''): ?>
-    <div class="mb-6 rounded-2xl border border-indigo-200 bg-indigo-50 p-5">
-        <p class="text-[10px] font-black uppercase tracking-widest text-indigo-800 mb-2">Étape 1</p>
-        <p class="text-sm text-indigo-950 leading-relaxed mb-3">Ouvrez le Discord de la communauté pour vous présenter à l’équipe recrutement.</p>
-        <a href="<?= htmlspecialchars($discordInviteUrl, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener" class="inline-flex items-center rounded-xl bg-indigo-700 px-4 py-2.5 text-xs font-black uppercase tracking-widest text-white shadow-sm transition hover:bg-indigo-800">Ouvrir le Discord →</a>
-    </div>
-    <?php else: ?>
-    <div class="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-5">
-        <p class="text-sm text-amber-950 leading-relaxed">Le lien Discord de cette communauté n’est pas encore renseigné. Contactez l’équipe recrutement après avoir déposé votre candidature ci-dessous.</p>
-    </div>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="<?= $h(asset_url('assets/css/community-public-dark.css')) ?>" rel="stylesheet">
+<link href="<?= $h(asset_url('assets/css/discord-recruitment.css')) ?>" rel="stylesheet">
+<div class="cp ed-cp"<?= $edStyle !== '' ? ' style="' . $h($edStyle) . '"' : '' ?>>
+    <?php if ($edBanner !== ''): ?>
+    <div class="cp__bg" aria-hidden="true"><img src="<?= $h($edBanner) ?>" alt=""></div>
     <?php endif; ?>
-
-    <div class="mb-6 rounded-2xl border border-slate-200 bg-white p-5">
-        <p class="text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">Étape 2</p>
-        <p class="text-sm text-slate-700 leading-relaxed">Complétez la fiche ci-dessous. Elle nous permet de caler un rendez-vous Discord avec vous.</p>
-    </div>
-
-    <?php if (!$isAuthenticated): ?>
-        <?php require base_path('views/enlistment/_account_gate.php'); ?>
-    <?php else: ?>
-    <form method="post" action="<?= htmlspecialchars($formAction, ENT_QUOTES, 'UTF-8') ?>" class="space-y-5 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-        <?= \App\Core\Csrf::field() ?>
-        <?php require base_path('views/enlistment/_invite_link.php'); ?>
-
-        <?php require base_path('views/enlistment/_account_identity.php'); ?>
-
-        <?php foreach ($discordQuestions as $q): ?>
-            <?php
-            $fieldId = 'discord_q_' . (int) $q['id'];
-            $fieldName = 'discord_q_' . (int) $q['id'];
-            $required = !empty($q['required']);
-            $type = (string) ($q['type'] ?? 'open');
-            ?>
-            <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1.5" for="<?= htmlspecialchars($fieldId, ENT_QUOTES, 'UTF-8') ?>">
-                    <?= htmlspecialchars((string) $q['label'], ENT_QUOTES, 'UTF-8') ?>
-                    <?php if ($required): ?><span class="text-rose-600">*</span><?php endif; ?>
-                </label>
-                <?php if ($type === 'select'): ?>
-                    <select id="<?= htmlspecialchars($fieldId, ENT_QUOTES, 'UTF-8') ?>" name="<?= htmlspecialchars($fieldName, ENT_QUOTES, 'UTF-8') ?>" <?= $required ? 'required' : '' ?> class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100">
-                        <option value="">— Sélectionnez —</option>
-                        <?php foreach ((array) ($q['options'] ?? []) as $opt): ?>
-                            <option value="<?= htmlspecialchars((string) $opt, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars((string) $opt, ENT_QUOTES, 'UTF-8') ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                <?php elseif ($type === 'closed'): ?>
-                    <div class="flex gap-4 pt-1">
-                        <label class="inline-flex items-center gap-2 text-sm text-slate-700"><input type="radio" name="<?= htmlspecialchars($fieldName, ENT_QUOTES, 'UTF-8') ?>" value="Oui" <?= $required ? 'required' : '' ?>> Oui</label>
-                        <label class="inline-flex items-center gap-2 text-sm text-slate-700"><input type="radio" name="<?= htmlspecialchars($fieldName, ENT_QUOTES, 'UTF-8') ?>" value="Non"> Non</label>
-                    </div>
-                <?php elseif ($type === 'open'): ?>
-                    <textarea id="<?= htmlspecialchars($fieldId, ENT_QUOTES, 'UTF-8') ?>" name="<?= htmlspecialchars($fieldName, ENT_QUOTES, 'UTF-8') ?>" rows="3" <?= $required ? 'required' : '' ?> class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"></textarea>
+    <div class="cp__grid ed-cp__grid">
+        <div class="ed-cp__main">
+            <div class="ed-cp__brand">
+                <?php if ($edLogo !== ''): ?>
+                    <img class="cp__logo" src="<?= $h($edLogo) ?>" alt="Emblème de la communauté" width="72" height="72">
                 <?php else: ?>
-                    <input type="text" id="<?= htmlspecialchars($fieldId, ENT_QUOTES, 'UTF-8') ?>" name="<?= htmlspecialchars($fieldName, ENT_QUOTES, 'UTF-8') ?>" maxlength="4000" <?= $required ? 'required' : '' ?> class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100">
+                    <span class="cp__mark" aria-hidden="true"><?= $h($edLetter) ?></span>
                 <?php endif; ?>
+                <div class="cp__chips">
+                    <span class="cp__chip cp__chip--open">Recrutement ouvert</span>
+                    <span class="cp__chip">Par Discord</span>
+                </div>
             </div>
-        <?php endforeach; ?>
+            <h1 class="cp__title">Rejoindre <?= $h($tenantName) ?></h1>
+            <p class="cp__lead">Ici, on se rencontre d’abord sur Discord. Trois étapes, quelques minutes.</p>
 
-        <!-- Code d'invitation prioritaire (optionnel) -->
-        <div class="space-y-2">
-            <label for="invite-code" class="block text-sm font-semibold text-slate-900">
-                Code d'invitation prioritaire (optionnel)
-            </label>
-            <p class="text-xs text-slate-600">Si l’équipe vous a transmis un code prioritaire, saisissez-le ici pour accélérer votre candidature</p>
-            <input type="text" 
-                   name="invite_code" 
-                   id="invite-code" 
-                   maxlength="64"
-                   pattern="[A-Z0-9\-_]*"
-                   placeholder="Ex: MIGRATION2026"
-                   style="text-transform: uppercase;"
-                   class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100">
+            <ol class="edc-steps">
+                <li class="edc-step">
+                    <span class="edc-step__n" aria-hidden="true">1</span>
+                    <div class="edc-step__body">
+                        <h2 class="edc-step__title">Passez sur le Discord</h2>
+                        <?php if ($discordInviteUrl !== ''): ?>
+                            <p class="edc-step__text">Présentez-vous à l’équipe recrutement sur le serveur de la communauté.</p>
+                            <a href="<?= $h($discordInviteUrl) ?>" target="_blank" rel="noopener noreferrer" class="edc-discord">Ouvrir le Discord</a>
+                        <?php else: ?>
+                            <p class="edc-step__text">Le lien du Discord n’est pas encore renseigné : l’équipe recrutement vous contactera après le dépôt de votre fiche.</p>
+                        <?php endif; ?>
+                    </div>
+                </li>
+                <li class="edc-step">
+                    <span class="edc-step__n" aria-hidden="true">2</span>
+                    <div class="edc-step__body">
+                        <h2 class="edc-step__title">Remplissez votre fiche</h2>
+                        <p class="edc-step__text">Quelques questions, ici même. Votre fiche reste consultable depuis votre espace candidat.</p>
+                    </div>
+                </li>
+                <li class="edc-step">
+                    <span class="edc-step__n" aria-hidden="true">3</span>
+                    <div class="edc-step__body">
+                        <h2 class="edc-step__title">L’équipe vous propose un rendez-vous</h2>
+                        <p class="edc-step__text">Elle lit votre fiche et cale un échange avec vous sur Discord.</p>
+                    </div>
+                </li>
+            </ol>
+            <a class="edc-back" href="<?= $h($edCommunityUrl) ?>">Retour à la page de la communauté</a>
         </div>
 
-        <?php require base_path('views/enlistment/_account_consent.php'); ?>
+        <div class="ed-cp__side">
+            <?php if (!$isAuthenticated): ?>
+            <section class="cp__card edc-panel" aria-labelledby="ed-gate-title">
+                <h2 class="edc-panel__title" id="ed-gate-title">Connectez-vous pour candidater</h2>
+                <p class="edc-panel__text">Votre candidature chez <strong><?= $h($tenantName) ?></strong> est rattachée à votre compte : votre nom et votre e-mail sont repris de votre profil. Après la connexion, vous revenez sur cette fiche.</p>
+                <?php $discordNext = null; $discordHrefOverride = $discordStepUrl; require base_path('views/partials/auth/discord_button.php'); ?>
+                <div class="edc-panel__actions">
+                    <a class="cp__btn cp__btn--primary" href="<?= $h($loginStepUrl) ?>">Se connecter</a>
+                    <a class="cp__btn cp__btn--ghost" href="<?= $h($registerStepUrl) ?>">Créer un compte</a>
+                </div>
+            </section>
+            <?php else: ?>
+            <form method="post" action="<?= $h($formAction) ?>" class="cp__card edc-panel edc-form">
+                <h2 class="edc-panel__title">Votre fiche de candidature</h2>
+                <?= \App\Core\Csrf::field() ?>
+                <?php require base_path('views/enlistment/_invite_link.php'); ?>
 
-        <button type="submit" class="w-full py-3.5 bg-slate-900 text-white text-xs font-black uppercase tracking-widest rounded-xl hover:bg-indigo-700">Envoyer ma candidature</button>
-    </form>
-    <?php endif; ?>
+                <?php require base_path('views/enlistment/_account_identity.php'); ?>
+
+                <?php foreach ($discordQuestions as $q): ?>
+                    <?php
+                    $fieldId = 'discord_q_' . (int) $q['id'];
+                    $fieldName = 'discord_q_' . (int) $q['id'];
+                    $required = !empty($q['required']);
+                    $type = (string) ($q['type'] ?? 'open');
+                    ?>
+                    <div class="edc-field">
+                        <?php if ($type === 'closed'): ?>
+                            <span class="edc-label" id="<?= $h($fieldId) ?>-label"><?= $h((string) $q['label']) ?><?php if ($required): ?> <span class="edc-req" aria-hidden="true">*</span><?php endif; ?></span>
+                            <div class="edc-choices" role="radiogroup" aria-labelledby="<?= $h($fieldId) ?>-label">
+                                <label><input type="radio" name="<?= $h($fieldName) ?>" value="Oui" <?= $required ? 'required' : '' ?>> Oui</label>
+                                <label><input type="radio" name="<?= $h($fieldName) ?>" value="Non"> Non</label>
+                            </div>
+                        <?php else: ?>
+                            <label class="edc-label" for="<?= $h($fieldId) ?>"><?= $h((string) $q['label']) ?><?php if ($required): ?> <span class="edc-req" aria-hidden="true">*</span><?php endif; ?></label>
+                            <?php if ($type === 'select'): ?>
+                                <select id="<?= $h($fieldId) ?>" name="<?= $h($fieldName) ?>" <?= $required ? 'required' : '' ?> class="edc-input">
+                                    <option value="">Sélectionnez</option>
+                                    <?php foreach ((array) ($q['options'] ?? []) as $opt): ?>
+                                        <option value="<?= $h((string) $opt) ?>"><?= $h((string) $opt) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            <?php elseif ($type === 'open'): ?>
+                                <textarea id="<?= $h($fieldId) ?>" name="<?= $h($fieldName) ?>" rows="3" <?= $required ? 'required' : '' ?> class="edc-input"></textarea>
+                            <?php else: ?>
+                                <input type="text" id="<?= $h($fieldId) ?>" name="<?= $h($fieldName) ?>" maxlength="4000" <?= $required ? 'required' : '' ?> class="edc-input">
+                            <?php endif; ?>
+                        <?php endif; ?>
+                    </div>
+                <?php endforeach; ?>
+
+                <div class="edc-field">
+                    <label class="edc-label" for="invite-code">Code d’invitation prioritaire (facultatif)</label>
+                    <p class="edc-hint">Si l’équipe vous a transmis un code prioritaire, saisissez-le ici pour accélérer votre candidature.</p>
+                    <input type="text" name="invite_code" id="invite-code" maxlength="64" pattern="[A-Z0-9\-_]*" placeholder="Ex : MIGRATION2026" class="edc-input edc-code">
+                </div>
+
+                <?php require base_path('views/enlistment/_account_consent.php'); ?>
+
+                <button type="submit" class="cp__btn cp__btn--primary edc-submit">Envoyer ma candidature</button>
+            </form>
+            <?php endif; ?>
+        </div>
+    </div>
 </div>

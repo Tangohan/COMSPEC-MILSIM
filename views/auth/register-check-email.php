@@ -30,12 +30,19 @@ $athena_header_current = 'register';
 
 <div class="ds-split">
     <aside class="ds-visual" aria-hidden="true">
-        <img class="ds-visual__img"
-             src="<?= htmlspecialchars(asset_url('assets/images/fog-team.jpg'), ENT_QUOTES, 'UTF-8') ?>"
-             alt=""
-             width="1600"
-             height="1067"
-             decoding="async">
+        <picture>
+            <?php /* Variantes WebP ; le JPEG d'origine reste le repli. Le volet est plus haut que large et l'image le couvre :
+                       la largeur utile suit la hauteur de l'écran (environ 2,2 fois), d'où sizes en vh. */ ?>
+            <source type="image/webp"
+                    srcset="<?= htmlspecialchars(asset_url('assets/images/opt/fog-team-960.webp'), ENT_QUOTES, 'UTF-8') ?> 960w, <?= htmlspecialchars(asset_url('assets/images/opt/fog-team-2048.webp'), ENT_QUOTES, 'UTF-8') ?> 2048w"
+                    sizes="(min-width: 960px) 220vh, 100vw">
+            <img class="ds-visual__img"
+                 src="<?= htmlspecialchars(asset_url('assets/images/fog-team.jpg'), ENT_QUOTES, 'UTF-8') ?>"
+                 alt=""
+                 width="1600"
+                 height="1067"
+                 decoding="async">
+        </picture>
         <div class="ds-visual__veil"></div>
         <p class="ds-visual__caption"><?= htmlspecialchars(__('auth.register_aside'), ENT_QUOTES, 'UTF-8') ?></p>
     </aside>
@@ -55,6 +62,9 @@ $athena_header_current = 'register';
         <?php endif; ?>
         <?php if (!empty($warning)): ?>
             <?php $flash_variant = 'warning'; $flash_message = (string) $warning; $flash_margin_class = ''; require base_path('views/partials/flash_message.php'); ?>
+        <?php endif; ?>
+        <?php if (!empty($info)): ?>
+            <?php $flash_variant = 'info'; $flash_message = (string) $info; $flash_margin_class = ''; require base_path('views/partials/flash_message.php'); ?>
         <?php endif; ?>
     </div>
 

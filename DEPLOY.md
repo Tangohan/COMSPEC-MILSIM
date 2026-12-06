@@ -50,6 +50,24 @@ les minutes — plus simple, un peu moins propre. Ne pas cumuler cron **et** Act
 Les migrations SQL ne sont **pas** lancées par l’Action (décision humaine) :
 `php8.4 run-migrations.php` en SSH après un commit qui change le schéma.
 
+### Téléchargement public du modpack
+
+Appliquer la migration `php8.4 run-migrations.php --step=public_modpack` avant d’ouvrir
+`/modpacks`. Un administrateur de la plateforme peut ensuite publier la première archive
+RAR et définir la version de référence depuis cette page.
+
+Le processus PHP doit pouvoir écrire dans `storage/private/public-modpack`, avec
+assez d’espace pour l’archive en service et sa remplaçante. Le document root nginx
+doit pointer vers `public/`. Le formulaire envoie les gros RAR par blocs de 768 Kio
+maximum et réduit la taille des blocs si le proxy répond 413. JavaScript est requis
+pour l’envoi. L’archive active reste disponible pendant l’envoi de sa remplaçante.
+Si la vérification finale d’un très gros fichier expire, ajuster le délai de lecture
+FastCGI ou celui du proxy pour la requête de publication.
+
+Le bridage repose sur des verrous de fichier locaux. Il limite les transferts d’un
+même serveur et laisse les transferts en cours se terminer quand la diffusion est
+mise en pause.
+
 ### Config locale (PC)
 
 `.deploy.env` (gitignoré) en `DEPLOY_MODE=git` — le hook Cursor rappelle seulement
@@ -170,7 +188,6 @@ Post-check :
 | `views/admin/organization/effectifs_hub.php` | ⚡ Hybride (KPIs ATHENA + tuiles legacy) |
 | `app/Controllers/Admin/Organization/PersonnelJobRoleAdminController.php` | Contrôleur |
 | `app/Repositories/PersonnelJobRoleRepository.php` | Accès BDD |
-| `public/assets/css/back-office-effectifs-hub.css` | CSS effectifs |
 | `public/assets/js/pjr_role_combobox.js` | JS combobox |
 | `public/assets/js/pjr_member_job_permissions.js` | JS modal autorisations |
 
@@ -178,15 +195,10 @@ Post-check :
 
 | Fichier | Statut |
 |---|---|
-| `views/admin/organization/users/index.php` | ⚡ Hybride (`ath_kpis` + `ath_table`) |
-| `views/admin/organization/users/create.php` | 🔶 Legacy (coque ATHENA seulement) |
-| `views/admin/organization/users/edit.php` | 🔶 Legacy |
-| `views/admin/organization/users/show.php` | 🔶 Legacy |
 | `views/admin/organization/invitations.php` | ⚡ Hybride (KPIs ATHENA) |
 | `views/admin/organization/invitations_sent.php` | ⚡ Hybride (KPIs ATHENA) |
 | `app/Controllers/Admin/Organization/UserAdminController.php` | Contrôleur |
 | `app/Controllers/Admin/Organization/InvitationAdminController.php` | Contrôleur |
-| `public/assets/css/back-office-users.css` | CSS annuaire |
 | `public/assets/css/invitations-sheet.css` | CSS invitations |
 
 ### Rôles / Accès / Cellule S1

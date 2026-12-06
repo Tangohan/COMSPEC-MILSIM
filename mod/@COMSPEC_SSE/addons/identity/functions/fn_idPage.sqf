@@ -86,11 +86,11 @@ if (_tab isEqualTo "history") then {
     };
 } else {
     if ((count _cur) isEqualTo 0) exitWith {
-        _rows pushBack ["empty", _icon, "Aucun contrôle en cours" call _tr, "Menu ACE sur une personne : Contrôle d'identité, Demander les papiers, puis Contrôler l'identité." call _tr];
+        _rows pushBack ["empty", _icon, "Aucun contrôle en cours" call _tr, "Menu ACE sur une personne : Vérification d'identité, Demander les papiers, puis Contrôler l'identité." call _tr];
     };
     private _d = _cur get "doc";
     private _lv = _cur get "levels";
-    private _typeTxt = (["Carte d'identité", "Passeport", "Permis de conduire", "Carte militaire"] select ((["id_card", "passport", "driving_license", "military_id"] find (_d getOrDefault ["type", ""])) max 0)) call _tr;
+    private _typeTxt = ["label", _d getOrDefault ["type", ""]] call comspec_sse_fnc_idDocTypes;
     ((_cur get "verdict") call _verdictInfo) params ["_vt", "_vc", "_vbg"];
     // --- Parcours : verdict et état de chaque niveau d'abord, une seule action principale, le reste replié. -----------------
     private _bio = missionNamespace getVariable ["comspec_sse_id_bio", true];
@@ -112,7 +112,52 @@ if (_tab isEqualTo "history") then {
     };
     private _steps = [["N0 VISUEL", 0] call _step, ["N1 MRZ", 1, _hasMrz] call _step, ["N2 PUCE", 2, _hasChip] call _step, ["N3 BASE", 3] call _step];
     if (_bio) then { _steps pushBack (["N4 VISAGE", 4, _subjOk] call _step); };
-    _rows pushBack ["banner", format ["<t color='%1'>%2</t>", _vc, _vt call _tr], _vbg];
+    // Une seule source d'état : la fiche. Refus du dernier niveau (document plus présenté…) : même texte que la
+    // notification ; sinon le verdict, jamais « conforme » tant que les niveaux possibles ne sont pas tous lus.
+    private _notice = _cur getOrDefault ["notice", []];
+    private _avail = [1, 2, 3, 4] select { switch (_x) do { case 1: { _hasMrz }; case 2: { _hasChip }; case 4: { _bio && {_subjOk} }; default { true }; } };
+    private _left = _avail select { !(_x in _lv) };
+    if (_notice isNotEqualTo []) then {
+        _rows pushBack ["banner", format ["<t color='#f2ab33'>%1</t>", [toUpper ((_notice select 1) call _tr)] call _esc], [0.18, 0.12, 0.03, 1]];
+    } else {
+        if ((_cur get "verdict") isEqualTo "ras" && {_left isNotEqualTo []}) then {
+            private _deep = _avail - _left;
+            _rows pushBack ["banner", format ["<t color='#c9d3dd'>%1</t>", [[
+                format ["%1 %2", "RAS AUX NIVEAUX LUS · RESTE" call _tr, (_left apply { format ["N%1", _x] }) joinString " "],
+                "N0 SEULEMENT : AUCUN CONTRÔLE APPROFONDI" call _tr] select (_deep isEqualTo [])] call _esc], [0.09, 0.11, 0.14, 1]];
+        } else {
+            _rows pushBack ["banner", format ["<t color='%1'>%2</t>", _vc, _vt call _tr], _vbg];
+        };
+    };
+    // Avis de recherche actif lu sur le site (fn_idWantedCheck) : référence, type, menace, armé et mesure à prendre, puis motifs et
+    // mesures codifiés et service demandeur quand le site les donne.
+    private _wanted = _cur getOrDefault ["wanted", []];
+    if (_wanted isEqualType [] && {(count _wanted) >= 5}) then {
+        _wanted params ["_wRef", "_wType", "_wThreat", "_wArmed", "_wInstr", ["_wReasons", [], [[]]], ["_wMeasures", [], [[]]], ["_wService", "", [""]]];
+        private _wLvl = createHashMapFromArray [["low", "FAIBLE"], ["medium", "MOYEN"], ["high", "ÉLEVÉ"], ["critical", "CRITIQUE"]] getOrDefault [_wThreat, ""];
+        _rows pushBack ["text", format ["<t font='COMSPEC_BarlowBold' color='#ff5a5a'>%1</t> %2%3%4%5%6%7%8", "AVIS DE RECHERCHE" call _tr, [_wRef] call _esc,
+            ["", format [" · %1 %2", "MENACE" call _tr, _wLvl call _tr]] select (_wLvl isNotEqualTo ""),
+            ["", format [" · <t color='#ff5a5a'>%1</t>", "ARMÉ ET DANGEREUX" call _tr]] select (_wArmed isEqualTo "yes"),
+            ["", format ["<br/><t size='0.85' color='#f2ab33'>%1 : %2</t>", "Mesure à prendre" call _tr, [_wInstr] call _esc]] select (_wInstr isNotEqualTo ""),
+            ["", format ["<br/><t size='0.8' color='#c9d3dd'>%1 : %2</t>", "Motif" call _tr, [_wReasons joinString " · "] call _esc]] select (_wReasons isNotEqualTo []),
+            ["", format ["<br/><t size='0.8' color='#c9d3dd'>%1 : %2</t>", "Mesures à prendre" call _tr, [_wMeasures joinString " · "] call _esc]] select (_wMeasures isNotEqualTo []),
+            ["", format ["<br/><t size='0.8' color='#8b98a7'>%1 : %2</t>", "Service" call _tr, [_wService] call _esc]] select (_wService isNotEqualTo "")],
+            [0.3, 0.02, 0.02, 1]];
+        // SIGNALER : la personne recherchée est devant moi. Position et grille du contrôle ; l'app « Avis et vigilance » de l'ATAK
+        // porte le signalement, sinon il part directement (fn_idAlertReport). L'état s'écrit ici, jamais en alerte à l'écran.
+        (_cur getOrDefault ["alertReport", []]) params [["_arState", ""], ["_arInfo", ""]];
+        private _arLabel = switch (_arState) do {
+            case "wait": { "SIGNALEMENT EN COURS…" };
+            case "ok": { "SIGNALÉ" };
+            case "ko": { "RENVOYER LE SIGNALEMENT" };
+            default { "SIGNALER" };
+        };
+        _rows pushBack ["buttons", [[_arLabel call _tr, ["alertReport"] call _act, true, !(_arState in ["wait", "ok"]), "Signale au service à informer que la personne est ici, avec la position du contrôle."]]];
+        if (_arState in ["ok", "ko"]) then {
+            _rows pushBack ["text", format ["<t size='0.85' color='%1'>%2 %3</t>", ["#ff5a5a", "#34d399"] select (_arState isEqualTo "ok"),
+                (["Signalement non reçu :", "Signalement reçu par le bureau :"] select (_arState isEqualTo "ok")) call _tr, [_arInfo] call _esc]];
+        };
+    };
     _rows pushBack ["steps", _steps];
     _rows pushBack ["person", "\z\comspec_sse\addons\identity\data\silhouette_co.paa",
         format ["<t size='1.1' font='COMSPEC_BarlowBold'>%1 %2</t><br/><t size='0.8' color='#8b98a7'>%3 · %4 · %5</t>",
@@ -122,7 +167,7 @@ if (_tab isEqualTo "history") then {
     private _aMrz = ["Lire la MRZ (N1)" call _tr, ["level", 1] call _act, !(1 in _lv) && {_hasMrz}, "Lecture de la bande MRZ du document."];
     private _aChip = ["Lire la puce (N2)" call _tr, ["level", 2] call _act, !(2 in _lv) && {_hasChip} && {1 in _lv || {!_hasMrz}}, "Lecteur NFC : à moins de 1,5 m du document."];
     private _aBase = ["Interroger la base (N3)" call _tr, ["level", 3] call _act, !(3 in _lv), "Base du pays hors ligne, Athena en ligne."];
-    private _aFace = ["Comparer le visage (N4)" call _tr, ["level", 4] call _act, !(4 in _lv) && {_subjOk}, "Photo du visage comparée à la base biométrique et à la photo du document (téléphone ou SEEK)."];
+    private _aFace = ["Vérifier au SEEK II (N4)" call _tr, ["level", 4] call _act, !(4 in _lv) && {_subjOk}, "Le SEEK II s'ouvre sur la personne : empreintes, iris et visage comparés au document et aux fichiers ; son verdict s'inscrit ici."];
     private _pidDone = _cur getOrDefault ["pid", false];
     private _aPid = [((["Confirmer le PID", "PID confirmé"] select _pidDone) call _tr), ["pid"] call _act, !_pidDone && {_subjOk}, "Identification positive : tuyaux confirmés à votre groupe (chasse HVT), Zeus et Athena prévenus."];
     private _wantPid = (_cur get "verdict") in ["hvt", "recherche"];
@@ -135,9 +180,19 @@ if (_tab isEqualTo "history") then {
     if (_wantPid) then { _chain pushBack _aPid; };
     _chain pushBack _aSend;
     private _nextI = _chain findIf { _x select 2 };
-    if (_nextI >= 0) then {
-        (_chain select _nextI) params ["_l0", "_c0", "", "_t0"];
-        _rows pushBack ["big", [[_l0, _c0, "green", true, _t0]]];
+    private _busy = _cur getOrDefault ["busy", -1];
+    private _scan = ["text", ["idcheck"]] call comspec_sse_fnc_scanAnim;
+    call {
+        // Analyse en cours : animation du lecteur à la place du bouton (réécrite sur place, fn_scanAnim).
+        if (_busy >= 0 && {_scan isNotEqualTo ""}) exitWith { _rows pushBack ["text", _scan, [0.05, 0.08, 0.11, 1], "comspec_sse_idScanCtrl"]; };
+        if (_busy >= 0) exitWith { _rows pushBack ["text", format ["<t color='#8fd3ff'>%1</t>", ("Réponse en attente…" call _tr) call _esc], [0.05, 0.08, 0.11, 1]]; };
+        if (_notice isNotEqualTo [] && {(_notice select 0) isEqualTo "gone"}) exitWith {
+            _rows pushBack ["big", [["Redemander les papiers" call _tr, ["ask"] call _act, "amber", _subjOk, "Le document n'est plus présenté : demandez-le de nouveau à la personne (3 m)."]]];
+        };
+        if (_nextI >= 0) then {
+            (_chain select _nextI) params ["_l0", "_c0", "", "_t0"];
+            _rows pushBack ["big", [[_l0, _c0, "green", true, _t0]]];
+        };
     };
     // Résultat du dernier niveau lu, puis les précédents repliés. Conseil et résultat bien séparés.
     private _lineRow = {
@@ -151,6 +206,8 @@ if (_tab isEqualTo "history") then {
         (_doneNames select -1) params ["_lvlL", "_nameL"];
         _rows pushBack ["section", _nameL call _tr, ""];
         { _rows pushBack ["text", [_x] call _lineRow]; } forEach ((_lv get _lvlL) getOrDefault ["lines", []]);
+        // Base interrogée : la fiche complète est au passage aux fichiers (mentions, autres papiers, contrôles subis).
+        if (_lvlL isEqualTo 3) then { _rows pushBack ["buttons", [["Voir aux fichiers" call _tr, ["files"] call _act, true, true, "App Fichiers : recherche lancée sur ce document."]]]; };
     };
     // Blocs repliables : rien ne disparaît, deux gestes au plus.
     private _fold = {
@@ -194,7 +251,14 @@ if (_tab isEqualTo "history") then {
             ["Sur mon téléphone" call _tr, ["mobile"] call _act, false, true, "QR code : vos contrôles de la partie sur votre vrai téléphone."]
         ];
     };
+    // Photo du papier (fn_idPaperPhoto) : prise dans la visionneuse du document ; « Renvoyer » après un échec d'envoi.
+    _shareBtns pushBack ["Photo du papier" call _tr, ["paper"] call _act, false, true, "Ouvre le document : le bouton « PHOTO DU PAPIER » joint sa photo au contrôle sur Athena."];
+    if ((_cur getOrDefault ["paperState", ""]) isEqualTo "failed" && {(_cur getOrDefault ["paperShot", ""]) isNotEqualTo ""}) then {
+        _shareBtns pushBack ["Renvoyer la photo" call _tr, ["paperResend"] call _act, false, true, "Nouvel envoi de la photo du papier à Athena."];
+    };
     ["share", "Partager", [["buttons", _shareBtns]]] call _fold;
+    private _paperLine = (["label", _cur] call comspec_sse_fnc_idPaperPhoto) param [0, ""];
+    if (_paperLine isNotEqualTo "") then { _rows pushBack ["info", "Photo du papier" call _tr, [_paperLine] call _esc]; };
     _rows pushBack ["info", "Né(e) le" call _tr, format ["%1 · %2", _d getOrDefault ["dob", ""], [_d getOrDefault ["pob", ""]] call _esc]];
     _rows pushBack ["info", "Expire le" call _tr, _d getOrDefault ["expires", ""]];
     if ((_cur getOrDefault ["subjName", ""]) isNotEqualTo "") then { _rows pushBack ["info", "Contrôlé" call _tr, [_cur get "subjName"] call _esc]; };

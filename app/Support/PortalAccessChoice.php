@@ -28,6 +28,35 @@ final class PortalAccessChoice
     }
 
     /**
+     * Membre sans rôle de gestion : ni administration (organisation, accès, assistance, plateforme), ni cadre délégué (RH,
+     * recrutement, accès, opérations…), ni formation, médias ou modération. Le back-office n'a rien à lui montrer : ses
+     * pages personnelles sont dans JNET (/jnet/moi). Mêmes tests que le menu latéral (back_office_sidebar.php) : un cadre
+     * qui y voit des pages de gestion garde le back-office.
+     */
+    public static function isPlainMember(): bool
+    {
+        $gate = Gate::getInstance();
+        if (self::canAccessTba() || $gate->allows('admin.system') || $gate->allows('admin.members.moderate')) {
+            return false;
+        }
+        if (BackOfficeDelegatedStaff::is(static fn (string $perm): bool => $gate->allows($perm))) {
+            return false;
+        }
+
+        return !TrainingLmsStaffAccess::allows($gate) && !CommunityMediaStaffAccess::allows($gate);
+    }
+
+    /**
+     * Où envoyer un membre sans rôle de gestion qui ouvre le back-office : son extranet JNET, ou le tableau de bord pour un
+     * compte sans organisation et pour les profils de communauté sans JNET (effectifs, carte ATAK). Jamais le back-office :
+     * ni boucle, ni retour vers une page qui l'y renvoie.
+     */
+    public static function plainMemberHome(): string
+    {
+        return self::memberLandingUrl() ?? url('dashboard');
+    }
+
+    /**
      * Tenant système « pas d’organisation » (slug default / libellés techniques).
      *
      * @param array<string, mixed>|null $tenant
@@ -215,10 +244,42 @@ final class PortalAccessChoice
         );
     }
 
+    /**
+     * Arrivée par défaut d'un membre sans accès à la gestion : l'extranet JNET (page « Une unité. Un espace. »).
+     * Null pour un compte sans organisation, pour l'encadrement (gestion, administration, support) et pour les
+     * profils de communauté qui n'ont pas de JNET : ils gardent leur arrivée actuelle.
+     */
+    public static function memberLandingUrl(): ?string
+    {
+        if (self::isNoOrganizationContext() || self::canAccessTba()) {
+            return null;
+        }
+        try {
+            /** @var TenantRepository $tenants */
+            $tenants = \App\Core\Container::get(TenantRepository::class);
+            $tenant = $tenants->findById((int) Session::get('tenant_id', 0));
+        } catch (\Throwable) {
+            return null;
+        }
+        $type = is_array($tenant) ? (string) ($tenant['tenant_type'] ?? 'full') : 'full';
+
+        return self::jnetOfferedTo($type) ? url('jnet') : null;
+    }
+
+    /** Le profil de communauté propose-t-il JNET ? (Effectifs et Carte ATAK le retirent de leurs menus.) */
+    public static function jnetOfferedTo(string $tenantType): bool
+    {
+        return !\App\Services\Community\TenantTypeConfig::backOfficePathHidden($tenantType, 'jnet');
+    }
+
     public static function redirectUrlFor(string $portal): string
     {
         if (self::isNoOrganizationContext()) {
             return url('dashboard');
+        }
+        $member = self::memberLandingUrl();
+        if ($member !== null) {
+            return $member;
         }
         $portal = self::normalize($portal) ?? self::PORTAL_JNET;
         if ($portal === self::PORTAL_TBA) {

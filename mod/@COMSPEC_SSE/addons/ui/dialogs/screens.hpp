@@ -34,7 +34,7 @@ class COMSPEC_SSE_TerminalDialog {
     idd = 93200;
     movingEnable = 0;
     enableSimulation = 1;
-    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['terminal'] call comspec_sse_fnc_uiOnLoad";
+    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['terminal'] call comspec_sse_fnc_uiOnLoad; if (!isNil 'comspec_sse_fnc_guideButton') then { [_this select 0, 'Evidence'] call comspec_sse_fnc_guideButton; };";
 
     class controlsBackground {
         SSE_FRAME(COMSPEC_SSE_RscHeader,COMSPEC_SSE_RscAccentLine,93201,"TERMINAL SSE — TERRAIN",93202,"  Record lié · collecte · transmission");
@@ -134,7 +134,7 @@ class COMSPEC_SSE_DigitalDialog {
     idd = 93250;
     movingEnable = 0;
     enableSimulation = 1;
-    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['digital'] call comspec_sse_fnc_uiOnLoad";
+    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['digital'] call comspec_sse_fnc_uiOnLoad; if (!isNil 'comspec_sse_fnc_guideButton') then { [_this select 0, 'Evidence'] call comspec_sse_fnc_guideButton; };";
 
     class controlsBackground {
         SSE_FRAME(COMSPEC_SSE_RscHeader,COMSPEC_SSE_RscAccentLine,93251,"EXPLOITATION NUMÉRIQUE",-1,"  Support numérique lié au record");
@@ -178,7 +178,7 @@ class COMSPEC_SSE_SiteDialog {
     idd = 93300;
     movingEnable = 0;
     enableSimulation = 1;
-    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['site'] call comspec_sse_fnc_uiOnLoad";
+    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['site'] call comspec_sse_fnc_uiOnLoad; if (!isNil 'comspec_sse_fnc_guideButton') then { [_this select 0, 'Evidence'] call comspec_sse_fnc_guideButton; };";
 
     class controlsBackground {
         SSE_FRAME(COMSPEC_SSE_RscHeader,COMSPEC_SSE_RscAccentLine,93301,"EXPLOITATION DE SITE",-1,"  Complétude · priorités · éléments non traités");
@@ -204,7 +204,7 @@ class COMSPEC_SSE_GraphDialog {
     idd = 93350;
     movingEnable = 0;
     enableSimulation = 1;
-    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['graph'] call comspec_sse_fnc_uiOnLoad";
+    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['graph'] call comspec_sse_fnc_uiOnLoad; if (!isNil 'comspec_sse_fnc_guideButton') then { [_this select 0, 'Links'] call comspec_sse_fnc_guideButton; };";
 
     class controlsBackground {
         SSE_FRAME(COMSPEC_SSE_RscHeader,COMSPEC_SSE_RscAccentLine,93351,"GRAPHE DE RENSEIGNEMENT",-1,"  Nœuds et relations établies sur le terrain");
@@ -227,7 +227,7 @@ class COMSPEC_SSE_EvidenceDialog {
     idd = 93400;
     movingEnable = 0;
     enableSimulation = 1;
-    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['evidence'] call comspec_sse_fnc_uiOnLoad";
+    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['evidence'] call comspec_sse_fnc_uiOnLoad; if (!isNil 'comspec_sse_fnc_guideButton') then { [_this select 0, 'Evidence'] call comspec_sse_fnc_guideButton; };";
 
     class controlsBackground {
         SSE_FRAME(COMSPEC_SSE_RscHeader,COMSPEC_SSE_RscAccentLine,93401,"PREUVES — CHAÎNE DE CONSERVATION",-1,"  Pièces saisies · scellés · traçabilité");
@@ -237,7 +237,7 @@ class COMSPEC_SSE_EvidenceDialog {
     class controls {
         class List: COMSPEC_SSE_RscListBox { idc = 93410; SSE_POS(0.5,4,16,15.7); };
         class Detail: COMSPEC_SSE_RscStructuredText { idc = 93411; SSE_POS(17,4,18.5,15.7); };
-        class BtnBag: COMSPEC_SSE_RscButton { idc = 93420; text = "METTRE SOUS SCELLÉ"; tooltip = "Place la pièce sélectionnée sous scellé"; action = "[] call comspec_sse_fnc_uiBagSelected"; SSE_POS(0.5,20.75,8,1.5); };
+        class BtnBag: COMSPEC_SSE_RscButton { idc = 93420; text = "PRENDRE EN CHARGE"; tooltip = "Prend la pièce sélectionnée en charge"; action = "[] call comspec_sse_fnc_uiBagSelected"; SSE_POS(0.5,20.75,8,1.5); };
         class BtnBack: COMSPEC_SSE_RscButtonNav { idc = 93421; text = "TERMINAL"; action = "['terminal'] call comspec_sse_fnc_uiOpenScreen"; SSE_POS(23.2,20.75,6,1.5); };
         class BtnClose: COMSPEC_SSE_RscButtonClose { idc = 93422; text = "FERMER"; action = "closeDialog 0"; SSE_POS(29.5,20.75,6,1.5); };
     };
@@ -250,7 +250,7 @@ class COMSPEC_SSE_MissionIntelDialog {
     idd = 93450;
     movingEnable = 0;
     enableSimulation = 1;
-    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['mission'] call comspec_sse_fnc_uiOnLoad";
+    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; ['mission'] call comspec_sse_fnc_uiOnLoad; if (!isNil 'comspec_sse_fnc_guideButton') then { [_this select 0, 'Evidence'] call comspec_sse_fnc_guideButton; };";
 
     class controlsBackground {
         SSE_FRAME(COMSPEC_SSE_RscHeader,COMSPEC_SSE_RscAccentLine,93451,"RENSEIGNEMENT MISSION — FUSION",-1,"  Ensemble des renseignements recueillis · filtre par fiabilité");
@@ -277,7 +277,7 @@ class COMSPEC_SSE_ZeusControlDialog {
     idd = 93550;
     movingEnable = 0;
     enableSimulation = 1;
-    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; uiNamespace setVariable ['comspec_sse_zeusControlDisplay', _this select 0]; ['zeus'] call comspec_sse_fnc_uiOnLoad";
+    onLoad = "(_this select 0) call comspec_sse_fnc_trDisplay; uiNamespace setVariable ['comspec_sse_zeusControlDisplay', _this select 0]; ['zeus'] call comspec_sse_fnc_uiOnLoad; if (!isNil 'comspec_sse_fnc_guideButton') then { [_this select 0, 'Zeus'] call comspec_sse_fnc_guideButton; };";
     onUnload = "uiNamespace setVariable ['comspec_sse_zeusControlDisplay', displayNull]";
 
     class controlsBackground {

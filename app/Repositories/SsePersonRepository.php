@@ -7,6 +7,7 @@ namespace App\Repositories;
 use App\Core\Database;
 use App\Support\SilentSchemaMigration;
 use App\Support\SqlText;
+use App\Support\SseAcquisitionContexts;
 use PDO;
 
 /**
@@ -28,6 +29,9 @@ final class SsePersonRepository
     ];
 
     private Database $db;
+
+    /** @var array<int, SseAcquisitionContexts> Contextes d'acquisition par communauté (lus une fois par requête). */
+    private array $contexts = [];
 
     public function __construct(?Database $db = null)
     {
@@ -132,7 +136,7 @@ final class SsePersonRepository
             'id_document_number' => $this->nullIfEmpty($data['id_document_number'] ?? null),
             'distinguishing_marks' => $this->nullIfEmpty($data['distinguishing_marks'] ?? null),
             'affiliation' => $this->nullIfEmpty($data['affiliation'] ?? null),
-            'circumstances' => $this->nullIfEmpty($data['circumstances'] ?? null),
+            'circumstances' => SseAcquisitionContexts::storeValue($data['circumstances'] ?? null),
             'statements' => $this->nullIfEmpty($data['statements'] ?? null),
             'confidence_level' => $this->nullIfEmpty($data['confidence_level'] ?? null),
             'weapons_json' => json_encode($weapons, JSON_UNESCAPED_UNICODE),
@@ -161,6 +165,7 @@ final class SsePersonRepository
         ]);
 
         $this->addCustodyEvent((int) ($data['tenant_id'] ?? 0), $id, null, 'capture', 'Personne enregistrée', (string) ($data['submitter_callsign'] ?? ''));
+        \App\Services\Sse\SseIdentifierService::onCreated((int) ($data['tenant_id'] ?? 0), 'person', $id);
 
         return $id;
     }
@@ -249,6 +254,50 @@ final class SsePersonRepository
         }
 
         return $out;
+    }
+
+    /**
+     * Toutes les fiches de la communauté (les plus récentes d'abord), sans requête par fiche : la photo principale n'est pas
+     * jointe (page Personnes : lue en une fois par SsePersonWorkRepository).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listAllForTenant(int $tenantId, int $limit = \App\Support\SsePersonWork::LOAD_LIMIT): array
+    {
+        $limit = max(1, min(\App\Support\SsePersonWork::LOAD_LIMIT, $limit));
+        $out = [];
+        foreach ($this->db->fetchAll(
+            'SELECT p.* FROM sse_persons p WHERE p.tenant_id = :t ORDER BY p.id DESC LIMIT ' . $limit,
+            ['t' => $tenantId]
+        ) as $row) {
+            $out[] = $this->hydrate($row, false, false);
+        }
+
+        return $out;
+    }
+
+    /**
+     * Retire des fiches celles que le jeu ne doit pas recevoir : closes et verrouillées (manuellement ou par la règle de la
+     * communauté). Le jeu ne dit pas quelle habilitation a le téléphone : une fiche verrouillée n'est jamais envoyée.
+     *
+     * @param list<array<string, mixed>> $persons
+     * @return list<array<string, mixed>>
+     */
+    public function withoutGameHidden(int $tenantId, array $persons): array
+    {
+        $threshold = null;
+        try {
+            $threshold = \App\Support\SsePersonWork::autoThreshold(
+                (new SsePortalSettingsRepository($this->db))->get($tenantId, \App\Support\SsePersonWork::SETTING_AUTO_LOCK, '')
+            );
+        } catch (\Throwable) {
+            // Réglage illisible : seuls le verrouillage manuel et la clôture comptent.
+        }
+
+        return array_values(array_filter(
+            $persons,
+            static fn (array $p): bool => !\App\Support\SsePersonWork::hiddenFromGame($p, $threshold)
+        ));
     }
 
     /**
@@ -648,7 +697,7 @@ final class SsePersonRepository
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
-    private function hydrate(array $row, bool $withPhotos): array
+    private function hydrate(array $row, bool $withPhotos, bool $lookupPrimary = true): array
     {
         $weapons = $this->decodeJsonList($row['weapons_json'] ?? null);
         $equipment = $this->decodeJsonList($row['equipment_json'] ?? null);
@@ -676,7 +725,7 @@ final class SsePersonRepository
             'distinguishing_marks' => $row['distinguishing_marks'] ?? null,
             'affiliation' => $row['affiliation'] ?? null,
             'circumstances' => $row['circumstances'] ?? null,
-            'circumstances_label' => $this->circumstancesLabel((string) ($row['circumstances'] ?? '')),
+            'circumstances_label' => $this->circumstancesLabel((string) ($row['circumstances'] ?? ''), (int) ($row['tenant_id'] ?? 0)),
             'statements' => $row['statements'] ?? null,
             'confidence_level' => $row['confidence_level'] ?? null,
             'weapons' => $weapons,
@@ -703,6 +752,15 @@ final class SsePersonRepository
             'from_arma' => $this->isArmaSourced($row),
             'created_at' => $row['created_at'] ?? null,
             'updated_at' => $row['updated_at'] ?? null,
+            // Classification, verrouillage, clôture (étape 4780) : absents tant qu'elle n'est pas passée.
+            'classification' => \App\Support\SsePersonWork::cleanClassification($row['classification'] ?? null),
+            'locked_at' => $this->nullIfEmpty($row['locked_at'] ?? null),
+            'locked_by' => isset($row['locked_by']) && (int) $row['locked_by'] > 0 ? (int) $row['locked_by'] : null,
+            'lock_reason' => $this->nullIfEmpty($row['lock_reason'] ?? null),
+            'lock_until' => $this->nullIfEmpty($row['lock_until'] ?? null),
+            'closed_at' => $this->nullIfEmpty($row['closed_at'] ?? null),
+            'closed_by' => isset($row['closed_by']) && (int) $row['closed_by'] > 0 ? (int) $row['closed_by'] : null,
+            'close_reason' => $this->nullIfEmpty($row['close_reason'] ?? null),
         ];
 
         if ($withPhotos) {
@@ -719,7 +777,7 @@ final class SsePersonRepository
                 $primary = $out['photos'][0];
             }
             $out['primary_photo'] = $primary;
-        } elseif (!empty($row['primary_photo_id'])) {
+        } elseif ($lookupPrimary && !empty($row['primary_photo_id'])) {
             $photo = $this->db->fetchOne(
                 'SELECT * FROM sse_person_photos WHERE id = :id LIMIT 1',
                 ['id' => (int) $row['primary_photo_id']]
@@ -822,7 +880,26 @@ final class SsePersonRepository
             'terminal_uid' => $terminal !== '' ? $terminal : null,
             'atak_id' => $this->nullIfEmpty($row['signed_atak_id'] ?? null),
             'signed_at' => $row['signed_at'] ?? null,
+            'image_path' => $this->nullIfEmpty($row['signature_image'] ?? null),
         ];
+    }
+
+    /** Range le PNG de la signature tracée au SEEK II (chemin relatif à public/, choisi par le serveur). */
+    public function setSignatureImage(int $id, int $tenantId, string $path): bool
+    {
+        if ($id <= 0 || $tenantId <= 0 || !preg_match('#^(?:uploads|sse-private)/sse-id-signatures/[A-Za-z0-9_]+\.png$#', $path)) {
+            return false;
+        }
+        try {
+            $this->db->execute(
+                'UPDATE sse_persons SET signature_image = :p WHERE id = :id AND tenant_id = :t',
+                ['p' => $path, 'id' => $id, 't' => $tenantId]
+            );
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -1105,15 +1182,15 @@ final class SsePersonRepository
         return $name !== '' ? $name : 'Personne sans nom';
     }
 
-    private function circumstancesLabel(string $code): string
+    /**
+     * Contexte d'acquisition affiché. Le code stocké n'est jamais réécrit : un ancien code (controle, perquisition,
+     * reddition, autre) s'affiche avec son équivalent actuel, un texte libre déjà en base reste tel quel.
+     */
+    private function circumstancesLabel(string $code, int $tenantId = 0): string
     {
-        return match (strtolower(trim($code))) {
-            'controle' => 'Contrôle',
-            'perquisition' => 'Perquisition',
-            'reddition' => 'Reddition',
-            'autre' => 'Autre',
-            default => $code !== '' ? $code : '—',
-        };
+        $this->contexts[$tenantId] ??= SseAcquisitionContexts::forTenant($tenantId);
+
+        return $this->contexts[$tenantId]->label($code);
     }
 
     private function angleLabel(string $angle): string

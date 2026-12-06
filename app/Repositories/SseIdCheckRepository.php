@@ -94,10 +94,27 @@ final class SseIdCheckRepository
             $where[] = 'verdict = :verdict';
             $params['verdict'] = $verdict;
         }
+        // Contrôles reçus sans identité rattachée (ni personne ni papier) : la file « à trier » du portail.
+        if (!empty($filters['unlinked'])) {
+            $where[] = '(person_id IS NULL AND document_id IS NULL)';
+        }
         foreach (['person_id', 'document_id'] as $k) {
             if ((int) ($filters[$k] ?? 0) > 0) {
                 $where[] = $k . ' = :' . $k;
                 $params[$k] = (int) $filters[$k];
+            }
+        }
+        if ((int) ($filters['map'] ?? 0) > 0) {
+            $where[] = 'context_id = :m';
+            $params['m'] = (int) $filters['map'];
+        }
+        // Opération : absente du filtre = toutes ; chaîne vide = contrôles hors opération.
+        if (array_key_exists('op', $filters) && $filters['op'] !== null) {
+            if ((string) $filters['op'] === '') {
+                $where[] = "(op_key IS NULL OR op_key = '')";
+            } else {
+                $where[] = 'op_key = :op';
+                $params['op'] = (string) $filters['op'];
             }
         }
         $q = trim((string) ($filters['q'] ?? ''));
@@ -163,6 +180,19 @@ final class SseIdCheckRepository
         }
 
         return $ref !== '' && strlen($ref) <= 80 ? $this->findByKey($tenantId, $ref) : null;
+    }
+
+    /**
+     * Rattache le contrôle au papier consigné d'après lui (et à l'identité et à la personne qui manquent). Atomique : un contrôle déjà
+     * rattaché à un papier n'est jamais repris, ce qui interdit la double consignation (false : déjà consigné).
+     */
+    public function claimDocument(int $id, int $tenantId, int $documentId, ?int $identityId, ?int $personId): bool
+    {
+        return $this->db->execute(
+            'UPDATE sse_id_checks SET document_id = :d, identity_id = COALESCE(identity_id, :i), person_id = COALESCE(person_id, :p)
+             WHERE id = :id AND tenant_id = :t AND (document_id IS NULL OR document_id = 0)',
+            ['d' => $documentId, 'i' => $identityId !== null && $identityId > 0 ? $identityId : null, 'p' => $personId !== null && $personId > 0 ? $personId : null, 'id' => $id, 't' => $tenantId]
+        ) > 0;
     }
 
     /** Fiche FRM rattachée au contrôle (null : détachée). */
@@ -252,6 +282,11 @@ final class SseIdCheckRepository
     {
         $id = (int) ($row['id'] ?? 0);
         $results = json_decode((string) ($row['results_json'] ?? ''), true);
+        // Photo du papier (SseCheckPaperImageService) : rangée dans les résultats, jamais recopiée avec eux (chemins privés).
+        $hasPaperImage = is_array($results) && is_array($results['paper_image'] ?? null);
+        if (is_array($results)) {
+            unset($results['paper_image']);
+        }
         $verdict = (string) ($row['verdict'] ?? '');
         $int = static fn (mixed $v): ?int => $v !== null && (int) $v > 0 ? (int) $v : null;
         $levels = array_values(array_filter(explode(',', (string) ($row['levels'] ?? '')), static fn (string $l): bool => isset(SseIdentityCatalog::LEVELS[$l])));
@@ -278,6 +313,7 @@ final class SseIdCheckRepository
             'controller_steam_id' => $row['controller_steam_id'] ?? null,
             'levels' => $levels,
             'results' => is_array($results) ? $results : [],
+            'has_paper_image' => $hasPaperImage,
             'verdict' => $verdict,
             'verdict_label' => SseIdentityCatalog::label(SseIdentityCatalog::VERDICTS, $verdict, 'Sans verdict'),
             'grid' => $row['grid'] ?? null,

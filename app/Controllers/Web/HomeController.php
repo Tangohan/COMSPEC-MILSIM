@@ -209,6 +209,7 @@ class HomeController
         $dashboardAnnounceItems = [];
         $dashboardPopupItems = [];
         $dashboardMiniArticles = [];
+        $dashboardPromotions = null;
         $missionBriefing = null;
         $dashboardTesterProgram = null;
         $candidateEnlistmentTracking = [];
@@ -251,7 +252,7 @@ class HomeController
             if ($tenantRow) {
                 $dashboardTenantLabel = community_display_name($tenantRow);
                 $dashboardIsDefaultTenant = ($tenantRow['slug'] ?? '') === 'default';
-                $dashboardTenantType = \App\Services\Community\TenantTypeConfig::normalizeType(
+                $dashboardTenantType = \App\Services\Platform\EffectiveTenantType::resolve(
                     (string) ($tenantRow['tenant_type'] ?? 'full')
                 );
             }
@@ -261,7 +262,7 @@ class HomeController
             $allowsAtak = \App\Services\Community\TenantTypeConfig::moduleAllowed($dashboardTenantType, 'atak');
 
             $showcaseTrainingFeature = $allowsTraining
-                && \App\Core\Container::get(\App\Services\Platform\FeatureGateService::class)->allows($tid, 'training');
+                && (new \App\Services\Platform\ModuleAccessService())->isOpen($dashboardTenantType, 'training', $tid, 'training');
             if ($showcaseTrainingFeature) {
                 $rows = \App\Core\Container::get(\App\Repositories\TrainingCourseRepository::class)->listPublishedForDashboard($tid, 20);
                 $showcaseItems = self::buildTrainingShowcasePayload($rows);
@@ -270,8 +271,7 @@ class HomeController
             $showcaseKitFeature = false;
             $showcaseKitItems = [];
             $canManageKitPins = false;
-            $allowsEquipment = \App\Services\Community\TenantTypeConfig::uriAllowed($dashboardTenantType, 'equipment')
-                && \App\Core\Container::get(\App\Services\Platform\FeatureGateService::class)->allows($tid, 'equipment');
+            $allowsEquipment = (new \App\Services\Platform\ModuleAccessService())->isOpen($dashboardTenantType, 'equipment', $tid, 'equipment');
             if ($allowsEquipment) {
                 try {
                     $showcaseKitItems = \App\Core\Container::get(\App\Services\Dashboard\DashboardWardrobeShowcaseService::class)
@@ -532,6 +532,33 @@ class HomeController
                     // Calendrier ou présences indisponibles : le tableau reste lisible sans cette colonne.
                 }
 
+                // Présence sur le serveur : sessions d'au moins le seuil de la communauté (une requête pour tout le tableau).
+                try {
+                    $sessionRepo = \App\Core\Container::get(\App\Repositories\PlayerSessionRepository::class);
+                    if ($sessionRepo->schemaReady() && $availUserIds !== []) {
+                        $sessionRules = \App\Services\Personnel\RoleplayGameSessionSettings::playerSessionRules($tid);
+                        $sessionSums = $sessionRepo->summariesForUsers(
+                            $tid,
+                            $availUserIds,
+                            $sessionRules['min_minutes'] * 60,
+                            $sessionRules['gap_minutes'] * 60,
+                            time(),
+                            $sessionRepo->tenantTimezone($tid)
+                        );
+                        foreach ($dashboardEffectifsRows as &$effRow) {
+                            if (!is_array($effRow)) {
+                                continue;
+                            }
+                            $effUid = (int) ($effRow['id'] ?? 0);
+                            $pack = is_array($effRow['availability_90'] ?? null) ? $effRow['availability_90'] : [];
+                            $effRow['availability_90'] = \App\Services\Personnel\MemberAvailabilityRate::withSessions($pack, $sessionSums[$effUid] ?? null);
+                        }
+                        unset($effRow);
+                    }
+                } catch (\Throwable) {
+                    // Sans sessions de jeu, la colonne garde son calcul d'avant.
+                }
+
                 if ($allowsRecruitment) {
                     try {
                         $latestDossier = $enlistRepo->findLatestBySubmitter($tid, $uid);
@@ -755,6 +782,19 @@ class HomeController
                     || $gate->allows('admin.access')
                     || $gate->allows('site.support');
 
+                // Promotions à venir et récentes : réservées à celles et ceux qui peuvent changer un grade.
+                if (!$dashboardIsDefaultTenant && \App\Support\EffectifsLmsAccess::canManageGrades($gate)) {
+                    try {
+                        $gradeSchedules = \App\Core\Container::get(\App\Services\Personnel\MemberGradeScheduleService::class);
+                        $dashboardPromotions = [
+                            'upcoming' => $gradeSchedules->upcoming($tid, 5),
+                            'recent' => $gradeSchedules->recent($tid, 3),
+                        ];
+                    } catch (\Throwable) {
+                        $dashboardPromotions = null;
+                    }
+                }
+
                 if ($gate->allows('documents.view') || $gate->allows('doctrine.view')) {
                     try {
                         // Une seule passe : dashboardSummary() fournit déjà les actions en attente (mêmes 6 éléments).
@@ -904,6 +944,7 @@ class HomeController
             'doctrine_pending' => $doctrinePending,
             'document_inbox_summary' => $documentInboxSummary,
             'dashboard_mini_articles' => $dashboardMiniArticles,
+            'dashboard_promotions' => $dashboardPromotions,
             'dashboard_ui_tour' => $this->dashboardUiTourPayload($currentUser),
         ]);
     }
@@ -1001,7 +1042,7 @@ class HomeController
                 ? self::testerProgramPortalLinksForModuleCode($code)
                 : [
                     ['label' => 'Centre opérationnel', 'href' => url('hub')],
-                    ['label' => 'Mes démarches', 'href' => url('back-office/ma-situation/mes-demarches')],
+                    ['label' => 'Mes démarches', 'href' => url('jnet/moi/mes-demarches')],
                 ];
             if ($links === []) {
                 $links = [['label' => 'Centre opérationnel', 'href' => url('hub')]];
@@ -1029,7 +1070,7 @@ class HomeController
                 ['label' => 'Mes parcours', 'href' => url('formations/mes-formations')],
             ],
             'RH' => [
-                ['label' => 'Mes démarches', 'href' => url('back-office/ma-situation/mes-demarches')],
+                ['label' => 'Mes démarches', 'href' => url('jnet/moi/mes-demarches')],
                 ['label' => 'Ma fiche personnelle', 'href' => url('personnel/me')],
             ],
             'SIRH' => [
@@ -1038,7 +1079,7 @@ class HomeController
             ],
             default => [
                 ['label' => 'Centre opérationnel', 'href' => url('hub')],
-                ['label' => 'Mes démarches', 'href' => url('back-office/ma-situation/mes-demarches')],
+                ['label' => 'Mes démarches', 'href' => url('jnet/moi/mes-demarches')],
             ],
         };
     }

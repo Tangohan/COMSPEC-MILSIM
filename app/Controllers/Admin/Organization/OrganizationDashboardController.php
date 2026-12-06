@@ -93,17 +93,27 @@ class OrganizationDashboardController
             || $gate->allows('admin.access')
             || $gate->allows('site.support');
         if (!$canAdminister) {
+            // Un membre sans rôle de gestion n'a plus rien à faire ici : ses pages sont dans JNET (/jnet/moi/*). Le personnel
+            // de gestion, les cadres délégués, la formation, les médias et la modération gardent leur synthèse.
+            if (\App\Support\PortalAccessChoice::isPlainMember()) {
+                return Response::redirect(\App\Support\PortalAccessChoice::plainMemberHome());
+            }
+
             return $this->operatorOverview($tenantId, (int) Session::get('user_id'));
         }
 
         $tenantName = '';
+        $bureauHero = false;
         try {
-            $tenantRow = (new TenantRepository())->findById($tenantId);
+            $tenantRow = \App\Core\Container::get(TenantRepository::class)->findById($tenantId);
             if ($tenantRow !== null) {
                 $tenantName = (string) ($tenantRow['name'] ?? '');
+                // Présentation du mode bureau des effectifs : types « Bureau des effectifs » et « Complet » seulement.
+                $bureauHero = \App\Services\Community\TenantTypeConfig::rosterBureauMode((string) ($tenantRow['tenant_type'] ?? 'full'));
             }
         } catch (\Throwable) {
             $tenantName = '';
+            $bureauHero = false;
         }
         $metrics = $this->metrics->getOrganizationMetrics($tenantId);
         $recent = [];
@@ -124,16 +134,29 @@ class OrganizationDashboardController
 
         $discordInviteMissing = false;
         try {
-            $settings = (new TenantRepository())->getSettings($tenantId);
+            $settings = \App\Core\Container::get(TenantRepository::class)->getSettings($tenantId);
             $communityCfg = is_array($settings['community'] ?? null) ? $settings['community'] : [];
             $discordInviteMissing = \App\Services\Community\TenantCommunityProfileService::needsDiscordInviteAlert($communityCfg);
         } catch (\Throwable) {
             $discordInviteMissing = false;
         }
+        // Rappel discret, refermable, tant que le bot Discord n'est pas connecté (jamais bloquant).
+        $discordBotNudge = false;
+        try {
+            $botRepo = new \App\Repositories\DiscordBotRepository();
+            $discordBotNudge = $tenantId >= 2 && \App\Core\Gate::getInstance()->allows('admin.organization') && $botRepo->schemaReady()
+                && $botRepo->status($tenantId) !== 'connected' && !$botRepo->dismissed($tenantId, (int) \App\Core\Session::get('user_id'));
+        } catch (\Throwable) {
+            $discordBotNudge = false;
+        }
         $missingMediaCount = 0;
         try {
-            $mediaScan = (new \App\Services\Media\MissingUserMediaScanner())->scanTenant($tenantId, 300);
-            $missingMediaCount = (int) ($mediaScan['total_users'] ?? 0);
+            // Le scan (300 membres) ne se refait plus à chaque affichage de l'accueil : dix minutes de cache (audit 1.20).
+            $missingMediaCount = (int) \App\Support\ShortCache::remember(
+                'bo-home:missing-media:' . $tenantId,
+                600,
+                static fn (): int => (int) ((new \App\Services\Media\MissingUserMediaScanner())->scanTenant($tenantId, 300)['total_users'] ?? 0)
+            );
         } catch (\Throwable) {
             $missingMediaCount = 0;
         }
@@ -282,6 +305,17 @@ class OrganizationDashboardController
 
         $home = $this->homeData($tenantId, $viewerId, $request->queryString('personnaliser') === '1');
 
+        // Messages de l'administration du site : jamais bloquants, une erreur les masque simplement.
+        $platformMessages = [];
+        try {
+            $tenantForMessages = \App\Core\Container::get(TenantRepository::class)->findById($tenantId);
+            if (is_array($tenantForMessages)) {
+                $platformMessages = (new \App\Services\Platform\PlatformBoMessageService())->forTenant($tenantForMessages, $viewerId, locale(), false, true);
+            }
+        } catch (\Throwable $e) {
+            error_log('[messages-plateforme] accueil : ' . $e->getMessage());
+        }
+
         return Response::view('layout.main', [
             'content' => 'admin.organization.dashboard',
             'title' => 'Tableau de bord',
@@ -291,16 +325,21 @@ class OrganizationDashboardController
             // L’en-tête (salutation, résumé du jour) est porté par la vue elle-même.
             'boSkipPageHead' => true,
             'boPageAction' => 'Publier une annonce',
-            'boPageActionUrl' => url('back-office/alerts/create'),
-            'backOfficePageCss' => array_merge(['back-office-dashboard.css', 'pilotage-dashboard.css', 'back-office-home.css'], isset($home['custom']) ? ['community-page-builder.css', 'back-office-blocks.css'] : []),
+            'boPageActionUrl' => url('back-office/alerts'),
+            'backOfficePageCss' => array_merge(['back-office-bands.css', 'back-office-dashboard.css', 'pilotage-dashboard.css', 'back-office-home.css', 'back-office-widgets.css', 'platform-messages.css'], $bureauHero ? ['back-office-bureau-hero.css'] : [], isset($home['custom']) ? ['community-page-builder.css', 'back-office-blocks.css'] : []),
             'home' => $home,
+            'platformMessages' => $platformMessages,
+            'canAckPlatformMessages' => true,
             'adminKpiBlockError' => $metrics['blockError'],
             'pilotage' => $pilotage,
             'skipGlobalAlertBanners' => true,
             'tenantName' => $tenantName,
+            'bureauHero' => $bureauHero,
+            'bureauHeroViewerId' => $viewerId,
             'initialSetupBanner' => $initialSetupBanner,
             'configurationUpdateBadge' => $configurationUpdateBadge,
             'discordInviteMissing' => $discordInviteMissing,
+            'discordBotNudge' => $discordBotNudge,
             'missingMediaCount' => $missingMediaCount,
             'orgActivityChart' => $orgActivityChart,
             'orgMessagesRecent' => $orgMessagesRecent,
@@ -309,24 +348,30 @@ class OrganizationDashboardController
     }
 
     /**
-     * Accueil personnalisable : disposition de la personne (ou celle de son rôle), tableaux affichés, compteurs du
-     * menu pour le bloc « Tâches en attente ». En cas d'erreur : disposition par défaut, jamais une page cassée.
+     * Accueil en widgets : disposition de la personne (ou celle de son rôle), widgets autorisés, tableaux affichés,
+     * compteurs du menu pour « Tâches en attente », disponibilité et sessions de jeu. Les données d'un widget ne sont
+     * lues que s'il est affiché (ou en mode « Personnaliser », pour pouvoir l'ajouter sans recharger) ; chaque lecture
+     * se fait en lot (pas de requête par membre). En cas d'erreur : disposition par défaut, jamais une page cassée.
      *
      * @return array<string, mixed>
      */
     private function homeData(int $tenantId, int $userId, bool $customize): array
     {
         $role = \App\Controllers\Admin\BackOfficeHomeController::role();
+        $allowed = \App\Controllers\Admin\BackOfficeHomeController::allowedIds();
         $home = [
-            'items' => \App\Services\BackOffice\Home\HomeLayout::defaults($role),
+            'items' => \App\Services\BackOffice\Home\HomeLayout::defaults($role, $allowed),
+            'allowed' => $allowed,
+            'role' => $role,
             'readable' => [],
             'sheets' => [],
             'tasks' => [],
             'customize' => $customize,
+            'can_save' => false,
             'can_share' => \App\Controllers\Admin\BackOfficeHomeController::canShare(),
-            'catalog' => \App\Services\BackOffice\Home\HomeLayout::catalog(),
         ];
         try {
+            $home['can_save'] = Container::get(\App\Repositories\BackOfficeNavPrefsRepository::class)->ready();
             $layout = Container::get(\App\Controllers\Admin\BackOfficeHomeController::class)->layoutFor($tenantId, $userId);
             $home['items'] = $layout['items'];
             $home['readable'] = $layout['readable'];
@@ -343,20 +388,56 @@ class OrganizationDashboardController
         } catch (\Throwable $e) {
             error_log('[bo-home] ' . $e->getMessage());
         }
+        $shown = [];
+        foreach ($home['items'] as $item) {
+            if ($customize || !$item['hidden']) {
+                $shown[$item['id']] = true;
+            }
+        }
         try {
-            foreach ($home['items'] as $item) {
-                if ($item['id'] === 'custom' && !$item['hidden']) {
-                    $store = Container::get(\App\Services\BackOffice\Home\HomeBlocksStore::class);
-                    $blocks = $store->load($tenantId);
-                    $home['custom'] = [
-                        'blocks' => array_values(array_filter($blocks['blocks'], static fn (array $b): bool => empty($b['hidden']))),
-                        'sheets' => $store->sheetsFor($blocks, $tenantId, $userId),
-                        'can_edit' => $home['can_share'],
-                    ];
-                }
+            if (isset($shown['custom'])) {
+                $store = Container::get(\App\Services\BackOffice\Home\HomeBlocksStore::class);
+                $blocks = $store->load($tenantId);
+                $home['custom'] = [
+                    'blocks' => array_values(array_filter($blocks['blocks'], static fn (array $b): bool => empty($b['hidden']))),
+                    'sheets' => $store->sheetsFor($blocks, $tenantId, $userId),
+                    'can_edit' => $home['can_share'],
+                ];
             }
         } catch (\Throwable $e) {
             error_log('[bo-home] bloc personnalisé : ' . $e->getMessage());
+        }
+        if (isset($shown['availability']) || isset($shown['sessions'])) {
+            try {
+                $sessions = Container::get(\App\Repositories\PlayerSessionRepository::class);
+                $rules = \App\Services\Personnel\RoleplayGameSessionSettings::playerSessionRules($tenantId);
+                $now = time();
+                if (isset($shown['availability'])) {
+                    $days = \App\Services\BackOffice\Home\HomeLayout::AVAILABILITY_DAYS;
+                    $res = $sessions->membersToVerify($tenantId, $now - $days * 86400, $rules['min_minutes'] * 60, 5);
+                    $home['availability'] = [
+                        'ready' => $res !== null,
+                        // Erreur SQL (collation, colonne) : le widget le dit au lieu d'afficher une liste vide.
+                        'error' => $res === null && $sessions->lastError() !== null,
+                        'days' => $days,
+                        'total' => (int) ($res['total'] ?? 0),
+                        'rows' => $res['rows'] ?? [],
+                        'href' => effectifs_workspace_url() . '?sessions=verifier' . $days,
+                    ];
+                }
+                if (isset($shown['sessions'])) {
+                    $rows = $sessions->recentForTenant($tenantId, $now - 14 * 86400, 8);
+                    $home['sessions'] = [
+                        'ready' => $rows !== null,
+                        'error' => $rows === null && $sessions->lastError() !== null,
+                        'rows' => $rows ?? [],
+                        'min_minutes' => $rules['min_minutes'],
+                        'href' => effectifs_workspace_url(),
+                    ];
+                }
+            } catch (\Throwable $e) {
+                error_log('[bo-home] sessions de jeu : ' . $e->getMessage());
+            }
         }
         try {
             $gate = Gate::getInstance();
@@ -367,8 +448,13 @@ class OrganizationDashboardController
                 static fn (string $perm): bool => $gate->allows($perm),
                 static fn (string $path): bool => \App\Controllers\Admin\BackOfficeMenuController::visible($path)
             );
-            foreach ($rows as $row) {
+            $explainer = new \App\Services\BackOffice\Menu\PendingTaskExplainer($badges);
+            $locale = \App\Support\PlanGift::locale(function_exists('locale') ? locale() : 'fr');
+            foreach ($rows as $key => $row) {
                 if ($row['count'] > 0) {
+                    // « detail » : explication, conséquence et bouton ; null, la tâche reste un titre et un lien.
+                    $row['key'] = (string) $key;
+                    $row['detail'] = $explainer->describe((string) $key, $row['count'], $row['important'], $tenantId, $userId, $locale);
                     $home['tasks'][] = $row;
                 }
             }
@@ -395,7 +481,7 @@ class OrganizationDashboardController
         $terminals = [];
         $mission = null;
         try {
-            $tenant = (new TenantRepository())->findById($tenantId) ?: [];
+            $tenant = \App\Core\Container::get(TenantRepository::class)->findById($tenantId) ?: [];
         } catch (\Throwable) {
         }
         try {

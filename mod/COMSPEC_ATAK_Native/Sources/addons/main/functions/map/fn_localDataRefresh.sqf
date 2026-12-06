@@ -201,6 +201,10 @@ private _metaCs = createHashMap;
     _track set ["affiliation", _affiliation];
     _track set ["type", _type];
     _track set ["vtype", _vtype];
+    // Engin à bord (silhouette sur la carte, fn_vehIcon) et équipage regroupé (« crewOf » / « crewN », posés ci-dessous).
+    _track set ["veh", [objNull, _veh] select (_veh isNotEqualTo _obj)];
+    _track set ["crewOf", ""];
+    _track set ["crewN", 0];
     _track set ["freshness", _fr];
     _track set ["updated", _upd];
     _track set ["acc", _acc];
@@ -218,6 +222,34 @@ private _metaCs = createHashMap;
     };
 } forEach (_fl select 0);
 
+// Équipage d'un même engin : un seul symbole sur la carte (fn_mapOnDraw), porté par moi si je suis à bord, sinon par le
+// chef de bord (ou le premier) ; les autres pistes le désignent (« crewOf ») et lui compte les autres (« crewN » : « +2 »).
+private _crews = createHashMap;
+{
+    private _v = _y getOrDefault ["veh", objNull];
+    if (isNull _v) then { continue };
+    private _hk = hashValue _v;
+    private _l = _crews getOrDefault [_hk, []];
+    if ((count _l) isEqualTo 0) then { _crews set [_hk, _l]; };
+    _l pushBack _x;
+} forEach _units;
+{
+    if ((count _y) < 2) then { continue };
+    private _ids = _y;
+    private _v = (_units get (_ids select 0)) get "veh";
+    private _rep = _ids select 0;
+    private _cmd = effectiveCommander _v;
+    {
+        private _o = (_units get _x) getOrDefault ["object", objNull];
+        if (_o isEqualTo player) exitWith { _rep = _x; };
+        if (_o isEqualTo _cmd) then { _rep = _x; };
+    } forEach _ids;
+    {
+        private _t = _units get _x;
+        if (_x isEqualTo _rep) then { _t set ["crewN", (count _ids) - 1]; } else { _t set ["crewOf", _rep]; };
+    } forEach _ids;
+} forEach _crews;
+
 // Second passage : pistes Athena restantes qui doublent un allié déjà dessiné
 // (libellé = pseudo Steam alors que l'indicatif tactique est autre, ou même indicatif à < 35 m).
 {
@@ -230,16 +262,74 @@ private _metaCs = createHashMap;
     if (_drop) then { _units deleteAt _x; };
 } forEach (keys _units);
 
+// Dédoublonnage défensif (4.24.3) : un allié affiché en double sur la carte du téléphone (traînée de symboles empilés,
+// signalée en aéronef) ne vient pas de cette table (clé = netId ou « athena: » + indicatif, refaite à chaque passage) mais de
+// pistes Athena périmées du même endroit. Une piste Athena alliée non en direct est retirée (1) si elle a plus de 30 min,
+// (2) si un allié en direct ou une piste plus fraîche est à moins de 6 m ; on ne garde que la plus fraîche d'un tas.
+// Aucune piste en direct, aucune unité du jeu, aucun téléphone tracé n'est jamais retiré. Journal RPT : variable
+// missionNamespace COMSPEC_ATAK_DiagDup = true (désactivé par défaut, rien à l'écran).
+private _gCells = createHashMap;
+private _gNear = {
+    params ["_cx", "_cy", "_p"];
+    private _hit = false;
+    for "_i" from -1 to 1 do {
+        for "_j" from -1 to 1 do {
+            if (!_hit) then { _hit = ((_gCells getOrDefault [[_cx + _i, _cy + _j], []]) findIf { (_x distance2D _p) < 6 }) >= 0; };
+        };
+    };
+    _hit
+};
+private _gGhosts = [];
+{
+    private _ge = _y;
+    if ((_ge getOrDefault ["affiliation", ""]) isNotEqualTo "friend" || {_ge getOrDefault ["phone", false]}) then { continue };
+    private _gp = _ge getOrDefault ["position", []];
+    if ((count _gp) < 2) then { continue };
+    private _gk = [floor ((_gp select 0) / 6), floor ((_gp select 1) / 6)];
+    if ((isNull (_ge getOrDefault ["object", objNull])) && {(_ge getOrDefault ["freshness", "LIVE"]) isNotEqualTo "LIVE"}) then {
+        _gGhosts pushBack [_ge getOrDefault ["updated", 0], _x, _gk, _gp];
+    } else {
+        private _gl = _gCells getOrDefault [_gk, []];
+        if ((count _gl) isEqualTo 0) then { _gCells set [_gk, _gl]; };
+        _gl pushBack _gp;
+    };
+} forEach _units;
+_gGhosts sort false;
+private _gDrop = [];
+{
+    _x params ["_gu", "_gid", "_gk", "_gp"];
+    if ((diag_tickTime - _gu) > 1800 || {[_gk select 0, _gk select 1, _gp] call _gNear}) then {
+        _gDrop pushBack _gid;
+    } else {
+        private _gl = _gCells getOrDefault [_gk, []];
+        if ((count _gl) isEqualTo 0) then { _gCells set [_gk, _gl]; };
+        _gl pushBack _gp;
+    };
+} forEach _gGhosts;
+{ _units deleteAt _x; } forEach _gDrop;
+if ((count _gDrop) > 0 && {missionNamespace getVariable ["COMSPEC_ATAK_DiagDup", false]} && {diag_tickTime > (missionNamespace getVariable ["COMSPEC_ATAK_DiagDupAt", 0])}) then {
+    missionNamespace setVariable ["COMSPEC_ATAK_DiagDupAt", diag_tickTime + 10];
+    diag_log format ["[COMSPEC ATAK][DUP] %1 piste(s) Athena périmée(s) retirée(s) de la carte (sur %2) : %3", count _gDrop, count _units, _gDrop select [0, 8]];
+};
+
 // Aucune IA ennemie sur la carte, même repérée (choix de la communauté) : ni calcul local, ni contact relayé par Athena.
 // Filtres du BFT (fn_bftFilter : IA, aériens, véhicules, pistes anciennes ou hors ligne, distance) : masquées sur la carte aussi.
 // Une seule passe sur les clés (+_units recopiait en profondeur toutes les pistes, deux fois par passage).
+// Réglages du filtre lus une fois par passage (perf lot 2 ; avant : six lectures du profil par piste) ; aucun filtre
+// actif (cas courant) : la fonction n'est pas appelée, elle rendrait vrai pour toutes les pistes.
+private _bftCfg = ["cfg"] call comspec_atak_native_fnc_bftFilter;
+private _bftOff = _bftCfg select 6;
 {
     private _e = _units get _x;
-    if ((_e getOrDefault ["affiliation", ""]) isEqualTo "hostile" || {!([_e] call comspec_atak_native_fnc_bftFilter)}) then { _units deleteAt _x; };
+    if ((_e getOrDefault ["affiliation", ""]) isEqualTo "hostile" || {!_bftOff && {!([_e, _bftCfg] call comspec_atak_native_fnc_bftFilter)}}) then { _units deleteAt _x; };
 } forEach (keys _units);
 // Signature fournie : la table des unités change à chaque passage (positions), la comparer par « str » ne servait qu'à
 // convertir en texte toutes les unités du camp, une ou quatre fois par seconde.
-["units",_units,-1,str diag_tickTime] call comspec_atak_native_fnc_storeSet;
+// Numéro de passage (perf lot 2 ; avant : « str diag_tickTime », six chiffres seulement : après 28 h de jeu deux passages
+// de la même seconde avaient la même signature et le second était ignoré).
+private _unitsSeq = (uiNamespace getVariable ["COMSPEC_ATAK_UnitsSeq", 0]) + 1;
+uiNamespace setVariable ["COMSPEC_ATAK_UnitsSeq", _unitsSeq];
+["units",_units,-1,"n" + str _unitsSeq] call comspec_atak_native_fnc_storeSet;
 
 // Les marqueurs de la mission sont déjà dessinés par la carte Arma : on les garde pour la sélection
 // et l'inspecteur (local = true) et on n'ajoute que les marqueurs Athena absents du jeu.
@@ -264,8 +354,11 @@ private _entry = {
 };
 private _local = createHashMap;
 if (_full) then {
+    private _tFull = diag_tickTime;
     { _local set [_x, _x call _entry]; } forEach allMapMarkers;
-    _mk = [diag_tickTime + 300, _local, _remRev, (_mk param [3, 0]) + 1, createHashMap];
+    // 5 min + 100 s (perf lot 2) : pas dans la même seconde que la relecture des marqueurs de la carte ni celle des traits.
+    _mk = [diag_tickTime + 400, _local, _remRev, (_mk param [3, 0]) + 1, createHashMap];
+    ["marqueurs : table complète (sélection)", _tFull, 8, -1, format ["marqueurs : table complète (sélection, %1 marqueurs)", count _local]] call comspec_atak_native_fnc_perfAcc;
 } else {
     _local = _mk select 1;
     { if ((markerShape _x) isEqualTo "") then { _local deleteAt _x; } else { _local set [_x, _x call _entry]; }; } forEach (keys _dirty);

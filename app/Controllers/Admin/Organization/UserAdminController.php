@@ -26,7 +26,7 @@ use App\Repositories\RoleSetRepository;
 use App\Services\Admin\ProfileCompletenessService;
 use App\Services\Admin\AdminAuditService;
 use App\Services\Email\EmailEvents;
-use App\Services\Email\EmailTokenPurpose;
+use App\Services\Email\RegistrationVerificationResend;
 use App\Services\EmailService;
 use App\Services\GradeValidationService;
 use App\Services\Personnel\PersonnelCompletenessService;
@@ -42,17 +42,6 @@ use App\Repositories\AccountPurgeRequestRepository;
 
 class UserAdminController
 {
-    private const RESEND_VERIFICATION_COOLDOWN_SEC = 90;
-
-    private function organizationRoleLabelModeForTenant(int $tenantId): string
-    {
-        $settings = $this->tenantRepository->getSettings($tenantId);
-        $community = is_array($settings['community'] ?? null) ? $settings['community'] : [];
-        $tenant = $this->tenantRepository->findById($tenantId) ?: [];
-
-        return OrganizationRoleLabels::mode($community, $tenant);
-    }
-
     private function gradeIsAvailableForDoctrinePicker(int $tenantId, int $gradeId): bool
     {
         foreach ($this->gradeRepository->listActiveForDoctrinePicker($tenantId) as $g) {
@@ -62,50 +51,6 @@ class UserAdminController
         }
 
         return false;
-    }
-
-    /**
-     * @return array{
-     *   unit_name: string,
-     *   seniority_label: string,
-     *   enlistment_date: string,
-     *   pre_platform_start: string,
-     *   org_founded_on: string
-     * }
-     */
-    private function buildRhSituationForUser(int $tenantId, int $userId): array
-    {
-        $out = [
-            'unit_name' => '',
-            'seniority_label' => '',
-            'enlistment_date' => '',
-            'pre_platform_start' => '',
-            'org_founded_on' => '',
-        ];
-        try {
-            $profile = $this->personnelProfileRepository->getByUserId($userId);
-            $enlist = trim((string) ($profile['enlistment_date'] ?? ''));
-            if ($enlist !== '' && !str_starts_with($enlist, '0000-00-00')) {
-                $out['enlistment_date'] = substr($enlist, 0, 10);
-            }
-            $unitId = (int) ($profile['primary_unit_id'] ?? 0);
-            if ($unitId > 0) {
-                $unit = \App\Core\Container::get(\App\Repositories\UnitRepository::class)->findById($unitId, $tenantId);
-                if (is_array($unit)) {
-                    $out['unit_name'] = trim((string) ($unit['name'] ?? ''));
-                }
-            }
-            $pre = \App\Core\Container::get(\App\Services\Personnel\SeniorityPrePlatformService::class);
-            $out['pre_platform_start'] = (string) ($pre->getPersonStartDate($tenantId, $userId) ?? '');
-            $out['org_founded_on'] = (string) ($pre->getOrgFoundingDate($tenantId) ?? '');
-            $packs = \App\Core\Container::get(\App\Services\Personnel\SenioritySummaryService::class)
-                ->dashboardLabelsByUsers($tenantId, [$userId], $out['enlistment_date'] !== '' ? [$userId => $out['enlistment_date']] : []);
-            $out['seniority_label'] = trim((string) ($packs[$userId]['label'] ?? ''));
-        } catch (\Throwable) {
-            // La page compte reste utilisable si le référentiel d’ancienneté est partiel.
-        }
-
-        return $out;
     }
 
     /** URL de retour après erreur de création (évite le hub structure bloqué en profil Carte ATAK). */
@@ -181,264 +126,6 @@ class UserAdminController
         $this->accountPurgeRequests ??= new AccountPurgeRequestRepository();
     }
 
-    public function index(Request $request, array $params = []): Response
-    {
-        $tenantId = (int) Session::get('tenant_id');
-        if (!$tenantId) {
-            return Response::redirect(url('login'));
-        }
-        $search = $this->queryString($request->query('search'));
-        $status = $this->queryString($request->query('status'));
-        if ($status === 'pending') {
-            $status = 'pending_verification';
-        }
-        $roleId = $this->positiveIntOrNull($request->query('role_id'));
-        $filterIncomplete = $request->query('filter_incomplete') === '1' || $request->query('filter_incomplete') === 'true';
-        $filterNoUnit = $request->query('filter_no_unit') === '1' || $request->query('filter_no_unit') === 'true';
-        $filterNoRole = $request->query('filter_no_role') === '1' || $request->query('filter_no_role') === 'true';
-        $excludeServiceAccounts = true;
-        $page = max(1, (int) $request->query('page', 1));
-        $perPage = 25;
-        $statusFilter = ($status !== null && $status !== '') ? $status : null;
-
-        $roles = $this->roleRepository->forTenantOrganization($tenantId);
-        $forPlatformOperator = Gate::getInstance()->allows('admin.system');
-
-        if ($filterIncomplete) {
-            $allUsers = $this->userRepository->listForTenant($tenantId, $search, $statusFilter, $roleId, null, null, $excludeServiceAccounts);
-            $completenessByUser = [];
-            $personnelCompletenessByUser = [];
-            foreach ($allUsers as $u) {
-                $uid = (int) $u['id'];
-                $up = $this->userProfileRepository->getByUserId($uid);
-                $pp = $this->profileCompletenessService->getCompleteness($uid, $u, $up, null, $forPlatformOperator);
-                $completenessByUser[$uid] = $pp;
-                $personnelCompletenessByUser[$uid] = $this->buildPersonnelCompletenessForList($uid, $u, $tenantId, $forPlatformOperator);
-            }
-            $filtered = array_values(array_filter($allUsers, function ($u) use ($completenessByUser, $personnelCompletenessByUser) {
-                $uid = (int) $u['id'];
-                $comp = $completenessByUser[$uid] ?? ['score' => 100, 'sections_critiques' => []];
-                $pComp = $personnelCompletenessByUser[$uid] ?? ['score' => 100, 'sections_critiques' => []];
-
-                return $comp['score'] < 100 || !empty($comp['sections_critiques'])
-                    || $pComp['score'] < 100 || !empty($pComp['sections_critiques']);
-            }));
-            $total = count($filtered);
-            $users = array_slice($filtered, ($page - 1) * $perPage, $perPage);
-            $ids = array_map(static fn ($u) => (int) $u['id'], $users);
-            $completenessByUser = array_intersect_key($completenessByUser, array_flip($ids));
-            $personnelCompletenessByUser = array_intersect_key($personnelCompletenessByUser, array_flip($ids));
-        } else {
-            $onlyNoUnit = $filterNoUnit ? true : null;
-            $onlyNoRole = $filterNoRole ? true : null;
-            $total = $this->userRepository->countListForTenant($tenantId, $search, $statusFilter, $roleId, $excludeServiceAccounts, $onlyNoUnit, $onlyNoRole);
-            $users = $this->userRepository->listForTenant($tenantId, $search, $statusFilter, $roleId, $perPage, ($page - 1) * $perPage, $excludeServiceAccounts, $onlyNoUnit, $onlyNoRole);
-            $completenessByUser = [];
-            $personnelCompletenessByUser = [];
-            foreach ($users as $u) {
-                $uid = (int) $u['id'];
-                $up = $this->userProfileRepository->getByUserId($uid);
-                $completenessByUser[$uid] = $this->profileCompletenessService->getCompleteness($uid, $u, $up, null, $forPlatformOperator);
-                $personnelCompletenessByUser[$uid] = $this->buildPersonnelCompletenessForList($uid, $u, $tenantId, $forPlatformOperator);
-            }
-        }
-
-        $users = $this->enrichDirectoryRows($tenantId, $users);
-        $missingDutyCount = 0;
-        try {
-            $missingDutyCount = \App\Core\Container::get(\App\Services\Personnel\PersonnelDutyPositionService::class)
-                ->countActiveMembersWithoutDuty($tenantId);
-        } catch (\Throwable) {
-            $missingDutyCount = 0;
-        }
-
-        $totalPages = max(1, (int) ceil($total / $perPage));
-
-        return Response::view('layout.main', [
-            'content' => 'admin.organization.users.index',
-            'title' => 'Membres',
-            'isBackOfficeShell' => true,
-            'boPageGroup' => 'Personnel',
-            'boPageTitle' => 'Membres',
-            'boPageKicker' => 'PERSONNEL · ANNUAIRE',
-            'boPageSubtitle' => 'Annuaire complet de l’unité : identité, affectation, statut du compte, présence et rattachement ATAK.',
-            'boPageAction' => 'Ajouter un membre',
-            'boPageActionUrl' => url('back-office/users/create'),
-            'boPageQuick' => [
-                ['label' => 'Actifs', 'href' => url('back-office/users') . '?status=active'],
-                ['label' => 'Inactifs', 'href' => url('back-office/users') . '?status=inactive'],
-                ['label' => 'Exporter', 'href' => url('back-office/users') . '?export=csv'],
-            ],
-            'users' => $users,
-            'roles' => $roles,
-            'completenessByUser' => $completenessByUser,
-            'personnelCompletenessByUser' => $personnelCompletenessByUser,
-            'filters' => [
-                'search' => $search,
-                'status' => $status ?? '',
-                'role_id' => $roleId,
-                'filter_incomplete' => $filterIncomplete,
-                'filter_no_unit' => $filterNoUnit,
-                'filter_no_role' => $filterNoRole,
-            ],
-            'usersTotal' => $total,
-            'usersPage' => $page,
-            'usersPerPage' => $perPage,
-            'usersTotalPages' => $totalPages,
-            'missingDutyCount' => $missingDutyCount,
-            'athUserKpis' => $this->buildUserListKpis($tenantId),
-            'backOfficePageCss' => ['back-office-users.css'],
-            'showPortalFooter' => false,
-        ]);
-    }
-
-    /**
-     * @return list<array{label: string, value: string, delta: string, tone: string, pct: string, note: string}>
-     */
-    private function buildUserListKpis(int $tenantId): array
-    {
-        $total = $this->userRepository->countListForTenant($tenantId, null, null, null, true, null, null);
-        $active = $this->userRepository->countListForTenant($tenantId, null, 'active', null, true, null, null);
-        $pending = $this->userRepository->countListForTenant($tenantId, null, 'pending_verification', null, true, null, null);
-        $inactive = $this->userRepository->countListForTenant($tenantId, null, 'inactive', null, true, null, null);
-        $pctActive = $total > 0 ? (int) round($active / $total * 100) : 0;
-
-        return [
-            ['label' => 'INSCRITS', 'value' => (string) $total, 'delta' => '', 'tone' => '#0b8a5c', 'pct' => '100%', 'note' => 'toutes catégories'],
-            ['label' => 'ACTIFS', 'value' => (string) $active, 'delta' => '', 'tone' => '#0b8a5c', 'pct' => $pctActive . '%', 'note' => 'comptes actifs'],
-            ['label' => 'EN ATTENTE', 'value' => (string) $pending, 'delta' => '', 'tone' => '#c98a12', 'pct' => $total > 0 ? (int) round($pending / $total * 100) . '%' : '0%', 'note' => 'validation dossier'],
-            ['label' => 'INACTIFS', 'value' => (string) $inactive, 'delta' => '', 'tone' => '#1e4f80', 'pct' => $total > 0 ? (int) round($inactive / $total * 100) . '%' : '0%', 'note' => 'comptes inactifs'],
-        ];
-    }
-
-    private function queryString(mixed $v): ?string
-    {
-        if ($v === null || $v === '') {
-            return null;
-        }
-
-        return trim((string) $v);
-    }
-
-    private function positiveIntOrNull(mixed $v): ?int
-    {
-        $n = (int) $v;
-
-        return $n > 0 ? $n : null;
-    }
-
-    public function show(Request $request, array $params = []): Response
-    {
-        $tenantId = (int) Session::get('tenant_id');
-        $id = (int) ($params['id'] ?? 0);
-        if (!$tenantId || !$id) {
-            return Response::redirect(url('back-office/users'));
-        }
-        $user = $this->userRepository->findById($id, $tenantId);
-        if (!$user) {
-            Session::flash('error', 'Utilisateur introuvable.');
-            return Response::redirect(url('back-office/users'));
-        }
-        $userProfile = $this->userProfileRepository->getByUserId($id);
-        $legalIdentity = $this->userLegalIdentityRepository->getByUserId($id) ?? [];
-        if ($legalIdentity !== []) {
-            $userProfile = is_array($userProfile) ? $userProfile : [];
-            $userProfile['first_name'] = $legalIdentity['first_name'] ?? ($userProfile['first_name'] ?? '');
-            $userProfile['last_name'] = $legalIdentity['last_name'] ?? ($userProfile['last_name'] ?? '');
-            $userProfile['phone'] = $legalIdentity['phone'] ?? ($userProfile['phone'] ?? '');
-            $userProfile['birth_date'] = $legalIdentity['birth_date'] ?? ($userProfile['birth_date'] ?? '');
-            $userProfile['nationality'] = $legalIdentity['nationality'] ?? ($userProfile['nationality'] ?? '');
-        }
-        $personnelProfile = $this->personnelProfileRepository->getByUserId($id);
-        $forPlatformOperator = Gate::getInstance()->allows('admin.system');
-        $completenessAccount = $this->profileCompletenessService->getCompleteness($id, $user, $userProfile, $personnelProfile, $forPlatformOperator);
-        $isService = $this->userRepository->isServiceAccount($id);
-        $extras = $this->personnelExtrasRepository->getByUserId($id);
-        $civilProfile = $this->personnelExtrasRepository->getProfileByUserId($id);
-        $completenessPersonnel = $isService
-            ? null
-            : $this->personnelCompletenessService->getScoreWithMissingLabelsForAudience($id, $user, $civilProfile, $extras, $tenantId, $forPlatformOperator);
-        $roles = $this->roleRepository->forTenantOrganization($tenantId);
-        $userRoleIds = $this->userRepository->listOrganizationRoleIdsForUser($id);
-        if ($userRoleIds === [] && !empty($user['role_id'])) {
-            $userRoleIds = [(int) $user['role_id']];
-        }
-        $displayName = trim((string) ($user['display_name'] ?? ''));
-        $headName = $displayName !== '' ? $displayName : 'Fiche membre';
-        $headEmailRaw = trim((string) ($user['email'] ?? ''));
-        $headEmail = $headEmailRaw !== '' ? \App\Support\EmailPrivacy::display($headEmailRaw) : '';
-
-        $gradeId = (int) ($user['grade_id'] ?? 0);
-        $memberGrade = $gradeId > 0 ? $this->gradeRepository->findById($gradeId, $tenantId) : null;
-        $primaryAssignment = null;
-        try {
-            /** @var \App\Repositories\PersonnelAssignmentRepository $assignRepo */
-            $assignRepo = \App\Core\Container::get(\App\Repositories\PersonnelAssignmentRepository::class);
-            $primaryAssignment = $assignRepo->getPrimaryAssignment($id, $tenantId);
-        } catch (\Throwable) {
-            $primaryAssignment = null;
-        }
-        $siblingMemberships = [];
-        if ($forPlatformOperator && $headEmailRaw !== '') {
-            $siblingMemberships = PortalAccessChoice::personFileDossiers(
-                $this->userRepository->listAllMembershipsByEmail($headEmailRaw)
-            );
-        }
-        $isAnonymized = AccountDeletionService::isAnonymizedUser($user);
-        $actorUserId = (int) Session::get('user_id');
-        $canRequestAccountDeletion = !$isService && $id !== $actorUserId;
-        $pendingPurgeRequest = $canRequestAccountDeletion
-            ? $this->accountPurgeRequests->findPendingForTarget($tenantId, $id)
-            : null;
-        $dutySlug = null;
-        $dutyLabel = '';
-        if (!$isService) {
-            try {
-                $duty = \App\Core\Container::get(\App\Services\Personnel\PersonnelDutyPositionService::class);
-                $dutySlug = $duty->currentDutySlug($tenantId, $id);
-                $dutyLabel = $duty->currentDutyLabel($tenantId, $id);
-            } catch (\Throwable) {
-                $dutySlug = null;
-                $dutyLabel = '';
-            }
-        }
-
-        return Response::view('layout.main', [
-            'content' => 'admin.organization.users.show',
-            'title' => $headName,
-            'boPageGroup' => 'Personnel',
-            'boPageKicker' => 'PERSONNEL · FICHE MEMBRE',
-            'boPageTitle' => $headName,
-            'boPageSubtitle' => $headEmail !== '' ? $headEmail : 'Synthèse du compte et du dossier opérationnel.',
-            'boPageQuick' => [
-                ['label' => 'Liste des membres', 'href' => url('back-office/users')],
-                ['label' => 'Réglages du compte', 'href' => url('back-office/users/' . $id . '/edit')],
-                ['label' => 'Fiche personnelle', 'href' => url('personnel/' . $id . '/edit')],
-            ],
-            'user' => $user,
-            'userRoleIds' => $userRoleIds,
-            'userProfile' => $userProfile,
-            'personnelProfile' => $personnelProfile,
-            'personnelExtras' => is_array($extras) ? $extras : [],
-            'memberGrade' => is_array($memberGrade) ? $memberGrade : null,
-            'primaryAssignment' => is_array($primaryAssignment) ? $primaryAssignment : null,
-            'siblingMemberships' => $siblingMemberships,
-            'completeness' => $completenessAccount,
-            'completenessAccount' => $completenessAccount,
-            'completenessPersonnel' => $completenessPersonnel,
-            'isServiceAccount' => $isService,
-            'isAnonymizedAccount' => $isAnonymized,
-            'canRequestAccountDeletion' => $canRequestAccountDeletion,
-            'pendingPurgeRequest' => $pendingPurgeRequest,
-            'roles' => $roles,
-            'dutyPositionSlug' => $dutySlug,
-            'dutyPositionLabel' => $dutyLabel,
-            'showPlatformDiagnostics' => $forPlatformOperator,
-            'backOfficePageCss' => ['back-office-users.css'],
-            'showPortalFooter' => false,
-        ]);
-    }
-
     /**
      * @return list<int>
      */
@@ -457,47 +144,6 @@ class UserAdminController
         }
 
         return array_values(array_unique($out));
-    }
-
-    /**
-     * @return array{score: int, sections_critiques: list<string>, missing_labels?: list<string>}
-     */
-    private function buildPersonnelCompletenessForList(int $userId, array $userRow, int $tenantId, bool $forPlatformOperator): array
-    {
-        if ($this->userRepository->isServiceAccount($userId)) {
-            return ['score' => 100, 'sections_critiques' => [], 'missing_labels' => []];
-        }
-        $extras = $this->personnelExtrasRepository->getByUserId($userId);
-        $civil = $this->personnelExtrasRepository->getProfileByUserId($userId);
-
-        return $this->personnelCompletenessService->getScoreWithMissingLabelsForAudience($userId, $userRow, $civil, $extras, $tenantId, $forPlatformOperator);
-    }
-
-    /**
-     * @param list<array<string, mixed>> $users
-     * @return list<array<string, mixed>>
-     */
-    private function enrichDirectoryRows(int $tenantId, array $users): array
-    {
-        foreach ($users as &$u) {
-            $gradeLabel = '';
-            $gid = (int) ($u['grade_id'] ?? 0);
-            if ($gid > 0) {
-                try {
-                    $g = $this->gradeRepository->findById($gid, $tenantId);
-                    $gradeLabel = trim((string) ($g['label_short'] ?? ''));
-                    if ($gradeLabel === '') {
-                        $gradeLabel = trim((string) ($g['label_long'] ?? ''));
-                    }
-                } catch (\Throwable) {
-                    $gradeLabel = '';
-                }
-            }
-            $u['grade_label'] = $gradeLabel;
-        }
-        unset($u);
-
-        return $users;
     }
 
     public function notifyProfileIncomplete(Request $request, array $params = []): Response
@@ -610,6 +256,26 @@ class UserAdminController
         $displayName = trim($firstName . ' ' . $lastName);
         $callsign = trim((string) $request->input('callsign'));
         $this->rememberCreateInput($request);
+        // users.display_name VARCHAR(100), users.callsign VARCHAR(50) : refusés en MySQL strict au-delà.
+        if (mb_strlen($displayName, 'UTF-8') > 100) {
+            Session::flash('error', 'Le prénom et le nom ne peuvent pas dépasser 100 caractères à eux deux.');
+
+            return Response::redirect($createUrl);
+        }
+        if (mb_strlen($callsign, 'UTF-8') > 50) {
+            Session::flash('error', 'L’indicatif ne peut pas dépasser 50 caractères.');
+
+            return Response::redirect($createUrl);
+        }
+        // Étape « Accès et statut » : habilitation et position, bornées par les droits de la personne (mêmes règles que la fiche).
+        $accessStatus = new \App\Services\Effectifs\NewMemberAccessStatus();
+        $accessStatusForm = $accessStatus->form($tenantId, $actorUserId, \App\Support\EffectifsLmsAccess::canManageStatus($gateNow));
+        $accessStatusError = $accessStatus->validate($accessStatusForm, (string) $request->input('clearance_level', ''), (string) $request->input('duty_position', ''));
+        if ($accessStatusError !== null) {
+            Session::flash('error', $accessStatusError);
+
+            return Response::redirect($createUrl);
+        }
 
         $roleIds = [];
         if ($canRoles) {
@@ -643,9 +309,9 @@ class UserAdminController
         $professionalCategoryCode = trim((string) $request->input('professional_category_code')) ?: null;
 
         $tenantTypeRow = $this->tenantRepository->findById($tenantId);
-        $rosterWithoutAccounts = \App\Services\Community\TenantTypeConfig::rosterWithoutAccounts((string) ($tenantTypeRow['tenant_type'] ?? 'full'));
+        $rosterWithoutAccounts = \App\Services\Community\TenantTypeConfig::rosterBureauMode((string) ($tenantTypeRow['tenant_type'] ?? 'full'));
         if ($rosterWithoutAccounts && ($request->input('roster_only') === '1' || $email === '')) {
-            return $this->storeRosterOnlyMember($request, $tenantId, $actorUserId, $createUrl, $gradeId, $rights);
+            return $this->storeRosterOnlyMember($request, $tenantId, $actorUserId, $createUrl, $gradeId, $rights, $accessStatusForm);
         }
 
         if ($emailUnknown) {
@@ -756,6 +422,8 @@ class UserAdminController
             \App\Support\MemberIntegrationCatalog::SOURCE_MANUAL,
             ['role_ids' => $roleIds]
         );
+        // Après l'arrivée (position « En formation » posée par MemberIntegrationEntryHook) : habilitation et position choisies.
+        $warnings = array_merge($warnings, $accessStatus->apply($tenantId, $actorUserId, $this->actorLabel(), $userId, (string) $request->input('clearance_level', ''), (string) $request->input('duty_position', ''), $accessStatusForm));
         Session::forget('effectifs_new_member_old');
 
         $messages = ['Membre ajouté.'];
@@ -836,7 +504,7 @@ class UserAdminController
     {
         $keep = [];
         foreach (['callsign', 'nickname', 'first_name', 'last_name', 'email', 'email_unknown', 'discord_handle', 'steam_id', 'grade_id',
-            'unit_id', 'unit_role', 'access_role_id', 'enlistment_date', 'primary_lang', 'notes', 'duration_hours', 'single_use', 'invite', 'roster_only'] as $k) {
+            'unit_id', 'unit_role', 'access_role_id', 'clearance_level', 'duty_position', 'enlistment_date', 'primary_lang', 'notes', 'duration_hours', 'single_use', 'invite', 'roster_only'] as $k) {
             $keep[$k] = mb_substr((string) $request->input($k, ''), 0, 4000);
         }
         foreach (['other_langs', 'job_role_ids'] as $k) {
@@ -850,8 +518,9 @@ class UserAdminController
      * Profil « Bureau des effectifs » : fiche tenue par l’état-major, sans compte ni e-mail pour le membre.
      *
      * @param array{profiles:bool, assignments:bool} $rights
+     * @param array<string, mixed> $accessStatusForm étape « Accès et statut » (NewMemberAccessStatus::form)
      */
-    private function storeRosterOnlyMember(Request $request, int $tenantId, int $actorUserId, string $createUrl, ?int $gradeId, array $rights): Response
+    private function storeRosterOnlyMember(Request $request, int $tenantId, int $actorUserId, string $createUrl, ?int $gradeId, array $rights, array $accessStatusForm = []): Response
     {
         $firstName = trim((string) $request->input('first_name'));
         $lastName = trim((string) $request->input('last_name'));
@@ -888,11 +557,27 @@ class UserAdminController
             return Response::redirect($createUrl);
         }
         $warnings = (new \App\Services\Effectifs\NewMemberDossierService())->apply($tenantId, $userId, $this->dossierInput($request), $rights);
+        if ($accessStatusForm !== []) {
+            $warnings = array_merge($warnings, (new \App\Services\Effectifs\NewMemberAccessStatus())->apply($tenantId, $actorUserId, $this->actorLabel(), $userId, (string) $request->input('clearance_level', ''), (string) $request->input('duty_position', ''), $accessStatusForm));
+        }
         $this->adminAuditService->logUserCreated($tenantId, $actorUserId, $userId, \App\Support\RosterOnlyMember::label());
         Session::forget('effectifs_new_member_old');
         Session::flash($warnings === [] ? 'success' : 'error', trim('Fiche créée. Ce membre n’a pas de compte : il n’a rien à faire, vous tenez sa fiche ici. ' . implode(' ', $warnings)));
 
         return Response::redirect(effectifs_workspace_url('membres/' . $userId));
+    }
+
+    /** Nom de la personne qui agit, pour le journal d'audit SSE (comme l'onglet Accès de la fiche). */
+    private function actorLabel(): string
+    {
+        foreach (['callsign', 'display_name'] as $k) {
+            $v = trim((string) (Session::get($k) ?? ''));
+            if ($v !== '') {
+                return mb_substr($v, 0, 120);
+            }
+        }
+
+        return 'Membre #' . (int) Session::get('user_id');
     }
 
     private function rosterOnlyMembers(): \App\Services\Effectifs\RosterOnlyMemberService
@@ -905,67 +590,6 @@ class UserAdminController
             $this->gradeRepository,
             \App\Core\Container::get(\App\Repositories\UnitRepository::class),
         );
-    }
-
-    public function edit(Request $request, array $params = []): Response
-    {
-        $tenantId = (int) Session::get('tenant_id');
-        $id = (int) ($params['id'] ?? 0);
-        if (!$tenantId || !$id) {
-            return Response::redirect(url('back-office/users'));
-        }
-        $user = $this->userRepository->findById($id, $tenantId);
-        if (!$user) {
-            Session::flash('error', 'Utilisateur introuvable.');
-            return Response::redirect(url('back-office/users'));
-        }
-        $userProfile = $this->userProfileRepository->getByUserId($id);
-        $legalIdentity = $this->userLegalIdentityRepository->getByUserId($id) ?? [];
-        if ($legalIdentity !== []) {
-            $userProfile = is_array($userProfile) ? $userProfile : [];
-            $userProfile['first_name'] = $legalIdentity['first_name'] ?? ($userProfile['first_name'] ?? '');
-            $userProfile['last_name'] = $legalIdentity['last_name'] ?? ($userProfile['last_name'] ?? '');
-            $userProfile['phone'] = $legalIdentity['phone'] ?? ($userProfile['phone'] ?? '');
-            $userProfile['birth_date'] = $legalIdentity['birth_date'] ?? ($userProfile['birth_date'] ?? '');
-            $userProfile['nationality'] = $legalIdentity['nationality'] ?? ($userProfile['nationality'] ?? '');
-        }
-        $roles = $this->roleRepository->forTenantOrganization($tenantId);
-        $roleMatrix = $this->roleRepository->organizationRolesPermissionMatrix($tenantId);
-        $selectedRoleIds = $this->userRepository->listOrganizationRoleIdsForUser($id);
-        if ($selectedRoleIds === [] && !empty($user['role_id'])) {
-            $selectedRoleIds = [(int) $user['role_id']];
-        }
-        $grades = $this->gradeRepository->listActiveForDoctrinePicker($tenantId);
-        $gradeCategories = $this->gradeCategoryRepository->listForTenant($tenantId);
-        $gradeValidationIssues = $this->gradeValidationService->validateUserProfile($user);
-        $positions = $this->positionRepository->listForTenant($tenantId);
-        $userActivePositions = $this->positionRepository->listActiveForUser($tenantId, $id);
-        $roleSets = $this->roleSetRepository->listForTenant($tenantId);
-        $rhSituation = $this->buildRhSituationForUser($tenantId, $id);
-        $personnelProfile = $this->personnelProfileRepository->getByUserId($id);
-
-        return Response::view('layout.main', [
-            'content' => 'admin.organization.users.edit',
-            'title' => 'Modifier le compte',
-            'user' => $user,
-            'userProfile' => $userProfile,
-            'personnelProfile' => $personnelProfile,
-            'isServiceAccount' => $this->userRepository->isServiceAccount($id),
-            'roles' => $roles,
-            'roleMatrix' => $roleMatrix,
-            'selectedRoleIds' => $selectedRoleIds,
-            'grades' => $grades,
-            'gradeCategories' => $gradeCategories,
-            'gradeValidationIssues' => $gradeValidationIssues,
-            'positionsList' => $positions,
-            'userActivePositions' => $userActivePositions,
-            'roleSetsList' => $roleSets,
-            'organizationRoleLabelMode' => $this->organizationRoleLabelModeForTenant($tenantId),
-            'steamWebConfigured' => $this->steamWebApiService->isConfigured(),
-            'rhSituation' => $rhSituation,
-            'backOfficePageCss' => ['back-office-users.css'],
-            'showPortalFooter' => false,
-        ]);
     }
 
     public function operatorPhoto(Request $request, array $params = []): Response
@@ -1397,6 +1021,12 @@ class UserAdminController
 
             return Response::redirect($showUrl);
         }
+        // Même droit que la fiche du membre (avant, aucun contrôle fin ici).
+        if (!\App\Support\EffectifsLmsAccess::canManageStatus(Gate::getInstance())) {
+            Session::flash('error', 'Vous n’êtes pas habilité à changer la position administrative.');
+
+            return Response::redirect($showUrl);
+        }
         $user = $this->userRepository->findById($id, $tenantId);
         if (!$user) {
             Session::flash('error', 'Membre introuvable.');
@@ -1410,6 +1040,19 @@ class UserAdminController
         }
         try {
             $duty = \App\Core\Container::get(\App\Services\Personnel\PersonnelDutyPositionService::class);
+            $wanted = trim((string) $request->input('position', ''));
+            if ($wanted !== '') {
+                [$level, $message] = \App\Controllers\Admin\EffectifsWorkspaceController::positionChangeFlash(
+                    $duty,
+                    $duty->applyPosition($tenantId, $id, $wanted, $actorUserId),
+                    $wanted,
+                    $tenantId,
+                    $id
+                );
+                Session::flash($level, $message);
+
+                return Response::redirect($showUrl . '#position-administrative');
+            }
             $ok = $duty->applyActiveDuty($tenantId, $id, $actorUserId);
             $remainingDays = $ok ? 0 : $duty->remainingTrainingDays($tenantId, $id);
             Session::flash(
@@ -1437,6 +1080,11 @@ class UserAdminController
         }
         if (!Csrf::validate($request->input('_csrf_token'))) {
             Session::flash('error', 'Session expirée. Merci de réessayer.');
+
+            return Response::redirect($listUrl);
+        }
+        if (!\App\Support\EffectifsLmsAccess::canManageStatus(Gate::getInstance())) {
+            Session::flash('error', 'Vous n’êtes pas habilité à changer les positions administratives.');
 
             return Response::redirect($listUrl);
         }
@@ -1800,56 +1448,16 @@ class UserAdminController
 
             return Response::redirect($returnList ? $backUsers : $backUser);
         }
-        $last = $this->emailTokenRepository->getLatestTokenCreatedAtForUserPurpose($id, EmailTokenPurpose::REGISTER_CONFIRM);
-        if ($last !== null && (time() - $last->getTimestamp()) < self::RESEND_VERIFICATION_COOLDOWN_SEC) {
-            $wait = self::RESEND_VERIFICATION_COOLDOWN_SEC - (time() - $last->getTimestamp());
-            Session::flash(
-                'error',
-                'Un e-mail a déjà été envoyé récemment. Veuillez patienter encore environ ' . max(1, $wait) . ' seconde(s) avant de renvoyer.'
-            );
-
-            return Response::redirect($returnList ? $backUsers : $backUser);
-        }
         $tenantRow = $this->tenantRepository->findById($tenantId);
-        $tenantName = (string) ($tenantRow['name'] ?? 'Communauté');
-        $email = trim((string) ($user['email'] ?? ''));
-        if ($email === '') {
-            Session::flash('error', 'Ce compte n’a pas d’adresse e-mail : impossible d’envoyer le lien.');
+        $resend = new RegistrationVerificationResend($this->emailTokenRepository, $this->emailService);
+        $result = $resend->send($user, $tenantId, (string) ($tenantRow['name'] ?? 'Communauté'));
+        if (!$result['sent']) {
+            Session::flash('error', $result['wait'] > 0
+                ? 'Un e-mail a déjà été envoyé récemment. Réessayez dans ' . $result['wait'] . ' seconde(s).'
+                : 'L’e-mail n’a pas pu être envoyé. Vérifiez la configuration d’envoi des courriels ou réessayez plus tard.');
 
             return Response::redirect($returnList ? $backUsers : $backUser);
         }
-        $rawToken = bin2hex(random_bytes(32));
-        $tokenHash = hash('sha256', $rawToken);
-        $expires = new \DateTimeImmutable('+' . EmailTokenPurpose::REGISTER_CONFIRM_TTL_MINUTES . ' minutes');
-        $verifyUrl = url('verify-email') . '?token=' . rawurlencode($rawToken);
-        // Le jeton doit exister avant l'envoi : un clic immédiat sur le lien ne doit pas tomber sur « lien invalide ».
-        $tokenId = $this->emailTokenRepository->create(
-            $tenantId,
-            $id,
-            EmailTokenPurpose::REGISTER_CONFIRM,
-            $tokenHash,
-            bin2hex(random_bytes(16)),
-            $expires
-        );
-        $ok = $this->emailService->sendUserRegisterConfirmation(
-            $email,
-            (string) ($user['display_name'] ?? 'Membre'),
-            $tenantName,
-            $verifyUrl,
-            EmailTokenPurpose::REGISTER_CONFIRM_TTL_MINUTES,
-            $tenantId
-        );
-        if (!$ok) {
-            // L'ancien lien reste utilisable si le nouveau message n'est jamais parti.
-            $this->emailTokenRepository->deleteById($tokenId);
-            Session::flash(
-                'error',
-                'L’e-mail n’a pas pu être envoyé. Vérifiez la configuration d’envoi des courriels ou réessayez plus tard.'
-            );
-
-            return Response::redirect($returnList ? $backUsers : $backUser);
-        }
-        $this->emailTokenRepository->deleteOtherPendingForUserPurpose($id, EmailTokenPurpose::REGISTER_CONFIRM, $tokenId);
         $notice = \email_file_mailer_notice();
         if ($notice !== '') {
             Session::flash('warning', $notice);

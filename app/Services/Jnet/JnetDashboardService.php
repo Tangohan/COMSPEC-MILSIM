@@ -35,8 +35,52 @@ final class JnetDashboardService
      */
     private const OPERATIONAL_ENTRY_TYPES = ['mission', 'manifestation'];
 
+    /** Annuaire du personnel : taille d'une page lue (le dépôt plafonne à 200) et nombre maximal de membres rendus. */
+    private const PERSONNEL_PAGE = 200;
+    private const PERSONNEL_DIRECTORY_MAX = 3000;
+
     /** @var array<string, mixed> Mémo par requête : la page commune et l’espace partagent ORBAT, personnel et opérations. */
     private array $memo = [];
+
+    /** @var (callable(): bool)|null Droit de lire le renseignement (tests) ; null : mêmes règles que le portail SSE. */
+    private $intelGate = null;
+
+    /** Tests : impose la décision du droit de lire le renseignement. */
+    public function setIntelligenceGate(?callable $gate): void
+    {
+        $this->intelGate = $gate;
+        foreach (array_keys($this->memo) as $memoKey) {
+            if ($memoKey === 'intel' || str_starts_with((string) $memoKey, 'targets:')) {
+                unset($this->memo[$memoKey]);
+            }
+        }
+    }
+
+    /**
+     * Le lecteur peut-il voir les dossiers du renseignement SSE (dossiers d'intérêt, événements, fiches terrain) ?
+     * Mêmes deux portes que le portail SSE : le droit d'y entrer (membre habilité ou encadrement), puis l'engagement de
+     * confidentialité de la session. Sans elles JNET n'en montre rien : il ne doit pas ouvrir ce que le portail protège.
+     */
+    public function mayReadIntelligence(): bool
+    {
+        if (!array_key_exists('intel', $this->memo)) {
+            try {
+                if ($this->intelGate !== null) {
+                    $this->memo['intel'] = (bool) ($this->intelGate)();
+                } else {
+                    $sse = new \App\Services\Sse\SseAccessCodeService();
+                    // Les deux portes du portail, puis le droit de lire la section Dossiers d'enquête (SseAccessPolicy : sans règle,
+                    // il n'ajoute rien ; un refus explicite de la communauté ferme aussi les dossiers dans JNET).
+                    $this->memo['intel'] = $sse->canEnterWithoutCode() && $sse->hasAcceptedConfidentiality()
+                        && \App\Services\Sse\SseAccessPolicy::sessionAllows('dossiers', \App\Support\SseAccessCatalog::LEVEL_READ, ['guest' => $sse->isGuest(), 'tenant_id' => $sse->tenantId()]);
+                }
+            } catch (\Throwable) {
+                $this->memo['intel'] = false;
+            }
+        }
+
+        return (bool) $this->memo['intel'];
+    }
 
     public function __construct(
         private ?UserRepository $users = null,
@@ -197,6 +241,16 @@ final class JnetDashboardService
     }
 
     /**
+     * Documents publiés de la bibliothèque JNET (les mêmes que la page « Bibliothèque »).
+     *
+     * @return list<array{title: string, href: string, category: string, when: string}>
+     */
+    public function libraryDocuments(int $tenantId, int $limit = 40): array
+    {
+        return $this->loadPublishedDocuments($tenantId, $limit);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function buildExploitation(int $tenantId): array
@@ -204,20 +258,26 @@ final class JnetDashboardService
         $notes = 0;
         $cases = 0;
         $interests = 0;
+        $open = $this->mayReadIntelligence();
         try {
-            $notes = count($this->fieldNotes->listForTenant($tenantId, ['limit' => 200]));
+            $notes = $open ? count($this->fieldNotes->listForTenant($tenantId, ['limit' => 200])) : 0;
+            // Fiches de renseignement : section « terrain » des droits d'accès SSE (un refus explicite de la communauté les ferme).
+            if (!\App\Services\Sse\SseAccessPolicy::sessionAllows('terrain', \App\Support\SseAccessCatalog::LEVEL_READ, ['tenant_id' => $tenantId])) {
+                $notes = 0;
+            }
         } catch (\Throwable) {
         }
         try {
-            $cases = count($this->sseCases->listForTenant($tenantId, null, []));
+            $cases = $open ? count($this->sseCases->listForTenant($tenantId, null, [])) : 0;
         } catch (\Throwable) {
         }
         try {
-            $interests = count($this->interestCases->listForTenant($tenantId, []));
+            $interests = $open ? count($this->interestCases->listForSession($tenantId)) : 0;
         } catch (\Throwable) {
         }
 
         return [
+            'intelLocked' => !$open,
             'counts' => [
                 'notes' => $notes,
                 'cases' => $cases,
@@ -231,6 +291,12 @@ final class JnetDashboardService
                         : 'Dossiers, identités, sites et preuves terrain',
                     'href' => url('atak/sse'),
                     'count' => $cases,
+                ],
+                [
+                    'label' => 'Photothèque',
+                    'desc' => 'Photos terrain : visages étiquetés, zones masquées, commentaires, versement au dossier SSE',
+                    'href' => url('jnet/photos'),
+                    'count' => 0,
                 ],
                 [
                     'label' => 'Fiches terrain',
@@ -632,10 +698,19 @@ final class JnetDashboardService
 
     private function loadPersonnelCardsUncached(int $tenantId): array
     {
+        // Tous les membres actifs, page par page : listForTenant() plafonne une page à 200 lignes ; un plafond à 120 faisait
+        // disparaître de l'annuaire JNET (et de sa fiche) les membres d'une grande ou ancienne communauté au-delà du 120e.
+        $raw = [];
         try {
-            $raw = $this->users->listForTenant($tenantId, null, 'active', null, 120, 0);
+            for ($offset = 0; $offset < self::PERSONNEL_DIRECTORY_MAX; $offset += self::PERSONNEL_PAGE) {
+                $page = $this->users->listForTenant($tenantId, null, 'active', null, self::PERSONNEL_PAGE, $offset);
+                $raw = array_merge($raw, $page);
+                if (count($page) < self::PERSONNEL_PAGE) {
+                    break;
+                }
+            }
         } catch (\Throwable) {
-            $raw = [];
+            // On garde ce qui a déjà été lu plutôt que de vider l'annuaire.
         }
         $ids = array_map(static fn (array $r): int => (int) ($r['id'] ?? 0), $raw);
         $enriched = [];
@@ -651,10 +726,15 @@ final class JnetDashboardService
             $byId[(int) ($row['id'] ?? 0)] = $row;
         }
 
+        // Prénom, nom et trigramme du personnage (user_profiles) : la même source que la fiche et l'annuaire.
+        $raw = (new \App\Services\Personnel\MemberNameService())->withIdentities($tenantId, $raw);
+        $specialtiesByUser = $this->visibleSpecialties($tenantId, $raw);
         $cards = [];
         foreach ($raw as $row) {
             $id = (int) ($row['id'] ?? 0);
-            $e = $byId[$id] ?? $row;
+            // Le roster enrichi n'a pas le prénom ni le nom d'état civil de l'annuaire : on garde ceux de la ligne d'annuaire.
+            $e = ($byId[$id] ?? []) + $row;
+            $e['specialties'] = $specialtiesByUser[$id] ?? [];
             $cards[] = $this->normalizePersonCard($e);
         }
 
@@ -663,6 +743,28 @@ final class JnetDashboardService
         });
 
         return $cards;
+    }
+
+    /** L'annuaire n'expose que les spécialités des personnes dont l'identité et l'affectation restent visibles. */
+    private function visibleSpecialties(int $tenantId, array $rows): array
+    {
+        try {
+            $ids = array_values(array_filter(array_map(static fn (array $r): int =>
+                empty($r['anonymized']) && empty($r['assignment_redacted']) ? (int) ($r['id'] ?? 0) : 0, $rows)));
+            if ($ids === []) return [];
+            $visibility = $this->units->personnelVisibilityByUserIdsForTenant($tenantId, $ids);
+            $caps = \App\Support\OrgVisibilityCapabilities::fromGate(Gate::getInstance());
+            $ids = array_values(array_filter($ids, static function (int $id) use ($visibility, $caps): bool {
+                $meta = $visibility[$id] ?? [];
+                $level = (string) ($meta['visibility_level'] ?? \App\Support\VisibilityLevel::NORMAL);
+                return !$caps->shouldHidePersonnelCompletely($level) && !$caps->shouldAnonymizePersonnel($level)
+                    && !$caps->shouldRedactAssignment((string) ($meta['assignment_visibility'] ?? \App\Support\VisibilityLevel::NORMAL));
+            }));
+            return $ids === [] ? [] : (new \App\Services\Personnel\MilitarySpecialtyService())->confirmedForMembers($tenantId, $ids);
+        } catch (\Throwable $e) {
+            error_log('[jnet] spécialités indisponibles : ' . $e->getMessage());
+            return [];
+        }
     }
 
     /**
@@ -695,9 +797,27 @@ final class JnetDashboardService
      */
     public function loadTargets(int $tenantId): array
     {
+        // Mémo par requête : l'espace commun lit les cibles pour la liste, les épingles et les fiches.
+        $memoKey = 'targets:' . $tenantId;
+        if (!array_key_exists($memoKey, $this->memo)) {
+            $this->memo[$memoKey] = $this->loadTargetsUncached($tenantId);
+        }
+
+        return $this->memo[$memoKey];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function loadTargetsUncached(int $tenantId): array
+    {
         $out = [];
+        // Dossiers du renseignement SSE : réservés à ceux qui peuvent entrer au bureau SSE (voir mayReadIntelligence).
+        if (!$this->mayReadIntelligence()) {
+            return $out;
+        }
         try {
-            $cases = $this->interestCases->listForTenant($tenantId, []);
+            $cases = $this->interestCases->listForSession($tenantId);
             foreach ($cases as $c) {
                 $level = (string) ($c['interest_level'] ?? 'courant');
                 $kind = match ($level) {
@@ -1011,8 +1131,9 @@ final class JnetDashboardService
     {
         $feed = [];
 
+        $intelOpen = $this->mayReadIntelligence();
         try {
-            foreach ($this->intelEvents->listForTenant($tenantId, ['limit' => 8]) as $ev) {
+            foreach ($intelOpen ? $this->intelEvents->listForTenant($tenantId, ['limit' => 8]) : [] as $ev) {
                 $summary = trim((string) ($ev['summary'] ?? ''));
                 $title = trim((string) ($ev['event_type_label'] ?? $ev['event_type'] ?? 'Événement'));
                 $href = url('atak/sse');
@@ -1028,7 +1149,7 @@ final class JnetDashboardService
         }
 
         try {
-            foreach ($this->fieldNotes->listForTenant($tenantId, ['limit' => 6]) as $note) {
+            foreach ($intelOpen ? $this->fieldNotes->listForTenant($tenantId, ['limit' => 6]) : [] as $note) {
                 $title = trim((string) ($note['title'] ?? $note['note_kind_label'] ?? 'Fiche terrain'));
                 $place = trim((string) ($note['place_label'] ?? ''));
                 $when = (string) ($note['observed_at'] ?? $note['created_at'] ?? '');
@@ -1113,11 +1234,18 @@ final class JnetDashboardService
     {
         $id = (int) ($row['id'] ?? 0);
         $display = trim((string) ($row['display_name'] ?? ''));
-        $character = trim((string) ($row['character_name'] ?? ''));
         $callsign = trim((string) ($row['callsign'] ?? ''));
-        $name = $character !== ''
-            ? $character
-            : ($callsign !== '' ? $callsign : ($display !== '' ? $display : 'Opérateur'));
+        // Règle unique d'affichage (App\Support\MemberIdentity) : prénom + nom au format de la fiche, puis indicatif,
+        // puis nom du compte, puis « Membre ». L'ancien champ « nom du personnage » n'est plus utilisé.
+        $identity = \App\Support\MemberIdentity::display([
+            'first_name' => (string) ($row['first_name'] ?? ''),
+            'last_name' => (string) ($row['last_name'] ?? ''),
+            'display_name' => $display,
+            'callsign' => $callsign,
+            'trigram' => (string) ($row['trigram'] ?? ''),
+            'anonymized' => !empty($row['anonymized']),
+        ], 'card', null, false);
+        $name = $identity['primary'];
         $grade = trim((string) ($row['grade_short'] ?? $row['grade_long'] ?? ''));
         $unit = trim((string) ($row['unit_name'] ?? $row['unit_code'] ?? ''));
         $function = trim((string) ($row['job_role_display'] ?? $row['role_name'] ?? ''));
@@ -1133,8 +1261,7 @@ final class JnetDashboardService
 
         $metaBits = array_values(array_filter([
             $grade !== '' ? $grade : null,
-            ($callsign !== '' && strcasecmp($callsign, $name) !== 0) ? $callsign : null,
-            ($display !== '' && strcasecmp($display, $name) !== 0 && strcasecmp($display, $callsign) !== 0) ? $display : null,
+            $identity['secondary'] !== '' ? $identity['secondary'] : null,
         ]));
 
         return [
@@ -1144,7 +1271,11 @@ final class JnetDashboardService
             'callsign' => $callsign,
             'grade' => $grade,
             'unit' => $unit,
+            'unit_id' => (int) ($row['unit_id'] ?? 0),
+            'grade_rank' => (int) ($row['grade_sort_order'] ?? 999),
             'function' => $function,
+            'specialties' => empty($row['anonymized']) && empty($row['assignment_redacted'])
+                ? \App\Support\MilitarySpecialtyLabels::summary((array) ($row['specialties'] ?? [])) : '',
             'role' => (string) ($row['role_name'] ?? ''),
             'status' => (string) ($row['status'] ?? 'active'),
             'duty' => $duty,
@@ -1248,6 +1379,12 @@ final class JnetDashboardService
             $rows = $this->qualifications->listForUser($userId);
         } catch (\Throwable) {
             return [];
+        }
+        // Carte de l'annuaire, vue par les autres membres : sans les qualifications masquées du profil.
+        try {
+            $rows = (new \App\Services\Personnel\QualificationDisplayService())
+                ->visibleOn($rows, \App\Services\Personnel\QualificationDisplayService::PROFILE);
+        } catch (\Throwable) {
         }
         $out = [];
         foreach ($rows as $row) {
@@ -1358,6 +1495,104 @@ final class JnetDashboardService
             'tres_faible' => 15,
             default => null,
         };
+    }
+
+    /**
+     * Renseignements récents pour l'espace commun : événements et fiches terrain SSE, du plus récent au plus ancien. Vide
+     * derrière la porte du renseignement (mayReadIntelligence) : rien n'est lu en base sans elle.
+     *
+     * @return list<array{ref: string, kind: string, title: string, detail: string, by: string, at: string, href: string}>
+     */
+    public function intelItems(int $tenantId, int $limit = 40): array
+    {
+        if (!$this->mayReadIntelligence()) {
+            return [];
+        }
+        $limit = max(1, min(80, $limit));
+        $items = [];
+        try {
+            foreach ($this->intelEvents->listForTenant($tenantId, ['limit' => $limit]) as $ev) {
+                $items[] = $this->intelEventItem($ev);
+            }
+        } catch (\Throwable) {
+        }
+        try {
+            foreach ($this->fieldNotes->listForTenant($tenantId, ['limit' => $limit]) as $note) {
+                $items[] = $this->intelNoteItem($note);
+            }
+        } catch (\Throwable) {
+        }
+        usort($items, static fn (array $a, array $b): int => (strtotime($b['at']) ?: 0) <=> (strtotime($a['at']) ?: 0));
+
+        return array_slice($items, 0, $limit);
+    }
+
+    /**
+     * Un renseignement par sa référence (« ev-3 » événement, « fn-8 » fiche terrain), derrière la même porte. Null s'il est
+     * inconnu ou si le lecteur n'a pas accès au renseignement : les deux cas sont indiscernables.
+     *
+     * @return array{ref: string, kind: string, title: string, detail: string, by: string, at: string, href: string}|null
+     */
+    public function findIntelItem(int $tenantId, string $ref): ?array
+    {
+        if (!$this->mayReadIntelligence() || preg_match('/^(ev|fn)-([1-9]\d{0,9})$/', $ref, $m) !== 1) {
+            return null;
+        }
+        try {
+            $row = $m[1] === 'ev'
+                ? $this->intelEvents->findById($tenantId, (int) $m[2])
+                : $this->fieldNotes->findForTenant($tenantId, (int) $m[2]);
+        } catch (\Throwable) {
+            return null;
+        }
+        if (!is_array($row)) {
+            return null;
+        }
+
+        return $m[1] === 'ev' ? $this->intelEventItem($row) : $this->intelNoteItem($row);
+    }
+
+    /**
+     * @param array<string, mixed> $ev
+     * @return array{ref: string, kind: string, title: string, detail: string, by: string, at: string, href: string}
+     */
+    private function intelEventItem(array $ev): array
+    {
+        $href = url('atak/sse');
+        if ((int) ($ev['interest_case_id'] ?? 0) > 0) {
+            $href = url('atak/sse/interet/' . (int) $ev['interest_case_id']);
+        }
+        $title = trim((string) ($ev['event_type_label'] ?? $ev['event_type'] ?? ''));
+
+        return [
+            'ref' => 'ev-' . (int) ($ev['id'] ?? 0),
+            'kind' => 'Événement',
+            'title' => $title !== '' ? $title : 'Événement',
+            'detail' => trim((string) ($ev['summary'] ?? '')),
+            'by' => trim(implode(' · ', array_filter([trim((string) ($ev['unit_label'] ?? '')), trim((string) ($ev['author_label'] ?? ''))]))),
+            'at' => (string) ($ev['event_time'] ?? $ev['created_at'] ?? ''),
+            'href' => $href,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $note
+     * @return array{ref: string, kind: string, title: string, detail: string, by: string, at: string, href: string}
+     */
+    private function intelNoteItem(array $note): array
+    {
+        $id = (int) ($note['id'] ?? 0);
+        $title = trim((string) ($note['title'] ?? $note['note_kind_label'] ?? ''));
+
+        return [
+            'ref' => 'fn-' . $id,
+            'kind' => 'Fiche terrain',
+            'title' => $title !== '' ? $title : 'Fiche terrain',
+            'detail' => trim((string) ($note['place_label'] ?? '')),
+            'by' => '',
+            'at' => (string) ($note['observed_at'] ?? $note['created_at'] ?? ''),
+            'href' => $id > 0 ? url('atak/sse/fiches/' . $id) : url('atak/sse/fiches'),
+        ];
     }
 
     private function formatWhen(string $raw): string

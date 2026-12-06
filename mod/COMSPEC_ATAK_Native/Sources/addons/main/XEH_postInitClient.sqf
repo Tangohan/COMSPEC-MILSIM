@@ -98,8 +98,22 @@ addMissionEventHandler ["MarkerCreated", {
     if (isNull _owner) exitWith {};
     private _meta = missionNamespace getVariable "COMSPEC_ATAK_MarkerMeta";
     if (isNil "_meta") then { _meta = createHashMap; missionNamespace setVariable ["COMSPEC_ATAK_MarkerMeta", _meta]; };
-    if ((count _meta) > 600) then { { if ((markerShape _x) isEqualTo "") then { _meta deleteAt _x; }; } forEach (keys _meta); };
-    _meta set [_m, [(([dayTime, "HH:MM:SS"] call BIS_fnc_timeToString) splitString ":") joinString "", [_owner] call comspec_atak_native_fnc_unitCallsign]];
+    // Table pleine : marqueurs disparus retirés, au plus une passe toutes les 5 s (avant : toutes les clés relues à
+    // chaque création dès 600 marqueurs vivants, en pleine rafale de tracés ou de collage Zeus).
+    if ((count _meta) > 600 && {diag_tickTime >= (missionNamespace getVariable ["COMSPEC_ATAK_MarkerMetaPurgeAt", 0])}) then {
+        missionNamespace setVariable ["COMSPEC_ATAK_MarkerMetaPurgeAt", diag_tickTime + 5];
+        private _pt = diag_tickTime;
+        { if ((markerShape _x) isEqualTo "") then { _meta deleteAt _x; }; } forEach (keys _meta);
+        ["marqueurs : purge des cartouches", _pt, 8] call comspec_atak_native_fnc_perfAcc;
+    };
+    // Heure HHMMSS : la même pour tous les marqueurs créés dans la seconde (un collage en pose des dizaines).
+    private _sec = floor (dayTime * 3600);
+    (missionNamespace getVariable ["COMSPEC_ATAK_MarkerMetaClock", [-1, ""]]) params ["_secAt", "_hhmmss"];
+    if (_secAt isNotEqualTo _sec) then {
+        _hhmmss = (([dayTime, "HH:MM:SS"] call BIS_fnc_timeToString) splitString ":") joinString "";
+        missionNamespace setVariable ["COMSPEC_ATAK_MarkerMetaClock", [_sec, _hhmmss]];
+    };
+    _meta set [_m, [_hhmmss, [_owner] call comspec_atak_native_fnc_unitCallsign]];
 }];
 addMissionEventHandler ["MarkerDeleted", { params ["_m"]; (missionNamespace getVariable ["COMSPEC_ATAK_MarkerMeta", createHashMap]) deleteAt _m; }];
 // Marqueurs « réseau ATAK uniquement » (fn_markerNet) : reçus par le réseau du téléphone, effacés partout quand on les
@@ -156,7 +170,7 @@ missionNamespace setVariable ["COMSPEC_ATAK_ActionBlock", {
 ["COMSPEC ATAK", "PhonePanic", "Bouton PANIQUE (deux appuis)", { if !([player] call comspec_atak_native_fnc_hasDevice) exitWith { false }; ["panic"] call comspec_atak_native_fnc_alertsAction; if (diag_tickTime < ((uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) getOrDefault ["panicArmedUntil", -1])) then { ["WARNING", "PANIQUE : appuyez encore pour envoyer", 5, 60] call comspec_atak_native_fnc_notify; }; true }, "", [0, [false,false,false]]] call CBA_fnc_addKeybind;
 ["COMSPEC ATAK", "GestureFinger", ["Doigt d'honneur", "Geste du bras gauche (marche aussi fusil en main). Il faut cocher le réglage d'addon « Gestes doigt d'honneur »."], { [player] call comspec_atak_native_fnc_gestureFinger }, "", [0, [false, false, false]]] call CBA_fnc_addKeybind;
 ["COMSPEC ATAK", "GestureFingerAim", ["Doigt d'honneur libre (maintenir)", "Tant que la touche est maintenue : bras gauche tendu, majeur levé, qui suit le joueur visé ou le plus proche du centre de l'écran, sinon le curseur."], { ["start"] call comspec_atak_native_fnc_gestureFingerAim; true }, { ["stop"] call comspec_atak_native_fnc_gestureFingerAim; true }, [0, [false, false, false]], false] call CBA_fnc_addKeybind;
-["COMSPEC ATAK", "ZeusCentre", ["Centre Zeus", "Écran Zeus ouvert : état des ATAK, actions et outils."], { if (isNull (findDisplay 312)) exitWith { false }; ["toggle"] call comspec_atak_native_fnc_zeusCentre; true }, "", [66, [false, true, false]]] call CBA_fnc_addKeybind;
+["COMSPEC ATAK", "ZeusCentre", ["LiveConf", "Écran Zeus ouvert : état des ATAK, actions et outils."], { if (isNull (findDisplay 312)) exitWith { false }; ["toggle"] call comspec_atak_native_fnc_zeusCentre; true }, "", [66, [false, true, false]]] call CBA_fnc_addKeybind;
 ["COMSPEC ATAK", "PhoneNight", "Mode nuit du téléphone (normal / rouge / sombre)", {
     private _m = profileNamespace getVariable ["COMSPEC_ATAK_NightMode", "OFF"];
     private _n = ["OFF", "RED", "DIM"] select ((((["OFF", "RED", "DIM"] find _m) max 0) + 1) mod 3);
@@ -230,6 +244,10 @@ missionNamespace setVariable ["COMSPEC_ATAK_ActionBlock", {
 [{ ["offer"] call comspec_atak_native_fnc_setupWizard; }, [], 30] call comspec_atak_native_fnc_waitAndExec;
 // Case « RELAIS ATAK » pendant une émission ACRE2 (fn_relayTxBadge) : événements seulement, rien ne tourne hors émission.
 ["init"] call comspec_atak_native_fnc_relayTxBadge;
+// Chemin de la voix (fn_voicePath) : mêmes événements d'émission, pour l'app Wave Relay, la barre d'état et le TOC.
+["init"] call comspec_atak_native_fnc_voicePath;
+// Notification MPU à l'écran pendant l'alternat (fn_mpuHud) : événements seulement, une boucle de 0,25 s tant que quelqu'un émet.
+["init"] call comspec_atak_native_fnc_mpuHud;
 // Messages des groupes de conversation (fn_meshGroups).
 ["init"] call comspec_atak_native_fnc_meshGroups;
 // Mode de discrétion imposé par le chef (fn_meshEW).
@@ -265,21 +283,25 @@ if (!isNil "zen_custom_modules_fnc_register") then {
 // Ordres : réponses des joueurs du camp (app Tâches, qui a vu / reçu / exécute).
 ["comspec_atak_native_orderAck", { if (["hold", ["comspec_atak_native_orderAck", _this]] call comspec_atak_native_fnc_offline) exitWith {}; ["recv", _this] call comspec_atak_native_fnc_orderAck; }] call CBA_fnc_addEventHandler;
 // App JTAC : brief, appels du JTAC et réponses de l'équipage (CAS), envoyés aux seuls intéressés.
-["comspec_atak_native_cas", { if (["hold", ["comspec_atak_native_cas", _this]] call comspec_atak_native_fnc_offline) exitWith {}; ["recv", _this] call comspec_atak_native_fnc_jtacAction; }] call CBA_fnc_addEventHandler;
+["comspec_atak_native_cas", { if (!(["airLink"] call comspec_atak_native_fnc_airBrief) && {["hold", ["comspec_atak_native_cas", _this]] call comspec_atak_native_fnc_offline}) exitWith {}; ["recv", _this] call comspec_atak_native_fnc_jtacAction; }] call CBA_fnc_addEventHandler;
 // App JTAC ouverte en contrôle (ou vue équipage) : position et géométrie de l'appareil rafraîchies.
 [{ ["tick"] call comspec_atak_native_fnc_jtacAction; }, 3] call COMSPEC_ATAK_PfhSpread;
-// Briefs air (9-LINE, 5-LINE) envoyés aux pilotes et leurs accusés (WILCO, UNABLE) ; boîte Athena relevée à bord d'un aéronef.
-["comspec_atak_native_airBrief", { if (["hold", ["comspec_atak_native_airBrief", _this]] call comspec_atak_native_fnc_offline) exitWith {}; ["recv", _this] call comspec_atak_native_fnc_airBrief; }] call CBA_fnc_addEventHandler;
-[{ ["poll"] call comspec_atak_native_fnc_airBrief; }, 12] call COMSPEC_ATAK_PfhSpread;
+// Briefs air (9-LINE, 5-LINE) envoyés aux pilotes et leurs accusés (WILCO, UNABLE). À un poste d'équipage d'aéronef, le brief
+// passe par la liaison de bord (fn_airBrief "airLink") : jamais retenu faute de relais. Boîte Athena : "tick" toutes les 4 s
+// (relevé toutes les 15 s à bord, 45 s pour un pilote à pied, tout de suite au réveil du téléphone ou au retour de la liaison).
+["comspec_atak_native_airBrief", { if (!(["airLink"] call comspec_atak_native_fnc_airBrief) && {["hold", ["comspec_atak_native_airBrief", _this]] call comspec_atak_native_fnc_offline}) exitWith {}; ["recv", _this] call comspec_atak_native_fnc_airBrief; }] call CBA_fnc_addEventHandler;
+[{ ["tick"] call comspec_atak_native_fnc_airBrief; }, 4] call COMSPEC_ATAK_PfhSpread;
 // Mode pilote : proposition à l'entrée dans un aéronef, HUD discret arrêté hors de l'appareil (une lecture par seconde sinon).
 [{ ["tick"] call comspec_atak_native_fnc_pilotMode; }, 1] call COMSPEC_ATAK_PfhSpread;
 // Profil de rôle choisi : public pour les autres téléphones (FIRES court : pilotes et JTAC du camp) ; rien si aucun profil.
 [{ ["publish"] call comspec_atak_native_fnc_appSpaces; }, 30] call COMSPEC_ATAK_PfhSpread;
 private _eh = addMissionEventHandler ["ExtensionCallback", {
-    if !(missionNamespace getVariable ["COMSPEC_ATAK_Prof", false]) exitWith { _this call comspec_atak_native_fnc_extensionCallback };
+    // Toujours chronométré (fn_perfAcc) : part du mod d'une image figée, ligne « [PERF] Lent » au-delà de 8 ms. Hors
+    // profilage, une seule clé pour tous les rappels.
     private _pt = diag_tickTime;
     _this call comspec_atak_native_fnc_extensionCallback;
-    [format ["Rappel DLL natif %1", _this param [1, ""]] select [0, 60], _pt] call comspec_atak_native_fnc_perfAcc;
+    private _fn = format ["Rappel DLL natif %1", _this param [1, ""]] select [0, 60];
+    [["Rappels DLL natif", _fn] select (missionNamespace getVariable ["COMSPEC_ATAK_Prof", false]), _pt, 8, -1, _fn] call comspec_atak_native_fnc_perfAcc;
 }];
 missionNamespace setVariable ["COMSPEC_ATAK_ExtensionEH", _eh, false];
 // Dossier des captures (réglage du joueur) et nom du profil Arma transmis aux DLL : elles savent où chercher les photos.
@@ -357,6 +379,10 @@ missionNamespace setVariable ["COMSPEC_ATAK_ExtensionEH", _eh, false];
     if ((player getVariable ["COMSPEC_ATAK_IdentDb", []]) isNotEqualTo _ph) then { player setVariable ["COMSPEC_ATAK_IdentDb", _ph, true]; };
     private _icon = profileNamespace getVariable ["COMSPEC_ATAK_SelfIcon", ""];
     if ((player getVariable ["COMSPEC_ATAK_Icon", ""]) isNotEqualTo _icon) then { player setVariable ["COMSPEC_ATAK_Icon", _icon, true]; };
+    // Version du mod de CE poste, sur son unité (Centre Zeus, « Version du mod ») : diffusée seulement quand elle manque
+    // (arrivée, réapparition, unité changée). Jamais relayée par la fiche du serveur, qui pouvait garder une ancienne version.
+    private _modV = missionNamespace getVariable ["COMSPEC_ATAK_NativeVersion", ""];
+    if ((player getVariable ["COMSPEC_ATAK_ModVer", ""]) isNotEqualTo _modV) then { player setVariable ["COMSPEC_ATAK_ModVer", _modV, true]; };
     // Balise BFT : en ligne si j'ai un téléphone allumé avec du signal (diffusée seulement quand elle change).
     // Équipage d'aéronef : tablette de bord, même téléphone éteint ou cassé.
     private _on = (([player] call comspec_atak_native_fnc_aircrewTerminal) || {([player] call comspec_atak_native_fnc_hasDevice)
@@ -536,16 +562,33 @@ if (["on"] call comspec_atak_native_fnc_fireSupport) then { ["scan"] call comspe
 // proche, et un moniteur COMSPEC de ces classes n'avait alors aucune action.
 ["aceInit"] call comspec_atak_native_fnc_tocScreen;
 [{ ["tick"] call comspec_atak_native_fnc_tocPost; }, 1] call COMSPEC_ATAK_PfhSpread;
+// Salle TOC : réponse du poste à une demande (téléphone du demandeur, fn_tocRoom).
+["initClient"] call comspec_atak_native_fnc_tocRoom;
+["initClient"] call comspec_atak_native_fnc_tocHall;
+// Salle TOC tenue (4.12.0) : retours des demandes, actions ACE « Poste TOC », diagnostic (fn_tocAccess).
+["initClient"] call comspec_atak_native_fnc_tocAccess;
+// Activité radio (fn_tocRadio, fn_tocRadioUi) : mon alternat signalé au poste, encadré « Qui parle ». Événements seulement.
+["initClient"] call comspec_atak_native_fnc_tocRadio;
+["initClient"] call comspec_atak_native_fnc_tocRadioUi;
+// Écrans TOC : version du mod du serveur contre celle de ce poste, une ligne au journal à la connexion (fn_tocConfig).
+["initClient"] call comspec_atak_native_fnc_tocConfig;
+// Écran ou poste PC posé : il se règle tout seul (fn_tocAuto). Le serveur le fait ; serveur plus ancien ou sans le mod : ce poste.
+["init"] call comspec_atak_native_fnc_tocAuto;
 // Configuration locale (config.json, fn_localCfg) : mes numéros publiés aux autres joueurs, aussi après une réapparition
 // ou un changement du service Athéna.
-[{ !isNull player }, { ["apply"] call comspec_atak_native_fnc_localCfg; }] call CBA_fnc_waitUntilAndExecute;
-player addEventHandler ["Respawn", { [{ ["apply"] call comspec_atak_native_fnc_localCfg; }, [], 1] call comspec_atak_native_fnc_waitAndExec; }];
+// Joueur attendu (arrivée en cours de partie : player encore nul au postInit, addEventHandler ne poserait rien).
+[{ !isNull player }, {
+    ["apply"] call comspec_atak_native_fnc_localCfg;
+    player addEventHandler ["Respawn", { [{ ["apply"] call comspec_atak_native_fnc_localCfg; }, [], 1] call comspec_atak_native_fnc_waitAndExec; }];
+}] call CBA_fnc_waitUntilAndExecute;
 ["COMSPEC_AthenaModeChanged", { [{ ["apply"] call comspec_atak_native_fnc_localCfg; }] call comspec_atak_native_fnc_nextFrame; }] call CBA_fnc_addEventHandler;
 // Téléphone visible sur le gilet (fn_vestMount), téléphone extractible en cas de capture (fn_phoneSecurity).
 // App Communauté : kit obligatoire comparé toutes les 30 s, sans coût par image (fn_tenantAction).
 [{ ["tick"] call comspec_atak_native_fnc_tenantAction; }, 30] call COMSPEC_ATAK_PfhSpread;
 // Traces civiles des HVT : alerte à la publication d'une trace (fn_hvtTrace).
 ["init"] call comspec_atak_native_fnc_hvtTrace;
+// Traçage d'un numéro : réponses du serveur et menu Zeus des téléphones d'IA (fn_traceAction).
+["init"] call comspec_atak_native_fnc_traceAction;
 // Téléphones personnels : fiches à jour, relevé sans coût par image (fn_phoneOwn).
 ["init"] call comspec_atak_native_fnc_phoneOwn;
 [{ ["tick"] call comspec_atak_native_fnc_vestMount; ["tick"] call comspec_atak_native_fnc_jpcScreen; ["tick"] call comspec_atak_native_fnc_phoneSecurity; ["tick"] call comspec_atak_native_fnc_phoneOwn; }, 2] call COMSPEC_ATAK_PfhSpread;
@@ -589,8 +632,10 @@ if (!isNil "ace_interact_menu_fnc_createAction") then {
             "_this isEqualTo _target && {[_this] call comspec_atak_native_fnc_hasDevice} && {(missionNamespace getVariable ['COMSPEC_ATAK_Battery', 100]) < 95} && {([_this] call comspec_atak_native_fnc_batteryItem) isNotEqualTo ''}"];
     };
     missionNamespace setVariable ["COMSPEC_ATAK_BatterySwapAction", _add];
-    [player] call _add;
-    player addEventHandler ["Respawn", { params ["_u"]; [_u] call (missionNamespace getVariable ["COMSPEC_ATAK_BatterySwapAction", {}]); }];
+    [{ !isNull player }, {
+        [player] call (missionNamespace getVariable ["COMSPEC_ATAK_BatterySwapAction", {}]);
+        player addEventHandler ["Respawn", { params ["_u"]; [_u] call (missionNamespace getVariable ["COMSPEC_ATAK_BatterySwapAction", {}]); }];
+    }] call CBA_fnc_waitUntilAndExecute;
 };
 
 // Mission de tir reçue (servant d'une pièce) : notification, vibration, cible sur la carte du téléphone.
@@ -653,9 +698,11 @@ addMissionEventHandler ["Ended", { ["MusicStop"] call comspec_atak_native_fnc_ex
 
 // Liaison montante publiée (débit, perte, relais) : les autres téléphones en déduisent la qualité de mon Live cam.
 [{ ["publish"] call comspec_atak_native_fnc_feedLink; }, 10] call COMSPEC_ATAK_PfhSpread;
+// Mode de liaison (fn_linkMode) : un relais supprimé depuis l'interface Zeus est signalé au serveur, qui ne le compte plus.
+[{ ["curatorHook"] call comspec_atak_native_fnc_linkMode; }, 5] call COMSPEC_ATAK_PfhSpread;
 
 // Détecteur de drones : balayage automatique en fond (réglage de l'app).
-[{ if (profileNamespace getVariable ["COMSPEC_ATAK_DroneAuto", false]) then { ["auto"] call comspec_atak_native_fnc_droneDetectScan; }; }, 5] call COMSPEC_ATAK_PfhSpread;
+[{ if (profileNamespace getVariable ["COMSPEC_ATAK_DroneAuto", false]) then { private _perfT = diag_tickTime; ["auto"] call comspec_atak_native_fnc_droneDetectScan; ["drones : détection auto", _perfT] call comspec_atak_native_fnc_perfAcc; }; }, 5] call COMSPEC_ATAK_PfhSpread;
 // Drones pilotés au téléphone : une seule main sur le drone (COMSPEC_DroneLock, fn_droneAction).
 //   "" : le téléphone pilote ; les autres joueurs ne peuvent pas connecter de terminal UAV. Le pilote (COMSPEC_DroneOwner)
 //        le peut toujours : connecter son terminal (UAV Terminal vanilla, tablette OTAN...) passe le drone en pilotage
@@ -776,12 +823,14 @@ addMissionEventHandler ["EntityKilled", {
     };
 }];
 
+// Écriture du profil à un moment calme (fn_profileSave) : suivi des tirs du joueur, échéance dans la boucle ci-dessous.
+["init"] call comspec_atak_native_fnc_profileSave;
 // Débit simulé : la file d'envoi part dès que le réseau revient, et les SMS restés chez l'opérateur arrivent.
 // Hors connexion (fn_offline) : données figées, réceptions retenues, synchro et bilan au retour, sauvegarde du profil.
 [{
     ["tick"] call comspec_atak_native_fnc_offline;
     ["flush"] call comspec_atak_native_fnc_markerNet;
-    // Échéance unique d'écriture du profil (fn_profileSave : sauvegardes périodiques regroupées).
+    // Échéance unique d'écriture du profil (fn_profileSave : toutes les écritures regroupées, à un moment calme).
     ["tick"] call comspec_atak_native_fnc_profileSave;
     private _inbox = missionNamespace getVariable ["COMSPEC_ATAK_P2pInbox", []];
     if ((count _inbox) > 0 && {[] call comspec_atak_native_fnc_p2pReachable}) then {
@@ -794,8 +843,15 @@ addMissionEventHandler ["EntityKilled", {
     private _lq = [] call comspec_atak_native_fnc_linkQuality;
     if ((_lq get "bars") isEqualTo 0 || {!(_lq getOrDefault ["tx", true])}) exitWith {};
     // Au plus 5 envois toutes les 2 s : vider toute la file d'un coup figeait le jeu au retour du réseau.
+    // Liaison faible (fn_netSend) : les gros envois restent en file, seuls les petits partent.
+    private _held = [];
+    if ((missionNamespace getVariable ["comspec_atak_native_net_degraded", true]) && {_lq get "sim"} && {(_lq get "bars") <= 1 || {(_lq get "kbps") < 96}}) then {
+        _held = _queue select { (_x param [3, 1]) >= 100 };
+        _queue = _queue select { (_x param [3, 1]) < 100 };
+    };
+    if ((count _queue) isEqualTo 0) exitWith {};
     private _batch = _queue select [0, 5];
-    missionNamespace setVariable ["COMSPEC_ATAK_NetQueue", _queue select [5]];
+    missionNamespace setVariable ["COMSPEC_ATAK_NetQueue", (_queue select [5]) + _held];
     if !(missionNamespace getVariable ["COMSPEC_ATAK_NetFlushing", false]) then { ["SUCCESS", format ["Réseau revenu : %1 envoi(s) en attente partent", count _queue], 4, 30] call comspec_atak_native_fnc_notify; };
     missionNamespace setVariable ["COMSPEC_ATAK_NetFlushing", (count _queue) > 5];
     { _x call comspec_atak_native_fnc_netSend; } forEach _batch;
@@ -836,35 +892,39 @@ if (isClass (configFile >> "CfgPatches" >> "ace_medical_engine")) then {
     }] call CBA_fnc_addEventHandler;
 } else {
     // Sans ACE : chaque point de dégâts qui augmente (Dammaged ne change pas les dégâts, contrairement à HandleDamage).
-    player addEventHandler ["Dammaged", {
-        params ["_unit", "_sel", "_dmg", "", "_hp", "", ["_proj", ""]];
-        private _prev = missionNamespace getVariable ["COMSPEC_ATAK_HitPrev", createHashMap];
-        private _k = toLower ([_hp, _sel] select (_hp isEqualTo ""));
-        private _d = _dmg - (_prev getOrDefault [_k, 0]);
-        _prev set [_k, _dmg];
-        missionNamespace setVariable ["COMSPEC_ATAK_HitPrev", _prev];
-        if (_d < 0.03 || {_k isEqualTo ""}) exitWith {};
-        private _part = switch (true) do {
-            case ((_k find "head") >= 0 || {(_k find "face") >= 0} || {(_k find "neck") >= 0}): { "head" };
-            case ((_k find "hand") >= 0 || {(_k find "arm") >= 0}): { selectRandom ["leftarm", "rightarm"] };
-            case ((_k find "leg") >= 0): { selectRandom ["leftleg", "rightleg"] };
-            default { "body" };
-        };
-        if !(_proj isEqualType "") then { _proj = ""; };
-        [_part, _d, _d, _proj] call (missionNamespace getVariable ["COMSPEC_ATAK_HitPush", {}]);
-    }];
-    player addEventHandler ["HandleHeal", { missionNamespace setVariable ["COMSPEC_ATAK_HitPrev", createHashMap]; }];
+    [{ !isNull player }, {
+        player addEventHandler ["Dammaged", {
+            params ["_unit", "_sel", "_dmg", "", "_hp", "", ["_proj", ""]];
+            private _prev = missionNamespace getVariable ["COMSPEC_ATAK_HitPrev", createHashMap];
+            private _k = toLower ([_hp, _sel] select (_hp isEqualTo ""));
+            private _d = _dmg - (_prev getOrDefault [_k, 0]);
+            _prev set [_k, _dmg];
+            missionNamespace setVariable ["COMSPEC_ATAK_HitPrev", _prev];
+            if (_d < 0.03 || {_k isEqualTo ""}) exitWith {};
+            private _part = switch (true) do {
+                case ((_k find "head") >= 0 || {(_k find "face") >= 0} || {(_k find "neck") >= 0}): { "head" };
+                case ((_k find "hand") >= 0 || {(_k find "arm") >= 0}): { selectRandom ["leftarm", "rightarm"] };
+                case ((_k find "leg") >= 0): { selectRandom ["leftleg", "rightleg"] };
+                default { "body" };
+            };
+            if !(_proj isEqualType "") then { _proj = ""; };
+            [_part, _d, _d, _proj] call (missionNamespace getVariable ["COMSPEC_ATAK_HitPush", {}]);
+        }];
+        player addEventHandler ["HandleHeal", { missionNamespace setVariable ["COMSPEC_ATAK_HitPrev", createHashMap]; }];
+    }] call CBA_fnc_waitUntilAndExecute;
 };
-player addEventHandler ["Explosion", {
-    params ["", "_d", ["_src", objNull]];
-    if (_d < 0.02 || {diag_tickTime < (missionNamespace getVariable ["COMSPEC_ATAK_BlastAt", 0])}) exitWith {};
-    missionNamespace setVariable ["COMSPEC_ATAK_BlastAt", diag_tickTime + 0.5];
-    private _dist = [-1, player distance _src] select (!isNull _src);
-    ["blast", [_d, _dist]] call comspec_atak_native_fnc_deviceImpact;
-    ["blast", _d] call comspec_atak_native_fnc_screenDirt;
-}];
-// Réapparition : téléphone neuf (charge de départ du serveur comme fn_battery, données effacées oubliées) et plus de batterie externe fixée.
-player addEventHandler ["Respawn", { missionNamespace setVariable ["COMSPEC_ATAK_Device", createHashMap]; missionNamespace setVariable ["COMSPEC_ATAK_Battery", 5 max (missionNamespace getVariable ["comspec_atak_native_battery_start", 100]) min 100]; missionNamespace setVariable ["COMSPEC_ATAK_HitPrev", createHashMap]; missionNamespace setVariable ["COMSPEC_ATAK_HandsBlood", 0]; missionNamespace setVariable ["COMSPEC_ATAK_PowerBankOn", false]; missionNamespace setVariable ["COMSPEC_ATAK_PowerBankCharge", 100]; (_this select 0) setVariable ["COMSPEC_ATAK_PowerBank", false, true]; ["resync"] call comspec_atak_native_fnc_phoneSecurity; }];
+[{ !isNull player }, {
+    player addEventHandler ["Explosion", {
+        params ["", "_d", ["_src", objNull]];
+        if (_d < 0.02 || {diag_tickTime < (missionNamespace getVariable ["COMSPEC_ATAK_BlastAt", 0])}) exitWith {};
+        missionNamespace setVariable ["COMSPEC_ATAK_BlastAt", diag_tickTime + 0.5];
+        private _dist = [-1, player distance _src] select (!isNull _src);
+        ["blast", [_d, _dist]] call comspec_atak_native_fnc_deviceImpact;
+        ["blast", _d] call comspec_atak_native_fnc_screenDirt;
+    }];
+    // Réapparition : téléphone neuf (charge de départ du serveur comme fn_battery, données effacées oubliées) et plus de batterie externe fixée.
+    player addEventHandler ["Respawn", { missionNamespace setVariable ["COMSPEC_ATAK_Device", createHashMap]; missionNamespace setVariable ["COMSPEC_ATAK_Battery", 5 max (missionNamespace getVariable ["comspec_atak_native_battery_start", 100]) min 100]; missionNamespace setVariable ["COMSPEC_ATAK_HitPrev", createHashMap]; missionNamespace setVariable ["COMSPEC_ATAK_HandsBlood", 0]; missionNamespace setVariable ["COMSPEC_ATAK_PowerBankOn", false]; missionNamespace setVariable ["COMSPEC_ATAK_PowerBankCharge", 100]; (_this select 0) setVariable ["COMSPEC_ATAK_PowerBank", false, true]; ["resync"] call comspec_atak_native_fnc_phoneSecurity; }];
+}] call CBA_fnc_waitUntilAndExecute;
 // Eau : téléphone étanche quelques dizaines de secondes ; ensuite l'eau s'infiltre (haut-parleur, batterie, extinction…),
 // détruit seulement après une longue immersion. Dans le sac, l'eau entre deux fois moins vite. L'eau lave aussi l'écran.
 [{
@@ -884,6 +944,8 @@ player addEventHandler ["Respawn", { missionNamespace setVariable ["COMSPEC_ATAK
 
 // Saleté de l'écran (fn_screenDirt, rendu fn_screenSurface) : poussière, pluie, traces de doigts, sang après un soin.
 [{ ["tick"] call comspec_atak_native_fnc_screenDirt; }, 5] call COMSPEC_ATAK_PfhSpread;
+// Bris d'écran réalistes (fn_screenDamage) : l'eau sous le verre sèche, usure lente en « réaliste ».
+[{ ["tick"] call comspec_atak_native_fnc_screenDamage; }, 10] call COMSPEC_ATAK_PfhSpread;
 ["ace_treatmentSucceded", {
     params [["_medic", objNull], ["_patient", objNull]];
     if (_medic isEqualTo player && {_patient isNotEqualTo player || {(player getVariable ["ace_medical_woundBleeding", 0]) > 0}}) then { ["treat", _patient] call comspec_atak_native_fnc_screenDirt; };
@@ -902,21 +964,7 @@ if (!isNil "ace_interact_menu_fnc_createAction") then {
         ["can"] call comspec_atak_native_fnc_screenClean
     }] call comspec_atak_native_fnc_aceAction;
     ["CAManBase", 1, ["ACE_SelfActions", "COMSPEC_ATAK_Phone", "COMSPEC_ATAK_Care"], _deep, true] call ace_interact_menu_fnc_addActionToClass;
-    // Tension et SpO2 : brassard et oxymètre posés par un soignant sur un blessé (8 s) ; l'app Médical et la liaison NFC
-    // n'affichent ces valeurs qu'après cette mesure (fn_medVitals « measure »). Pas d'action sur soi.
-    private _measure = {
-        params ["_target"];
-        private _go = { params ["_t"]; [_t, "measure"] call comspec_atak_native_fnc_medVitals;
-            ["SUCCESS", format ["Tension et SpO2 mesurées : %1", [_t, true] call comspec_atak_native_fnc_unitCallsign], 4, 30] call comspec_atak_native_fnc_notify; };
-        if (isNil "ace_common_fnc_progressBar") exitWith { [_target] call _go; };
-        [8, [_target, _go], { (_this select 0) params ["_t", "_go"]; [_t] call _go; }, {}, ("Brassard et oxymètre…" call comspec_atak_native_fnc_tr),
-            { (_this select 0) params ["_t"]; alive _t && {(player distance _t) < 3} }] call ace_common_fnc_progressBar;
-        player playActionNow "Medic";
-    };
-    private _bp = ["COMSPEC_ATAK_MeasureBp", "Mesurer tension et SpO2", "", { [_this select 0] call (_this select 2) }, {
-        alive (_this select 0) && {isNull objectParent (_this select 1)}
-    }, {}, _measure] call comspec_atak_native_fnc_aceAction;
-    ["CAManBase", 0, ["ACE_MainActions"], _bp, true] call ace_interact_menu_fnc_addActionToClass;
+    // Action ACE « Mesurer tension et SpO2 » (brassard, oxymètre) retirée en 4.2.0 à la demande : l'app Médical garde « --- » pour ces deux valeurs.
 };
 // Sang projeté sur le téléphone sorti quand un homme est tué à moins de 3,5 m (fn_screenDirt « nearby »).
 addMissionEventHandler ["EntityKilled", {
@@ -997,6 +1045,8 @@ if (!isNil "ace_interact_menu_fnc_createAction") then {
 [{ [] call comspec_atak_native_fnc_squadSync; }, 30] call COMSPEC_ATAK_PfhSpread;
 // Plan de briefing partagé vers la carte du site (auteur de la modification, sinon un autre téléphone relié).
 [{ ["tick"] call comspec_atak_native_fnc_planWeb; }, 5] call COMSPEC_ATAK_PfhSpread;
+// Salle TOC du camp vers le poste TOC web d'Athena (fn_tocWeb) : un seul joueur du camp envoie.
+[{ ["tick"] call comspec_atak_native_fnc_tocWeb; }, 3] call COMSPEC_ATAK_PfhSpread;
 // Temps d'écran et temps par rôle (envoi à Athena toutes les 5 min et en fin de mission).
 [{ ["tick"] call comspec_atak_native_fnc_screenTime; }, 5] call COMSPEC_ATAK_PfhSpread;
 // Montre Garmin : pas, fréquence cardiaque, stress, Body Battery, sommeil et activités, gardés dans le profil du joueur.
@@ -1125,6 +1175,8 @@ addMissionEventHandler ["Ended", { ["selfFlush"] call comspec_atak_native_fnc_di
 // Décisions du poste web sur les demandes logistiques (mode passerelle).
 [{ ["poll"] call comspec_atak_native_fnc_logiWeb; }, 20] call COMSPEC_ATAK_PfhSpread;
 [{ ["tick"] call comspec_atak_native_fnc_ewAction; }, 5] call COMSPEC_ATAK_PfhSpread;
+// Zones diffusées à l'entrée (fn_zoneAction "fenceTick") : réveil des plans en sommeil quand le joueur entre dans leur zone.
+[{ ["fenceTick"] call comspec_atak_native_fnc_zoneAction; }, 5] call COMSPEC_ATAK_PfhSpread;
 
 // OSINT : publication sur le fil public (tous les camps).
 ["comspec_atak_native_osintPost", {
@@ -1215,11 +1267,13 @@ addMissionEventHandler ["MarkerCreated", {
 }] call CBA_fnc_addEventHandler;
 // Déclencheur réseau (fn_exploNet) : réponses du serveur. Respawn : comme ACE vide les clackers, le joueur perd ses charges.
 ["clientInit"] call comspec_atak_native_fnc_exploNet;
-player addEventHandler ["Respawn", {
-    missionNamespace setVariable ["COMSPEC_ATAK_MyCharges", []];
-    ["cmd", ["release", []]] call comspec_atak_native_fnc_exploNet;
-    ["changed"] call comspec_atak_native_fnc_exploAction;
-}];
+[{ !isNull player }, {
+    player addEventHandler ["Respawn", {
+        missionNamespace setVariable ["COMSPEC_ATAK_MyCharges", []];
+        ["cmd", ["release", []]] call comspec_atak_native_fnc_exploNet;
+        ["changed"] call comspec_atak_native_fnc_exploAction;
+    }];
+}] call CBA_fnc_waitUntilAndExecute;
 // Signaux du poste (SMS, alerte plein écran, vibration) : Overwatch appelle ces crochets du module atak_athena,
 // absent avec le mod natif ; on les fournit seulement s'ils ne sont pas déjà définis.
 if (isNil "comspec_overwatch_atak_athena_fnc_athena_onNotify") then {
@@ -1236,10 +1290,14 @@ if (isNil "comspec_overwatch_atak_athena_fnc_athena_onNotify") then {
 // Fond PHOTO d'Athena (sans le mod @COMSPEC_ATAK_Photo) : meta demandée à la DLL une fois la liaison faite, pour que
 // PHOTO soit proposé dès la première ouverture de la carte.
 [{ ["prefetch"] call comspec_atak_native_fnc_photoMap; }, [], 15] call comspec_atak_native_fnc_waitAndExec;
-// Profil : les écritures regroupées (fn_saveProfile, une par minute au plus) sont vidées en fin de mission.
+// Fiches du portail SSE (app Fiches) : lues au démarrage de la mission, puis à l'ouverture de l'app et au bouton ACTUALISER.
+[{ ["ensure"] call comspec_atak_native_fnc_fichesAction; }, [], 50] call comspec_atak_native_fnc_waitAndExec;
+// Avis et vigilance : même lecture au démarrage, puis battement d'une minute (file d'envoi, relecture, alertes de niveau élevé).
+[{ ["ensure"] call comspec_atak_native_fnc_alertesAction; }, [], 55] call comspec_atak_native_fnc_waitAndExec;
+// Profil : ce qui attend un moment calme (fn_profileSave) est écrit en fin de mission.
 {
     // Fin de mission normale : le marqueur d'étape à risque (fn_deviceGuard) ne doit pas passer pour un plantage.
-    addMissionEventHandler [_x, { ["end"] call comspec_atak_native_fnc_deviceGuard; if ((missionNamespace getVariable ["COMSPEC_ProfileSavePending", false]) || {missionNamespace getVariable ["COMSPEC_ATAK_ProfileDirty", false]}) then { [true] call comspec_atak_native_fnc_saveProfile; }; }];
+    addMissionEventHandler [_x, { ["end"] call comspec_atak_native_fnc_deviceGuard; ["flush"] call comspec_atak_native_fnc_profileSave; }];
 } forEach ["Ended", "MPEnded"];
 // Relais des distances : fin de mission côté serveur seulement (MPEnded), sinon perdu jusqu'à 10 min de compteurs.
 addMissionEventHandler ["MPEnded", { ["selfFlush"] call comspec_atak_native_fnc_distanceServer; }];
@@ -1248,11 +1306,16 @@ addMissionEventHandler ["MPEnded", { ["selfFlush"] call comspec_atak_native_fnc_
 [{ !isNull (findDisplay 46) }, {
     (findDisplay 46) displayAddEventHandler ["Unload", {
         ["selfFlush"] call comspec_atak_native_fnc_distanceServer;
-        if (missionNamespace getVariable ["COMSPEC_ProfileSavePending", false]) then { [true] call comspec_atak_native_fnc_saveProfile; };
+        // Sauvegardes périodiques comprises (hors ligne, montre, distances) : avant, seules les écritures regroupées
+        // partaient ici, les autres attendaient qu'Arma écrive le profil en quittant le jeu.
+        ["flush"] call comspec_atak_native_fnc_profileSave;
     }];
 }] call CBA_fnc_waitUntilAndExecute;
 // Mesures pour le journal ([PERF]) : durée de l'arrivée (preInit -> première image de jeu) et images figées
-// (plus de 400 ms) avec ce qui était ouvert, pour retrouver ce qui fait ramer en jeu.
+// (150 ms et plus) avec ce qui était ouvert, pour retrouver ce qui fait ramer en jeu.
+// Profil d'une minute à la demande (fn_profiler "minute"), sans réglage : ["comspec_atak_native_profileMinute"] call
+// CBA_fnc_localEvent sur le poste à mesurer (console de debug, Zeus par CBA_fnc_targetEvent). Tout va au RPT.
+["comspec_atak_native_profileMinute", { ["minute"] call comspec_atak_native_fnc_profiler; }] call CBA_fnc_addEventHandler;
 [{ time > 0 && {!isNull (findDisplay 46)} }, {
     // Découpage : preInit -> postInit (chargement du monde et des autres mods, hors de nos mains), postInit -> première
     // image de jeu (synchro JIP, attente du joueur). Le 08/11 : 46 s au total, dont 38 s avant notre postInit.
@@ -1260,27 +1323,28 @@ addMissionEventHandler ["MPEnded", { ["selfFlush"] call comspec_atak_native_fnc_
     private _t1 = uiNamespace getVariable ["COMSPEC_ATAK_PerfPostInitAt", diag_tickTime];
     diag_log format ["[COMSPEC ATAK NATIVE][PERF] Arrivée en jeu : %1 ms depuis le preInit (preInit -> postInit %2 ms, moteur et autres mods ; postInit -> jeu %3 ms)",
         round ((diag_tickTime - _t0) * 1000), round ((_t1 - _t0) * 1000), round ((diag_tickTime - _t1) * 1000)];
-    [{
-        private _dt = diag_deltaTime;
-        // Images lentes (plus de 50 ms, moins de 20 img/s) : comptées pour le bilan des 30 s (fn_perfAcc).
-        if (_dt > 0.05) then {
-            private _sl = missionNamespace getVariable ["COMSPEC_ATAK_PerfSlow", [0, 0]];
-            missionNamespace setVariable ["COMSPEC_ATAK_PerfSlow", [(_sl select 0) + 1, (_sl select 1) max _dt]];
-        };
-        // Temps mesuré dans les boucles du mod depuis le passage précédent (fn_perfAcc, une image environ) : part de
-        // l'image figée qui nous revient ; le reste est au moteur et aux autres mods (ACRE, ACE, textures…).
-        private _mine = missionNamespace getVariable ["COMSPEC_ATAK_PerfFrame", 0];
-        missionNamespace setVariable ["COMSPEC_ATAK_PerfFrame", 0];
-        if (_dt < 0.4) exitWith {};
-        private _arsenal = !isNull (uiNamespace getVariable ["ace_arsenal_display", displayNull]) || {!isNull (uiNamespace getVariable ["BIS_fnc_arsenal_display", displayNull])};
-        // Contexte combat pour corréler freezes au tir (suppression / comportement) — mesure réelle dès qu’Arma tourne.
-        diag_log format ["[COMSPEC ATAK NATIVE][PERF] Image figée : %1 ms, dont environ %10 ms dans les boucles du mod (arsenal %2, téléphone %3, carte %4, drone %5, cibles marquées %6, page %7, combat %8, suppression %9)", round (_dt * 1000), ["non", "ouvert"] select _arsenal, ["rangé", "affiché"] select !isNull ([] call comspec_atak_native_fnc_display), ["non", "ouverte"] select visibleMap,
-            ["aucun", "appairé"] select !isNull (missionNamespace getVariable ["COMSPEC_ATAK_Drone", objNull]), count (missionNamespace getVariable ["COMSPEC_ATAK_Locks", createHashMap]),
-            (uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) getOrDefault ["activePage", ""],
-            behaviour player, round ((getSuppression player) * 100), round (_mine * 1000)];
-    }, 0] call COMSPEC_ATAK_PfhSpread;
+    // Chaque image (fn_perfAcc "frame") : images comptées (moyenne réelle et 99e centile du bilan), images lentes hors
+    // arrière-plan, « Image figée » dès 150 ms et « Saccade » avec la part mesurée du mod et le contexte (véhicule, Zeus,
+    // focus, taille de la partie). Enregistrée en direct : c'est la mesure elle-même, elle ne se chronomètre pas.
+    [{ ["frame"] call comspec_atak_native_fnc_perfAcc; }, 0] call CBA_fnc_addPerFrameHandler;
     // Bilan des boucles du téléphone (drone, marquage, carte, pages) et des images lentes, toutes les 30 s.
-    [{ ["report"] call comspec_atak_native_fnc_perfAcc; }, 30] call COMSPEC_ATAK_PfhSpread;
+    [{ ["report"] call comspec_atak_native_fnc_perfAcc; }, 30] call CBA_fnc_addPerFrameHandler;
+}] call CBA_fnc_waitUntilAndExecute;
+// Carte du joueur pour l'écran des rôles (mod COMSPEC Lobby) : son propre portrait est demandé dès la liaison prête, sans
+// attendre l'ouverture d'une page du téléphone (fn_avatarPath range la carte et le portrait dans le profil Arma).
+// Dix secondes après la liaison, la demande échouait souvent (« uplink_hold » : pas encore de téléphone, journal du 14/11)
+// et n'était jamais refaite : nouvel essai toutes les 45 s, 40 fois au plus, jusqu'à la réponse du site.
+[{ (missionNamespace getVariable ["COMSPEC_AthenaReady", false]) && {!isNull player} }, {
+    // SteamID gardé pour le bouton « Synchroniser » de l'écran des rôles (aucun moyen de le lire avant une mission).
+    profileNamespace setVariable ["COMSPEC_LOBBY_Uid", getPlayerUID player];
+    [] spawn {
+        sleep 10;
+        for "_i" from 1 to 40 do {
+            if ((getPlayerUID player) in (uiNamespace getVariable ["COMSPEC_ATAK_AvatarChecked", []])) exitWith {};
+            [player] call comspec_atak_native_fnc_avatarPath;
+            sleep 45;
+        };
+    };
 }] call CBA_fnc_waitUntilAndExecute;
 // Canaux de la messagerie : liste complète d'Athena (canaux web compris) relue dès la liaison prête, sans attendre la
 // première ouverture de Messages (qui n'affichait d'abord que les canaux par défaut, les autres 20 s plus tard).

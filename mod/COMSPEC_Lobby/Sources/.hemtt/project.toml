@@ -1,0 +1,16 @@
+# COMSPEC Lobby : écran de sélection des rôles refait (dossier de l'opérateur, portrait Athena). Aucune dépendance.
+# `hemtt check` puis `hemtt build` depuis mod/COMSPEC_Lobby/Sources ; le PBO sort dans .hemttout/build/addons.
+name = "COMSPEC Lobby"
+author = "COMSPEC"
+prefix = "comspec_lobby"
+mainprefix = "z"
+
+[version]
+major = 0
+minor = 4
+patch = 0
+git_hash = 0
+
+[files]
+include = []
+exclude = []

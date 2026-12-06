@@ -10,6 +10,9 @@ declare(strict_types=1);
  * @var array<string, mixed>|null $initialSetupBanner
  * @var int $configurationUpdateBadge
  * @var bool $discordInviteMissing
+ * @var bool $discordBotNudge
+ * @var bool $bureauHero
+ * @var int $bureauHeroViewerId
  * @var int $missingMediaCount
  * @var array<string, mixed> $orgActivityChart
  * @var list<array<string, mixed>> $orgMessagesRecent
@@ -80,6 +83,20 @@ $pilPlural = static fn (int $n, string $one, string $many): string => $n . ' ' .
 ?>
 <div class="pil" data-pilotage>
 
+    <?php require base_path('views/partials/platform_messages_cards.php'); ?>
+
+    <?php if (!empty($discordBotNudge)): ?>
+    <div class="pil-banner" role="status">
+        <?= $pilIcon('spark') ?>
+        <span class="pil-banner__text"><b>Ajoutez le bot Athena à votre serveur Discord.</b> Il accompagne votre bureau des effectifs : résumés, candidatures, événements et rappels, sans quitter Discord.</span>
+        <a class="pil-banner__cta" href="<?= $pilH(url('back-office/discord-bot')) ?>">Ajouter le bot</a>
+        <form method="post" action="<?= $pilH(url('back-office/discord-bot/rappel/fermer')) ?>" class="pil-banner__form">
+            <?= \App\Core\Csrf::field() ?>
+            <button type="submit" class="pil-banner__later">Plus tard</button>
+        </form>
+    </div>
+    <?php endif; ?>
+
     <?php if ($discordInviteMissing): ?>
     <div class="pil-banner pil-banner--warn" role="alert">
         <?= $pilIcon('warn') ?>
@@ -117,28 +134,69 @@ $pilPlural = static fn (int $n, string $one, string $many): string => $n . ' ' .
 
     <?php require base_path('views/partials/bo_atak_light_kit.php'); ?>
 
-    <header class="pil-hello">
-        <div class="pil-hello__copy">
-            <p class="pil-kicker"><?= $pilH((string) ($pilHello['date_label'] ?? '')) ?></p>
-            <h1 class="pil-hello__title" id="ath-page-title"><?= $pilH((string) ($pilHello['greeting'] ?? 'Bonjour')) ?><?= ($pilHello['name'] ?? '') !== '' ? ', ' . $pilH((string) $pilHello['name']) : '' ?>.</h1>
-            <p class="pil-hello__lead">
-                <?= $pilH((string) ($pilHello['tenant'] ?? 'Votre communauté')) ?> compte
-                <b><?= $pilH($pilPlural((int) ($pilHello['active'] ?? 0), 'membre actif', 'membres actifs')) ?></b><?php if (isset($pilHello['total']) && $pilHello['total'] !== null && (int) $pilHello['total'] > (int) ($pilHello['active'] ?? 0)): ?> sur <?= (int) $pilHello['total'] ?><?php endif; ?>.
-                <?php $pilNextIn = $pilHello['next_in'] ?? null; ?>
-                <?php if ($pilNextIn === null): ?>
-                    Aucune activité n’est programmée<?php elseif ($pilNextIn === 'en cours'): ?>
-                    <?= $pilH((string) ($pilHello['next_noun'] ?? 'La prochaine activité')) ?> est <b>en cours</b><?php else: ?>
-                    <?= $pilH((string) ($pilHello['next_noun'] ?? 'La prochaine activité')) ?> est dans <b><?= $pilH((string) $pilNextIn) ?></b><?php endif; ?><?php $pilDecN = (int) ($pilHello['decisions'] ?? 0); ?><?php if ($pilDecN > 0): ?>, et <b><?= $pilH($pilPlural($pilDecN, 'décision', 'décisions')) ?></b> <?= $pilDecN > 1 ? 'vous attendent.' : 'vous attend.' ?><?php else: ?>, et rien n’attend votre décision.<?php endif; ?>
-            </p>
+    <?php
+    // Vignettes dans la ligne du titre : les dernières personnes actives (fil « Ce qui a bougé »), sans doublon.
+    $pilFaces = [];
+    foreach ($pilFeed as $pilF) {
+        $pilFaceKey = (string) ($pilF['actor'] ?? '');
+        if ($pilFaceKey !== '' && !isset($pilFaces[$pilFaceKey]) && count($pilFaces) < 4) {
+            $pilFaces[$pilFaceKey] = (string) ($pilF['initials'] ?? '');
+        }
+    }
+    $pilFaceTones = ['', 'sky', 'amber', 'violet'];
+    $pilHelloActions = is_array($pilHello['actions'] ?? null) ? array_values($pilHello['actions']) : [];
+    $pilMainAction = $pilHelloActions[0] ?? null;
+    $pilDecN = (int) ($pilHello['decisions'] ?? 0);
+    ?>
+    <header class="bo-band bo-band--hero bo-band--emerald pil-hero">
+        <div class="bo-band__media bo-band__media--fallback" aria-hidden="true"></div>
+        <div class="bo-band__glow" aria-hidden="true"></div>
+        <div class="bo-band__veil" aria-hidden="true"></div>
+        <div class="bo-band__body">
+            <div class="bo-band__who">
+                <div class="bo-band__heading">
+                    <h1 class="bo-band__title" id="ath-page-title"><?= $pilH((string) ($pilHello['greeting'] ?? 'Bonjour')) ?><?= ($pilHello['name'] ?? '') !== '' ? ', ' . $pilH((string) $pilHello['name']) : '' ?>.</h1>
+                    <?php if ($pilFaces !== []): ?>
+                    <span class="bo-faces" role="img" aria-label="<?= $pilH('Actifs récemment : ' . implode(', ', array_keys($pilFaces))) ?>">
+                        <?php $pilFaceN = 0; foreach ($pilFaces as $pilFaceName => $pilFaceIni): ?>
+                        <span class="bo-faces__it<?= $pilFaceTones[$pilFaceN % 4] !== '' ? ' bo-faces__it--' . $pilFaceTones[$pilFaceN % 4] : '' ?>" title="<?= $pilH((string) $pilFaceName) ?>"><?= $pilH($pilFaceIni) ?></span>
+                        <?php $pilFaceN++; endforeach; ?>
+                    </span>
+                    <?php endif; ?>
+                </div>
+                <p class="bo-band__line">
+                    <?= $pilH((string) ($pilHello['tenant'] ?? 'Votre communauté')) ?> compte
+                    <b><?= $pilH($pilPlural((int) ($pilHello['active'] ?? 0), 'membre actif', 'membres actifs')) ?></b><?php if (isset($pilHello['total']) && $pilHello['total'] !== null && (int) $pilHello['total'] > (int) ($pilHello['active'] ?? 0)): ?> sur <?= (int) $pilHello['total'] ?><?php endif; ?>.
+                    <?php $pilNextIn = $pilHello['next_in'] ?? null; ?>
+                    <?php if ($pilNextIn === null): ?>
+                        Aucune activité n’est programmée<?php elseif ($pilNextIn === 'en cours'): ?>
+                        <?= $pilH((string) ($pilHello['next_noun'] ?? 'La prochaine activité')) ?> est <b>en cours</b><?php else: ?>
+                        <?= $pilH((string) ($pilHello['next_noun'] ?? 'La prochaine activité')) ?> est dans <b><?= $pilH((string) $pilNextIn) ?></b><?php endif; ?><?php if ($pilDecN > 0): ?>, et <b><?= $pilH($pilPlural($pilDecN, 'décision', 'décisions')) ?></b> <?= $pilDecN > 1 ? 'vous attendent.' : 'vous attend.' ?><?php else: ?>, et rien n’attend votre décision.<?php endif; ?>
+                </p>
+                <?php if ($pilMainAction !== null || empty($home['customize'])): ?>
+                <div class="bo-band__actions">
+                    <?php if ($pilMainAction !== null): ?>
+                    <a class="bo-band__btn bo-band__btn--solid" href="<?= $pilH((string) $pilMainAction['href']) ?>"><?= $pilH((string) $pilMainAction['label']) ?> <span class="bo-band__arrow" aria-hidden="true">→</span></a>
+                    <?php endif; ?>
+                    <?php foreach (array_slice($pilHelloActions, 1) as $pilAct): ?>
+                    <a class="bo-band__btn" href="<?= $pilH((string) $pilAct['href']) ?>"><?= $pilH((string) $pilAct['label']) ?></a>
+                    <?php endforeach; ?>
+                    <?php if (empty($home['customize'])): ?>
+                    <a class="bo-band__btn" href="<?= $pilH(url('back-office') . '?personnaliser=1#personnaliser') ?>">Personnaliser l’accueil</a>
+                    <?php endif; ?>
+                </div>
+                <?php endif; ?>
+            </div>
+            <div class="bo-band__side">
+                <?php if (($pilHello['date_label'] ?? '') !== ''): ?>
+                <p class="bo-band__meta"><span><?php $pilDate = mb_strtolower((string) $pilHello['date_label']); ?><?= $pilH(mb_strtoupper(mb_substr($pilDate, 0, 1)) . mb_substr($pilDate, 1)) ?></span> <?= $pilH((string) ($pilHello['tenant'] ?? '')) ?></p>
+                <?php endif; ?>
+                <p class="bo-figure<?= $pilDecN > 0 ? ' is-hot' : '' ?>"><strong><?= $pilDecN ?></strong><span><?= $pilDecN > 1 ? 'décisions en attente' : 'décision en attente' ?></span></p>
+            </div>
         </div>
-        <?php if (!empty($pilHello['actions'])): ?>
-        <div class="pil-hello__actions">
-            <?php foreach ($pilHello['actions'] as $pilAct): ?>
-            <a class="pil-btn<?= !empty($pilAct['accent']) ? ' pil-btn--accent' : '' ?>" href="<?= $pilH((string) $pilAct['href']) ?>"><?= $pilH((string) $pilAct['label']) ?></a>
-            <?php endforeach; ?>
-        </div>
-        <?php endif; ?>
     </header>
+
+    <?php if (!empty($bureauHero)) { require base_path('views/admin/organization/_bureau_hero.php'); } ?>
 
     <?php
     $pilChart = is_array($orgActivityChart ?? null) ? $orgActivityChart : [];
@@ -150,457 +208,19 @@ $pilPlural = static fn (int $n, string $one, string $many): string => $n . ' ' .
     $pilMessages = is_array($orgMessagesRecent ?? null) ? array_slice($orgMessagesRecent, 0, 3) : [];
     ?>
     <?php
-    // Accueil personnalisable : ordre, blocs masqués et largeur par personne (App\Services\BackOffice\Home\HomeLayout).
+    // Accueil en widgets : disposition par personne et par communauté (App\Services\BackOffice\Home\HomeLayout).
     $home = is_array($home ?? null) ? $home : [];
-    $homeItems = is_array($home['items'] ?? null) ? $home['items'] : \App\Services\BackOffice\Home\HomeLayout::defaults(\App\Services\BackOffice\Home\HomeLayout::ROLE_MANAGER);
-    $homeSheets = is_array($home['sheets'] ?? null) ? $home['sheets'] : [];
     $homeTasks = is_array($home['tasks'] ?? null) ? $home['tasks'] : [];
     $homeTaskTotal = array_sum(array_map(static fn (array $t): int => (int) $t['count'], $homeTasks));
     // Raccourcis = favoris du menu (libellés et droits déjà résolus par le menu latéral).
     $homeShortcuts = isset($athMenu) && is_array($athMenu['favorites'] ?? null) ? $athMenu['favorites'] : [];
-    $homeVisible = array_values(array_filter($homeItems, static fn (array $i): bool => empty($i['hidden'])));
+    require base_path('views/admin/organization/_home_widgets.php');
     ?>
-    <div class="home-bar">
-        <?php if (!empty($home['customize'])): ?>
-        <span class="home-bar__state">Mode personnalisation</span>
-        <?php else: ?>
-        <a class="pil-btn pil-btn--sm" href="<?= $pilH(url('back-office') . '?personnaliser=1#personnaliser') ?>">Personnaliser</a>
-        <?php endif; ?>
-    </div>
-    <?php if (!empty($home['customize'])): ?>
-        <?php require base_path('views/admin/organization/_home_customize.php'); ?>
-    <?php endif; ?>
-
-    <?php if ($homeVisible === []): ?>
-    <section class="pil-card pil-empty-home">
-        <p class="pil-empty">Tous les blocs sont masqués. <a class="pil-link" href="<?= $pilH(url('back-office') . '?personnaliser=1#personnaliser') ?>">Choisir des blocs à afficher</a></p>
-    </section>
-    <?php endif; ?>
-
-    <div class="home-grid">
-    <?php foreach ($homeVisible as $homeItem): ?>
-    <?php $homeWid = (string) $homeItem['id']; if (\App\Services\BackOffice\Home\HomeLayout::isSheet($homeWid) && !isset($homeSheets[\App\Services\BackOffice\Home\HomeLayout::sheetId($homeWid)])) { continue; } if ($homeWid === 'pipeline' && $pilPipeline === null) { continue; } if ($homeWid === 'custom' && (!isset($home['custom']) || ($home['custom']['blocks'] === [] && empty($home['custom']['can_edit'])))) { continue; } ?>
-    <div class="home-w home-w--<?= $pilH((string) $homeItem['size']) ?>" data-widget="<?= $pilH($homeWid) ?>">
-    <?php if ($homeWid === 'operation'): ?>
-        <?php if ($pilHero !== null): ?>
-        <section class="pil-op<?= !empty($pilHero['cover_url']) ? ' pil-op--cover' : '' ?>" aria-labelledby="pil-op-title">
-            <?php if (!empty($pilHero['cover_url'])): ?>
-            <div class="pil-op__bg" style="background-image:url('<?= $pilH((string) $pilHero['cover_url']) ?>')" aria-hidden="true"></div>
-            <?php endif; ?>
-            <div class="pil-op__in">
-                <p class="pil-op__kicker"><i aria-hidden="true"></i><?= $pilH((string) $pilHero['kicker']) ?><?= $pilHero['campaign'] !== '' ? ' · ' . $pilH((string) $pilHero['campaign']) : '' ?></p>
-                <h2 class="pil-op__title" id="pil-op-title"><?= $pilH((string) $pilHero['title']) ?></h2>
-                <div class="pil-op__det">
-                    <?php if ($pilHero['date_label'] !== ''): ?>
-                    <span><?= $pilIcon('cal') ?><b><?= $pilH((string) $pilHero['date_label']) ?></b> <?= $pilH((string) $pilHero['time_label']) ?></span>
-                    <?php endif; ?>
-                    <?php if ($pilHero['location'] !== ''): ?>
-                    <span><?= $pilIcon('pin') ?><b><?= $pilH((string) $pilHero['location']) ?></b></span>
-                    <?php endif; ?>
-                </div>
-                <?php if (!empty($pilHero['ongoing'])): ?>
-                <p class="pil-op__live"><i aria-hidden="true"></i>En cours</p>
-                <?php elseif (is_array($pilHero['countdown'] ?? null)): ?>
-                <div class="pil-cd" data-pil-countdown="<?= $pilH((string) $pilHero['starts_at_iso']) ?>" role="timer" aria-label="Temps restant avant le début">
-                    <div><b data-cd="d"><?= sprintf('%02d', (int) $pilHero['countdown']['days']) ?></b><small>jours</small></div>
-                    <div><b data-cd="h"><?= sprintf('%02d', (int) $pilHero['countdown']['hours']) ?></b><small>heures</small></div>
-                    <div><b data-cd="m"><?= sprintf('%02d', (int) $pilHero['countdown']['minutes']) ?></b><small>min</small></div>
-                </div>
-                <?php endif; ?>
-            </div>
-            <?php $pilR = $pilHero['rsvp']; ?>
-            <div class="pil-op__rsvp">
-                <div>
-                    <p class="pil-op__rsvp-k">Présences confirmées · <?= (int) $pilR['yes'] ?> / <?= (int) $pilR['base'] ?></p>
-                    <div class="pil-rb" role="img" aria-label="<?= (int) $pilR['yes'] ?> confirmés, <?= (int) $pilR['maybe'] ?> peut-être, <?= (int) $pilR['no'] ?> déclinés, <?= (int) $pilR['no_reply'] ?> sans réponse">
-                        <i class="pil-rb__yes" style="width:<?= $pilH((string) $pilR['pct']['yes']) ?>%"></i><i class="pil-rb__maybe" style="width:<?= $pilH((string) $pilR['pct']['maybe']) ?>%"></i><i class="pil-rb__no" style="width:<?= $pilH((string) $pilR['pct']['no']) ?>%"></i>
-                    </div>
-                    <div class="pil-rl">
-                        <span><em class="pil-rl__yes"></em><b><?= (int) $pilR['yes'] ?></b> <?= (int) $pilR['yes'] > 1 ? 'confirmés' : 'confirmé' ?></span>
-                        <span><em class="pil-rl__maybe"></em><b><?= (int) $pilR['maybe'] ?></b> peut-être</span>
-                        <span><em class="pil-rl__no"></em><b><?= (int) $pilR['no'] ?></b> <?= (int) $pilR['no'] > 1 ? 'déclinés' : 'décliné' ?></span>
-                        <span><em class="pil-rl__none"></em><b><?= (int) $pilR['no_reply'] ?></b> sans réponse</span>
-                    </div>
-                </div>
-                <?php if ($pilHero['href'] !== null): ?>
-                <div class="pil-op__acts">
-                    <a class="pil-op__b2" href="<?= $pilH((string) $pilHero['answers_href']) ?>">Voir les réponses</a>
-                    <a class="pil-op__b1" href="<?= $pilH((string) $pilHero['href']) ?>">Ouvrir la fiche</a>
-                </div>
-                <?php endif; ?>
-            </div>
-        </section>
-        <?php else: ?>
-        <section class="pil-op pil-op--empty" aria-labelledby="pil-op-title">
-            <div class="pil-op__in">
-                <p class="pil-op__kicker"><i aria-hidden="true"></i>Prochaine opération</p>
-                <h2 class="pil-op__title" id="pil-op-title">À planifier</h2>
-                <p class="pil-op__empty">Aucune activité n’est programmée. Créez le prochain créneau pour que les membres puissent répondre.</p>
-            </div>
-            <?php if (($pilLinks['events'] ?? null) !== null): ?>
-            <div class="pil-op__rsvp pil-op__rsvp--solo">
-                <div class="pil-op__acts">
-                    <a class="pil-op__b1" href="<?= $pilH((string) $pilLinks['events']) ?>">Programmer une activité</a>
-                </div>
-            </div>
-            <?php endif; ?>
-        </section>
-        <?php endif; ?>
-    <?php elseif ($homeWid === 'decisions'): ?>
-        <section class="pil-card" aria-labelledby="pil-dec-title">
-            <div class="pil-card__h">
-                <div>
-                    <p class="pil-kicker">À décider</p>
-                    <h2 class="pil-card__title" id="pil-dec-title">En attente de votre validation</h2>
-                </div>
-                <?php if ((int) $pilDecisions['total'] > 0): ?>
-                <span class="pil-count" aria-label="<?= (int) $pilDecisions['total'] ?> en attente"><?= (int) $pilDecisions['total'] ?></span>
-                <?php endif; ?>
-            </div>
-            <?php if ($pilDecisions['items'] === []): ?>
-            <div class="pil-done">
-                <?= $pilIcon('check', 'pil-i pil-done__i') ?>
-                <b>Tout est à jour</b>
-                <span>Plus rien n’attend votre validation.</span>
-            </div>
-            <?php else: ?>
-            <ul class="pil-dec">
-                <?php foreach (array_slice($pilDecisions['items'], 0, 5) as $pilItem): ?>
-                <li class="pil-dec__it">
-                    <span class="pil-dec__ic pil-tone--<?= $pilH((string) $pilItem['tone']) ?>"><?= $pilIcon((string) $pilItem['icon']) ?></span>
-                    <span class="pil-dec__txt"><b><?= $pilH((string) $pilItem['title']) ?></b><small><?= $pilH((string) $pilItem['meta']) ?></small></span>
-                    <a class="pil-btn pil-btn--sm" href="<?= $pilH((string) $pilItem['href']) ?>"><?= $pilH((string) $pilItem['cta']) ?></a>
-                </li>
-                <?php endforeach; ?>
-            </ul>
-            <?php if (count($pilDecisions['items']) > 5): ?>
-            <p class="pil-more"><?= $pilH($pilPlural(count($pilDecisions['items']) - 5, 'autre point', 'autres points')) ?> dans les listes ci-dessous et dans Effectifs.</p>
-            <?php endif; ?>
-            <?php endif; ?>
-        </section>
-    <?php elseif ($homeWid === 'kpis'): ?>
-    <?php if ($pilKpiError !== ''): ?>
-    <p class="pil-banner pil-banner--warn" role="status"><?= $pilIcon('warn') ?><span class="pil-banner__text"><?= $pilH($pilKpiError) ?></span></p>
-    <?php endif; ?>
-    <div class="pil-kpis">
-        <?php foreach ($pilKpis as $pilKpi): ?>
-        <div class="pil-card pil-kpi">
-            <p class="pil-kicker"><?= $pilH((string) $pilKpi['label']) ?></p>
-            <div class="pil-kpi__v">
-                <b><?= $pilH((string) $pilKpi['value']) ?></b>
-                <?php if ((string) $pilKpi['unit'] !== ''): ?><span><?= $pilH((string) $pilKpi['unit']) ?></span><?php endif; ?>
-                <?php if (is_array($pilKpi['badge'] ?? null)): ?><span class="pil-dl pil-dl--<?= $pilH((string) $pilKpi['badge']['tone']) ?>"><?= $pilH((string) $pilKpi['badge']['text']) ?></span><?php endif; ?>
-            </div>
-            <div class="pil-kpi__f">
-                <?php if (!empty($pilKpi['note_href'])): ?>
-                <a href="<?= $pilH((string) $pilKpi['note_href']) ?>"><?= $pilH((string) $pilKpi['note']) ?></a>
-                <?php else: ?>
-                <small><?= $pilH((string) $pilKpi['note']) ?></small>
-                <?php endif; ?>
-                <?= $pilSpark(is_array($pilKpi['spark'] ?? null) ? $pilKpi['spark'] : null, (string) $pilKpi['spark_tone']) ?>
-            </div>
-        </div>
-        <?php endforeach; ?>
-    </div>
-    <?php elseif ($homeWid === 'participation'): ?>
-        <section class="pil-card" aria-labelledby="pil-part-title">
-            <div class="pil-card__h">
-                <div>
-                    <p class="pil-kicker">Participation</p>
-                    <h2 class="pil-card__title" id="pil-part-title">Présents par activité<?= count($pilPart['bars']) > 1 ? ' · ' . count($pilPart['bars']) . ' dernières' : (count($pilPart['bars']) === 1 ? ' · dernière' : '') ?></h2>
-                </div>
-                <div class="pil-lg" aria-hidden="true">
-                    <span><em class="pil-lg__present"></em>Présents</span>
-                    <span><em class="pil-lg__reg"></em>Inscrits</span>
-                </div>
-            </div>
-            <?php if ($pilPart['bars'] === []): ?>
-            <p class="pil-empty">Aucune activité terminée pour l’instant. Le graphique se remplira après les premiers créneaux pointés.</p>
-            <?php else: ?>
-            <div class="pil-chart" style="--pil-cols:<?= count($pilPart['bars']) ?>" role="list" aria-label="Inscrits et présents des dernières activités">
-                <?php foreach ($pilPart['gridlines'] as $pilGl): ?>
-                <div class="pil-chart__gl" style="bottom:<?= round((int) $pilGl / max(1, (int) $pilPart['scale']) * 100, 2) ?>%" aria-hidden="true"><span><?= (int) $pilGl ?></span></div>
-                <?php endforeach; ?>
-                <?php foreach ($pilPart['bars'] as $pilBar): ?>
-                <?php $pilTip = $pilBar['title'] . ($pilBar['date'] !== '' ? ' (' . $pilBar['date'] . ')' : '') . ' · ' . $pilBar['present'] . ' présent' . ($pilBar['present'] > 1 ? 's' : '') . ' sur ' . $pilBar['registered'] . ' inscrit' . ($pilBar['registered'] > 1 ? 's' : ''); ?>
-                <div class="pil-col" role="listitem" tabindex="0" aria-label="<?= $pilH($pilTip) ?>">
-                    <div class="pil-col__bar" style="height:<?= $pilH((string) $pilBar['outer_pct']) ?>%"><i style="height:<?= $pilH((string) $pilBar['inner_pct']) ?>%"></i></div>
-                    <span class="pil-col__tip" aria-hidden="true"><?= $pilH($pilTip) ?></span>
-                </div>
-                <?php endforeach; ?>
-            </div>
-            <div class="pil-xl" style="--pil-cols:<?= count($pilPart['bars']) ?>" aria-hidden="true">
-                <?php foreach ($pilPart['bars'] as $pilBar): ?>
-                <span title="<?= $pilH((string) $pilBar['title']) ?>"><?= $pilH((string) $pilBar['short']) ?></span>
-                <?php endforeach; ?>
-            </div>
-            <?php if (empty($pilPart['has_checkins'])): ?>
-            <p class="pil-note">Aucun pointage enregistré sur ces activités : seuls les inscrits apparaissent.</p>
-            <?php endif; ?>
-            <?php endif; ?>
-        </section>
-    <?php elseif ($homeWid === 'units'): ?>
-        <section class="pil-card" aria-labelledby="pil-units-title">
-            <div class="pil-card__h">
-                <div>
-                    <p class="pil-kicker">Disponibilité</p>
-                    <h2 class="pil-card__title" id="pil-units-title">État des unités</h2>
-                </div>
-                <?php if (($pilLinks['readiness'] ?? null) !== null): ?>
-                <a class="pil-link" href="<?= $pilH((string) $pilLinks['readiness']) ?>">Détail par unité</a>
-                <?php endif; ?>
-            </div>
-            <?php if ($pilUnits === []): ?>
-            <p class="pil-empty">Aucune unité avec des postes ou des membres pour l’instant. Construisez l’organigramme pour suivre ici le taux de disponibilité.</p>
-            <?php else: ?>
-            <ul class="pil-units">
-                <?php foreach ($pilUnits as $pilUnit): ?>
-                <li class="pil-u pil-u--<?= $pilH((string) $pilUnit['tone']) ?>">
-                    <span class="pil-u__sw" aria-hidden="true"></span>
-                    <div class="pil-u__body">
-                        <p class="pil-u__name"><b><?= $pilH((string) $pilUnit['name']) ?></b><small><?= $pilH((string) $pilUnit['posts']) ?></small></p>
-                        <div class="pil-u__tr" aria-hidden="true"><i style="width:<?= (int) $pilUnit['score'] ?>%"></i></div>
-                    </div>
-                    <span class="pil-u__pc"><?= (int) $pilUnit['score'] ?> %</span>
-                </li>
-                <?php endforeach; ?>
-            </ul>
-            <p class="pil-note">Score : postes pourvus, qualifications à jour et activité récente.</p>
-            <?php endif; ?>
-        </section>
-    <?php elseif ($homeWid === 'pipeline'): ?>
-        <section class="pil-card" aria-labelledby="pil-rec-title">
-            <div class="pil-card__h">
-                <div>
-                    <p class="pil-kicker">Recrutement</p>
-                    <h2 class="pil-card__title" id="pil-rec-title">Parcours des recrues</h2>
-                </div>
-                <a class="pil-link" href="<?= $pilH((string) $pilLinks['recruitments']) ?>">Tout voir</a>
-            </div>
-            <div class="pil-pipe">
-                <?php foreach ($pilPipeline['tiles'] as $pilTile): ?>
-                <div class="<?= !empty($pilTile['hot']) ? 'is-hot' : '' ?>"><b><?= (int) $pilTile['n'] ?></b><small><?= $pilH((string) $pilTile['label']) ?></small></div>
-                <?php endforeach; ?>
-            </div>
-            <?php if ($pilPipeline['people'] === []): ?>
-            <p class="pil-empty">Aucune candidature en cours.</p>
-            <?php else: ?>
-            <ul class="pil-ppl">
-                <?php foreach ($pilPipeline['people'] as $pilP): ?>
-                <li>
-                    <a class="pil-ppl__p" href="<?= $pilH((string) $pilP['href']) ?>">
-                        <span class="pil-av"><?= $pilH((string) $pilP['initials']) ?></span>
-                        <span class="pil-ppl__txt"><b><?= $pilH((string) $pilP['name']) ?></b><small><?= $pilH((string) $pilP['meta']) ?></small></span>
-                        <span class="pil-tag pil-tone--<?= $pilH((string) $pilP['tone']) ?>"><?= $pilH((string) $pilP['tag']) ?></span>
-                    </a>
-                </li>
-                <?php endforeach; ?>
-            </ul>
-            <?php endif; ?>
-        </section>
-    <?php elseif ($homeWid === 'agenda'): ?>
-        <section class="pil-card" aria-labelledby="pil-ag-title">
-            <div class="pil-card__h">
-                <div>
-                    <p class="pil-kicker">Agenda</p>
-                    <h2 class="pil-card__title" id="pil-ag-title"><?= $pilH((string) $pilAgenda['title']) ?></h2>
-                </div>
-                <?php if (($pilLinks['events'] ?? null) !== null): ?>
-                <a class="pil-link" href="<?= $pilH((string) $pilLinks['events']) ?>">Calendrier</a>
-                <?php endif; ?>
-            </div>
-            <?php if ($pilAgenda['items'] === []): ?>
-            <p class="pil-empty">Rien n’est prévu pour le moment.</p>
-            <?php else: ?>
-            <ul class="pil-ag">
-                <?php foreach ($pilAgenda['items'] as $pilEv): ?>
-                <li class="pil-ev">
-                    <span class="pil-ev__dt<?= !empty($pilEv['highlight']) ? ' is-op' : '' ?>"><small><?= $pilH((string) $pilEv['day']) ?></small><b><?= $pilH((string) $pilEv['num']) ?></b></span>
-                    <span class="pil-ev__txt">
-                        <?php if (!empty($pilEv['href'])): ?>
-                        <a href="<?= $pilH((string) $pilEv['href']) ?>"><b><?= $pilH((string) $pilEv['title']) ?></b></a>
-                        <?php else: ?>
-                        <b><?= $pilH((string) $pilEv['title']) ?></b>
-                        <?php endif; ?>
-                        <small><?= $pilH((string) $pilEv['meta']) ?></small>
-                    </span>
-                </li>
-                <?php endforeach; ?>
-            </ul>
-            <?php endif; ?>
-        </section>
-    <?php elseif ($homeWid === 'feed'): ?>
-        <section class="pil-card" aria-labelledby="pil-feed-title">
-            <div class="pil-card__h">
-                <div>
-                    <p class="pil-kicker">Communauté</p>
-                    <h2 class="pil-card__title" id="pil-feed-title">Ce qui a bougé</h2>
-                </div>
-                <?php if (($pilLinks['journal'] ?? null) !== null): ?>
-                <a class="pil-link" href="<?= $pilH((string) $pilLinks['journal']) ?>">Journal</a>
-                <?php endif; ?>
-            </div>
-            <?php if ($pilFeed === []): ?>
-            <p class="pil-empty">Aucune action récente dans la communauté.</p>
-            <?php else: ?>
-            <ul class="pil-feed">
-                <?php foreach ($pilFeed as $pilF): ?>
-                <li class="pil-fi">
-                    <span class="pil-av pil-av--<?= $pilH((string) $pilF['tone']) ?>"><?= $pilH((string) $pilF['initials']) ?></span>
-                    <p><b><?= $pilH((string) $pilF['actor']) ?></b> · <?= $pilH((string) $pilF['action']) ?><?php if ((string) $pilF['target'] !== ''): ?> <b><?= $pilH((string) $pilF['target']) ?></b><?php endif; ?><?php if ((string) $pilF['when'] !== ''): ?><small><?= $pilH((string) $pilF['when']) ?></small><?php endif; ?></p>
-                </li>
-                <?php endforeach; ?>
-            </ul>
-            <?php endif; ?>
-        </section>
-    <?php elseif ($homeWid === 'usage'): ?>
-        <section class="pil-card" aria-labelledby="pil-use-title">
-            <div class="pil-card__h">
-                <div>
-                    <p class="pil-kicker">Usage · <?= $pilPeriod ?> derniers jours</p>
-                    <h2 class="pil-card__title" id="pil-use-title">Connexions au site et téléphones ATAK</h2>
-                </div>
-                <div class="pil-lg" aria-hidden="true">
-                    <span><em class="pil-lg__portal"></em>Site</span>
-                    <span><em class="pil-lg__atak"></em>ATAK</span>
-                </div>
-            </div>
-            <?php if ($pilDays === []): ?>
-            <p class="pil-empty">Aucune donnée d’usage sur la période.</p>
-            <?php else: ?>
-            <div class="pil-usage" style="--pil-cols:<?= count($pilDays) ?>" role="img" aria-label="Connexions au site et téléphones ATAK actifs sur <?= $pilPeriod ?> jours">
-                <?php foreach ($pilDays as $pilI => $pilDay): ?>
-                <?php $pilPv = (int) ($pilPortal[$pilI] ?? 0); $pilAv = (int) ($pilAtak[$pilI] ?? 0); ?>
-                <div class="pil-usage__d" title="<?= $pilH('Jour ' . $pilDay . ' · site ' . $pilPv . ' · ATAK ' . $pilAv) ?>">
-                    <i class="pil-usage__p" style="height:<?= round($pilPv / $pilMax * 100, 1) ?>%"></i>
-                    <i class="pil-usage__a" style="height:<?= round($pilAv / $pilMax * 100, 1) ?>%"></i>
-                </div>
-                <?php endforeach; ?>
-            </div>
-            <div class="pil-xl pil-xl--days" style="--pil-cols:<?= count($pilDays) ?>" aria-hidden="true">
-                <?php foreach ($pilDays as $pilDay): ?><span><?= $pilH((string) $pilDay) ?></span><?php endforeach; ?>
-            </div>
-            <?php endif; ?>
-        </section>
-    <?php elseif ($homeWid === 'messages'): ?>
-        <section class="pil-card" aria-labelledby="pil-msg-title">
-            <div class="pil-card__h">
-                <div>
-                    <p class="pil-kicker">Messagerie</p>
-                    <h2 class="pil-card__title" id="pil-msg-title">Derniers messages</h2>
-                </div>
-                <a class="pil-link" href="<?= $pilH((string) ($pilLinks['messages'] ?? url('messages'))) ?>">Ouvrir</a>
-            </div>
-            <?php if ($pilMessages === []): ?>
-            <p class="pil-empty">Aucune conversation récente dans votre messagerie.</p>
-            <?php else: ?>
-            <ul class="pil-msgs">
-                <?php foreach ($pilMessages as $pilMsg): ?>
-                <?php
-                $pilSubject = trim((string) ($pilMsg['subject'] ?? ''));
-                $pilPreview = trim(preg_replace('/\s+/u', ' ', (string) ($pilMsg['last_preview'] ?? '')) ?? '');
-                if (mb_strlen($pilPreview) > 90) {
-                    $pilPreview = mb_substr($pilPreview, 0, 89) . '…';
-                }
-                $pilUpd = strtotime((string) ($pilMsg['updated_at'] ?? '')) ?: null;
-                $pilTid = (int) ($pilMsg['id'] ?? 0);
-                ?>
-                <li>
-                    <a class="pil-msg<?= !empty($pilMsg['thread_unread']) ? ' is-unread' : '' ?>" href="<?= $pilH($pilTid > 0 ? url('messages/' . $pilTid) : url('messages')) ?>">
-                        <b><?= $pilH($pilSubject !== '' ? $pilSubject : 'Conversation') ?><?php if (!empty($pilMsg['thread_unread'])): ?><span class="pil-tag pil-tone--primary">Non lu</span><?php endif; ?></b>
-                        <small><?= $pilH($pilPreview !== '' ? $pilPreview : 'Aucun aperçu') ?><?= $pilUpd !== null ? ' · ' . $pilH(\App\Support\PilotageDashboardPresenter::ago($pilUpd, time())) : '' ?></small>
-                    </a>
-                </li>
-                <?php endforeach; ?>
-            </ul>
-            <?php endif; ?>
-        </section>
-    <?php elseif ($homeWid === 'gaps'): ?>
-    <?php $pilGapTotal = (int) (is_array($orgProfileGaps ?? null) ? ($orgProfileGaps['total'] ?? 0) : 0); ?>
-    <details class="pil-gaps" id="dossiers-incomplets">
-        <summary>
-            <span><b>Dossiers à compléter</b><small><?= $pilGapTotal > 0 ? $pilH($pilPlural($pilGapTotal, 'membre actif concerné', 'membres actifs concernés')) : 'Aucun trou de dossier sur les membres actifs' ?></small></span>
-            <span class="pil-gaps__chev" aria-hidden="true"></span>
-        </summary>
-        <div class="pil-gaps__body">
-            <?php require base_path('views/partials/org_dashboard_profile_gaps.php'); ?>
-        </div>
-    </details>
-    <?php elseif ($homeWid === 'tasks'): ?>
-        <section class="pil-card" aria-labelledby="pil-task-title">
-            <div class="pil-card__h">
-                <div>
-                    <p class="pil-kicker">Tâches</p>
-                    <h2 class="pil-card__title" id="pil-task-title">En attente</h2>
-                </div>
-                <?php if ($homeTaskTotal > 0): ?>
-                <span class="pil-count" aria-label="<?= (int) $homeTaskTotal ?> en attente"><?= $pilH(\App\Services\BackOffice\Menu\BackOfficeMenuBadges::format($homeTaskTotal)) ?></span>
-                <?php endif; ?>
-            </div>
-            <?php if ($homeTasks === []): ?>
-            <div class="pil-done">
-                <?= $pilIcon('check', 'pil-i pil-done__i') ?>
-                <b>Rien en attente</b>
-                <span>Les compteurs du menu sont à zéro : candidatures, corrections, signalements, mise à niveau.</span>
-            </div>
-            <?php else: ?>
-            <ul class="home-tasks">
-                <?php foreach ($homeTasks as $homeTask): ?>
-                <li>
-                    <a href="<?= $pilH(url($homeTask['path'])) ?>" class="home-tasks__it">
-                        <span class="ath-mbadge <?= !empty($homeTask['important']) ? 'ath-mbadge--important' : 'ath-mbadge--notif' ?>"><?= $pilH(\App\Services\BackOffice\Menu\BackOfficeMenuBadges::format((int) $homeTask['count'])) ?></span>
-                        <span><?= $pilH((string) $homeTask['title']) ?></span>
-                    </a>
-                </li>
-                <?php endforeach; ?>
-            </ul>
-            <?php endif; ?>
-        </section>
-    <?php elseif ($homeWid === 'shortcuts'): ?>
-        <section class="pil-card" aria-labelledby="pil-sc-title">
-            <div class="pil-card__h">
-                <div>
-                    <p class="pil-kicker">Raccourcis</p>
-                    <h2 class="pil-card__title" id="pil-sc-title">Vos pages</h2>
-                </div>
-            </div>
-            <?php if ($homeShortcuts === []): ?>
-            <p class="pil-empty">Aucun raccourci. Survolez une page du menu de gauche et cliquez sur l’étoile : elle apparaîtra ici et en tête du menu.</p>
-            <?php else: ?>
-            <ul class="home-sc">
-                <?php foreach ($homeShortcuts as $homeSc): ?>
-                <li><a class="home-sc__it" href="<?= $pilH(url((string) $homeSc['path'])) ?>"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"></path></svg><span><?= $pilH((string) $homeSc['label']) ?></span></a></li>
-                <?php endforeach; ?>
-            </ul>
-            <?php endif; ?>
-        </section>
-    <?php elseif ($homeWid === 'custom'): ?>
-        <?php require base_path('views/admin/organization/_home_custom.php'); ?>
-    <?php elseif (\App\Services\BackOffice\Home\HomeLayout::isSheet($homeWid)): ?>
-        <?php $homeSid = \App\Services\BackOffice\Home\HomeLayout::sheetId($homeWid); ?>
-        <?php if (isset($homeSheets[$homeSid])): ?>
-        <section class="pil-card home-sheet" aria-label="<?= $pilH('Tableau ' . $homeSheets[$homeSid]['title']) ?>">
-            <?php $sheetView = $homeSheets[$homeSid]; $sheetCompact = true; require base_path('views/admin/organization/_sheet.php'); ?>
-        </section>
-        <?php endif; ?>
-    <?php endif; ?>
-    </div>
-    <?php endforeach; ?>
-    </div>
 </div>
 <script>
 (function () {
     var root = document.querySelector('[data-pilotage]');
     if (!root) { return; }
-    // Ouvre la liste des dossiers quand on y arrive par un lien.
-    function openGaps() {
-        if (location.hash === '#dossiers-incomplets') {
-            var d = document.getElementById('dossiers-incomplets');
-            if (d) { d.open = true; }
-        }
-    }
-    openGaps();
-    window.addEventListener('hashchange', openGaps);
     // Bandeau de nouveautés : masqué jusqu’à ce que leur nombre change.
     root.querySelectorAll('[data-pil-dismissable]').forEach(function (el) {
         var key = 'pil-hide-' + el.getAttribute('data-pil-dismissable');
@@ -630,5 +250,6 @@ $pilPlural = static fn (int $n, string $one, string $many): string => $n . ' ' .
 </script>
 <script defer src="<?= $pilH(asset_url('assets/js/back-office-sheet.js')) ?>"></script>
 <?php if (!empty($home['customize'])): ?>
+<script defer src="<?= $pilH(asset_url('assets/js/back-office-bands.js')) ?>"></script>
 <script defer src="<?= $pilH(asset_url('assets/js/back-office-home.js')) ?>"></script>
 <?php endif; ?>

@@ -63,6 +63,22 @@ final class DiscordLinkedRoles
 
     // ---- Réglages -----------------------------------------------------------------------------------------------
 
+    /**
+     * Même service avec les identifiants d'une autre application Discord (celle du bot), pour l'échange du code d'invitation.
+     */
+    public function withApplication(string $clientId, string $clientSecret): self
+    {
+        $copy = clone $this;
+        $encrypted = SecretCipher::encrypt($clientSecret);
+        $copy->read = static fn (string $k): string => match ($k) {
+            self::SETTING_CLIENT_ID => $clientId,
+            self::SETTING_SECRET => $encrypted,
+            default => '',
+        };
+
+        return $copy;
+    }
+
     public function clientId(): string
     {
         return trim($this->setting(self::SETTING_CLIENT_ID));
@@ -140,16 +156,118 @@ final class DiscordLinkedRoles
         return url('discord/roles-lies/retour');
     }
 
-    public function authorizeUrl(string $state): string
+    /** Adresse de retour de « Continuer avec Discord » (à ajouter aux Redirects OAuth2 du portail Discord). */
+    public static function loginRedirectUri(): string
     {
-        return 'https://discord.com/oauth2/authorize?' . http_build_query([
+        return url('discord/connexion/retour');
+    }
+
+    public function authorizeUrl(string $state, ?string $redirectUri = null, ?string $scopes = null, ?string $codeChallenge = null): string
+    {
+        $query = [
             'client_id' => $this->clientId(),
-            'redirect_uri' => self::redirectUri(),
+            'redirect_uri' => $redirectUri ?? self::redirectUri(),
             'response_type' => 'code',
-            'scope' => self::SCOPES,
+            'scope' => $scopes ?? self::SCOPES,
             'state' => $state,
             'prompt' => 'consent',
-        ], '', '&', PHP_QUERY_RFC3986);
+        ];
+        if ($codeChallenge !== null && $codeChallenge !== '') {
+            $query['code_challenge'] = $codeChallenge;
+            $query['code_challenge_method'] = 'S256';
+        }
+
+        return 'https://discord.com/oauth2/authorize?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /** L’inscription peut également demander l’autorisation de synchroniser les rôles liés. */
+    public function loginAuthorizeUrl(string $state, string $codeChallenge, bool $register = false): string
+    {
+        return $this->authorizeUrl($state, self::loginRedirectUri(), $register ? 'identify email role_connections.write' : 'identify email', $codeChallenge);
+    }
+
+    /**
+     * Fin du parcours « Continuer avec Discord » : échange le code (PKCE) puis lit le compte Discord. Rien n'est
+     * enregistré à la connexion. Pour l’inscription, les jetons chiffrés permettent une liaison à la création.
+     *
+     * @return array{id:string, username:string, email:string, verified:bool, link?:array{discord_user_id:string,discord_username:string,access_token:string,refresh_token:string,expires_at:string}}|null
+     */
+    public function loginIdentity(string $code, string $codeVerifier, bool $register = false): ?array
+    {
+        if (!$this->configured()) {
+            return null;
+        }
+        $tokens = $this->token([
+            'grant_type' => 'authorization_code', 'code' => $code,
+            'redirect_uri' => self::loginRedirectUri(), 'code_verifier' => $codeVerifier,
+        ]);
+        if ($tokens === null) {
+            return null;
+        }
+        $me = $this->call('GET', '/users/@me', $tokens['access_token']);
+        $id = (string) ($me['id'] ?? '');
+        $valid = preg_match('/^\d{15,24}$/', $id) === 1;
+        if (!$register || !$valid) {
+            $this->request('POST', self::API . '/oauth2/token/revoke', ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query([
+                'token' => $tokens['access_token'], 'token_type_hint' => 'access_token',
+                'client_id' => $this->clientId(), 'client_secret' => $this->clientSecret(),
+            ]));
+        }
+        if (!$valid) {
+            return null;
+        }
+
+        $identity = [
+            'id' => $id,
+            'username' => mb_substr((string) ($me['global_name'] ?? '') ?: (string) ($me['username'] ?? ''), 0, 64),
+            'email' => strtolower(trim((string) ($me['email'] ?? ''))),
+            'verified' => ($me['verified'] ?? false) === true,
+        ];
+        if ($register) {
+            $identity['link'] = [
+                'discord_user_id' => $id,
+                'discord_username' => $identity['username'],
+                'access_token' => SecretCipher::encrypt($tokens['access_token']),
+                'refresh_token' => SecretCipher::encrypt($tokens['refresh_token']),
+                'expires_at' => $tokens['expires_at'],
+            ];
+        }
+
+        return $identity;
+    }
+
+    /**
+     * Fin de l'invitation du bot (scopes bot, identify, guilds) : échange le code puis lit les serveurs de la personne qui
+     * invite. Rien n'est conservé : les jetons sont rendus à Discord aussitôt.
+     *
+     * @return list<array{id:string, name:string, owner:bool, permissions:int}>|null null si Discord refuse
+     */
+    public function guildsOfInviter(string $code, string $redirectUri): ?array
+    {
+        if (!$this->configured()) {
+            return null;
+        }
+        $tokens = $this->token(['grant_type' => 'authorization_code', 'code' => $code, 'redirect_uri' => $redirectUri]);
+        if ($tokens === null) {
+            return null;
+        }
+        $guilds = $this->call('GET', '/users/@me/guilds', $tokens['access_token']);
+        $this->request('POST', self::API . '/oauth2/token/revoke', ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query([
+            'token' => $tokens['access_token'], 'token_type_hint' => 'access_token',
+            'client_id' => $this->clientId(), 'client_secret' => $this->clientSecret(),
+        ]));
+        if ($guilds === null) {
+            return null;
+        }
+        $out = [];
+        foreach ($guilds as $g) {
+            if (is_array($g) && preg_match('/^\d{15,24}$/', (string) ($g['id'] ?? '')) === 1) {
+                $out[] = ['id' => (string) $g['id'], 'name' => mb_substr((string) ($g['name'] ?? ''), 0, 100),
+                    'owner' => ($g['owner'] ?? false) === true, 'permissions' => (int) ($g['permissions'] ?? 0)];
+            }
+        }
+
+        return $out;
     }
 
     // ---- Ce que Discord reçoit ----------------------------------------------------------------------------------

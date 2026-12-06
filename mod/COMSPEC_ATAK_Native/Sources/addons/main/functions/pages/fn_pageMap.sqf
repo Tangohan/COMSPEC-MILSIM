@@ -34,10 +34,10 @@ if (_dataBar) then {
 };
 
 // Boussole
-// (masquée tant que le menu Outils est ouvert : le menu prend toute la hauteur à gauche)
+// (le menu Outils est à droite, près de la barre : la boussole reste)
 private _search = uiNamespace getVariable ["COMSPEC_ATAK_MapSearch", createHashMap];
 private _searchOpen = _interactive && {_search getOrDefault ["open", false]} && {(count (_s getOrDefault ["markerEdit", createHashMap])) isEqualTo 0};
-if (((["COMSPEC_ATAK_Compass", true, "native_compass"] call comspec_atak_native_fnc_pref) select 0) && {!(_interactive && {_s getOrDefault ["mapToolsOpen", false]})} && {!_searchOpen}) then {
+if (((["COMSPEC_ATAK_Compass", true, "native_compass"] call comspec_atak_native_fnc_pref) select 0) && {!_searchOpen}) then {
     // Style choisi dans Réglages > Carte : CLASSIC (rose fixe, aiguille qui tourne, défaut), CARD (cadran
     // qui tourne, le haut reste l'avant), ARROW (aiguille seule), TAPE (bandeau de cap gradué).
     private _cStyle = profileNamespace getVariable ["COMSPEC_ATAK_CompassStyle", "CLASSIC"];
@@ -75,7 +75,7 @@ if (((["COMSPEC_ATAK_Compass", true, "native_compass"] call comspec_atak_native_
     if (_cStyle isEqualTo "TAPE") exitWith {};
     private _hd = ["COMSPEC_RscTextCenter", [_bx + _pad, _by + _pad + _ch + pixelH * 2, _cw max (_font * 3.6 * 0.7 / _ratio), _fs * 1.15]] call _mk;
     _hd ctrlSetFont "EtelkaMonospaceProBold";
-    _hd ctrlSetFontHeight (_fs * 0.9);
+    _hd ctrlSetFontHeight ((_fs * 0.9) max COMSPEC_ATAK_FontMin);
     _hd ctrlSetBackgroundColor (COMSPEC_ATAK_Th get "mapPanel");
     _hd ctrlSetTextColor (COMSPEC_ATAK_Th get "mapText");
     _ov set ["heading", _hd];
@@ -99,8 +99,11 @@ private _mts = ((profileNamespace getVariable ["COMSPEC_ATAK_MapTextScale", 1.25
 private _panFs = _fs * ([0.78, 0.7] select _mini) * _mts * (_bc get "text");
 private _panW = ((((_mw * 0.34) min (_font * 9 / _ratio)) * ([1, 0.75] select _mini)) * (_mts max 1)) min (_mw * ([0.44, 0.62] select _mini));
 private _panIn = _pad * 0.6;
-// En main, la barre d'outils occupe le bord droit : le bandeau s'arrête avant.
-private _toolCol = [0, ((((_mh - 2 * _pad) / 7) min (_font * 2.1)) / _ratio) + _pad] select _interactive;
+// En main, la barre d'outils occupe le bord droit : le bandeau s'arrête avant. Sa taille se choisit dans Réglages > Carte
+// (petite, normale, grande) : la réserve suit la barre GRANDE, sinon bandeaux et fiches passaient dessous.
+private _tbScale = profileNamespace getVariable ["COMSPEC_ATAK_MapToolbarScale", 1];
+if !(_tbScale isEqualType 0) then { _tbScale = 1; };
+private _toolCol = [0, ((((_mh - 2 * _pad) / 7) min (_font * 2.1 * (_tbScale max 1))) / _ratio) + _pad] select _interactive;
 // Largeur d'un caractère à chasse fixe (taille 1) et marges intérieures d'une case.
 private _chW = _panFs * 0.6 / _ratio;
 private _cellIn = _panIn / _ratio * 1.2;
@@ -111,7 +114,13 @@ private _stripW = 0;
 private _px0 = _bx + _pad;
 private _py0 = _by + _pad;
 private _hud = [];
+// Mini (téléphone porté petit) : bandeau compact d'une ligne, plus étroit (la case « MOI · ALT · TA1 » sur deux lignes prenait
+// près de la moitié de la largeur et recouvrait des étiquettes) ; masqué si la carte est trop étroite. Sa place est exclue
+// pour les étiquettes (fn_mapHudRects, fn_mapLbl).
+if (_mini && {_bStyle in ["NEW", "CLASSIC"]}) then { _bStyle = "COMPACT"; };
+if (_mini && {_bStyle isEqualTo "COMPACT"} && {_avail < (16 * _chW)}) then { _bStyle = "HIDDEN"; };
 _ov set ["bandStyle", _bStyle];
+_ov set ["bandMini", _mini];
 private _txtCtl = {
     params ["_x0", "_y0", "_w", "_h", "_fh"];
     private _t = ["COMSPEC_RscStructuredText", [_x0, _y0, _w, _h]] call _mk;
@@ -127,16 +136,18 @@ private _place = {
     _bg ctrlSetBackgroundColor [0.02, 0.025, 0.022, [_bc get "alpha", _defAlpha] select ((_bc get "alpha") < 0)];
     private _edge = ["COMSPEC_RscText", [_px0, _py0, pixelW * 3, _bandH]] call _mk;
     _edge ctrlSetBackgroundColor (((COMSPEC_ATAK_Th get "accent") select [0, 3]) + [0.9]);
+    private _sep = controlNull;
     if (_sepX > 0) then {
-        private _sep = ["COMSPEC_RscText", [_px0 + _sepX, _py0 + _panIn, pixelW, _bandH - _panIn * 2]] call _mk;
+        _sep = ["COMSPEC_RscText", [_px0 + _sepX, _py0 + _panIn, pixelW, _bandH - _panIn * 2]] call _mk;
         _sep ctrlSetBackgroundColor [0.55, 0.62, 0.58, 0.35];
     };
+    _ov set ["bandBox", [_bg, _edge, _sep]];
 };
 switch (_bStyle) do {
     case "HIDDEN": {};
     case "COMPACT": {
         // Une ligne : « 33T XE 1513 1736 · 94 m 317° NO · ALT 17 m · CAP 042° · B-04 ».
-        _stripW = _avail min ((([52, 40] select _mini) * _chW) + _cellIn * 2);
+        _stripW = _avail min ((([52, 26] select _mini) * _chW) + _cellIn * 2);
         _bandH = _panFs * 1.3 + _panIn;
         [0, 0.86] call _place;
         private _cur = [_px0 + pixelW * 3 + _cellIn, _py0 + _panIn / 2, _stripW - pixelW * 3 - _cellIn * 1.6, _panFs * 1.3, _panFs] call _txtCtl;
@@ -208,22 +219,92 @@ switch (_bStyle) do {
             _ov set ["me", [_cx2, _ly1, _cw2, _l1H, _panFs] call _txtCtl];
             _ov set ["me2", [_cx2, _ly2, _cw2, _l2H, _panFs * 0.9] call _txtCtl];
         };
+        // Hauteur ajustée au contenu par fn_mapOverlayUpdate (pas de fond vide sous « CURSEUR survolez la carte » ni sous
+        // une ligne 3 absente) : géométrie d'origine gardée, la pastille rétrécit vers le bord où elle est posée.
+        _ov set ["bandFit", [_bandH, _l2H * ([1, 2] select _curWrap), _l2H, _bTop, [_ov getOrDefault ["cursor", controlNull], _ov getOrDefault ["cursor2", controlNull], _ov getOrDefault ["cursorArrow", controlNull], _ov getOrDefault ["me", controlNull], _ov getOrDefault ["me2", controlNull]] apply { [_x, ctrlPosition _x] }]];
+        _ov set ["bandShrink", 0];
     };
 };
 // Hauteur prise en bas de la carte par le bandeau (boutons OUTILS / RECHERCHER, fiches et panneaux posés au-dessus).
 private _panH = [0, _bandH] select (!_bTop && {_bandH > 0});
+// Apps épinglées (4.16.0 ; trois au plus et mini-apps en 4.17.0 ; fn_mapPinnedApp, réglages du joueur, aucune par défaut) : des
+// bandeaux posés sur la même grille que celui des coordonnées (fn_mapBandGrid, fonction pure) : rangées empilées au-dessus de
+// lui (bas) ou en dessous (haut), calées sur son bord gauche, cases de même largeur et de même hauteur, jamais une case à côté
+// du bandeau (sa hauteur change avec son contenu : la case de droite ne tombait ni sur sa ligne ni sur sa hauteur). Deux
+// lignes en grand ; une ligne en petit format, ou quand la pile prendrait plus de la moitié de la carte. Les rangées du bas
+// comptent dans _panH : fiches, RECHERCHER et menu les laissent libres.
+private _pinApps = ["apps"] call comspec_atak_native_fnc_mapPinnedApp;
+// Bas de la pile quand elle est en haut de la carte : la réglette d'effectif passe dessous.
+private _pinTopEnd = 0;
+if ((count _pinApps) > 0) then {
+    private _pinTop = _bTop && {_bandH > 0};
+    // Bord droit : la barre d'outils et, en haut et en main, le bouton des calques.
+    private _pinLim = _bx + _mw - _toolCol - _pad - ([0, _pad * 2 + _fs * 1.9 / _ratio] select (_pinTop && _interactive));
+    private _pinAlpha = _bc get "alpha";
+    if (_pinAlpha < 0) then { _pinAlpha = 0.86; };
+    // Bord gauche : celui du bandeau des coordonnées ; en haut, jamais sous la rose ni le cap (la pile part de leur droite).
+    private _pinX0 = _px0;
+    private _pinKeepY = _by + _pad;
+    if (_pinTop) then {
+        {
+            private _c = _ov getOrDefault [_x, controlNull];
+            if (!isNull _c) then { (ctrlPosition _c) params ["_kx", "_ky", "_kw", "_kh"]; _pinX0 = _pinX0 max (_kx + _kw + _pad); _pinKeepY = _pinKeepY max (_ky + _kh); };
+        } forEach ["needle", "compassCard", "compassTape", "heading"];
+    };
+    private _pinArgs = [count _pinApps, _mini, _pinX0, _pinLim, [_by + _mh - _pad, _by + _pad] select _pinTop, _pinTop, _stripW, _bandH, _mh, _chW, _cellIn, _pad, _panFs, _panIn];
+    private _pinGrid = ["layout", _pinArgs] call comspec_atak_native_fnc_mapBandGrid;
+    // En haut, carte trop étroite à droite de la rose (petit format vertical) : la pile repart du bord gauche du bandeau,
+    // sous la rose et le cap.
+    if (_pinTop && {(_pinGrid select 0) isEqualTo []} && {_pinX0 > _px0}) then {
+        _pinArgs set [2, _px0];
+        // Sous le bouton des calques aussi : toute la largeur jusqu'à la barre d'outils redevient libre.
+        if (_pinKeepY >= (_by + _pad * 2 + _fs * 1.9)) then { _pinArgs set [3, _bx + _mw - _toolCol - _pad]; };
+        _pinArgs set [7, _bandH max (_pinKeepY - (_by + _pad))];
+        _pinGrid = ["layout", _pinArgs] call comspec_atak_native_fnc_mapBandGrid;
+    };
+    _pinGrid params ["_pinCells", "_pinCompact", "_pinExtent"];
+    {
+        _x params ["_pinX", "_pinY", "_pinW", "_pinH"];
+        ["build", [_ov, _mk, [_pinX, _pinY, _pinW, _pinH], [_panFs, _panIn, _cellIn, _chW, _ratio], _interactive, _pinApps select _forEachIndex, _pinAlpha, _pinCompact]] call comspec_atak_native_fnc_mapPinnedApp;
+        _hud pushBack [_pinX - _bx, _pinY - _by, _pinX + _pinW - _bx, _pinY + _pinH - _by];
+    } forEach _pinCells;
+    if ((count _pinCells) > 0) then {
+        if (_pinTop) then { _pinTopEnd = _by + _pad + _pinExtent; } else { _panH = _panH max _pinExtent; };
+    };
+};
 // Rectangles de l'interface posée sur la carte, relatifs au coin de la carte, avec sa taille : fn_mapHudRects les
 // rend aux noms des repères, des lieux et aux cartouches, qui ne passent plus dessous.
 if (_bandH > 0) then { _hud pushBack [_px0 - _bx, _py0 - _by, _px0 + _stripW - _bx, _py0 + _bandH - _by]; };
 private _hdC = _ov getOrDefault ["heading", controlNull];
 if (!isNull _hdC) then { (ctrlPosition _hdC) params ["_hx", "_hy", "_hw", "_hh"]; _hud pushBack [_hx - _bx, _hy - _by, _hx + _hw - _bx, _hy + _hh - _by]; };
 // Réglette d'effectif sous la boussole (fn_squadBar, rafraîchie une fois par seconde). Le menu OUTILS, la recherche, les outils,
-// leurs palettes et la caméra d'un équipier prennent cette place : elle s'efface.
+// leurs palettes et la caméra d'un équipier prennent cette place : elle s'efface. Réglage du joueur (ATAK · Carte,
+// comspec_atak_native_map_squadbar, absent = affichée) décoché : pas de rectangle, rien de créé ni de réservé.
 private _sqRect = [];
-if (!(_interactive && {(_s getOrDefault ["mapToolsOpen", false]) || {_searchOpen} || {(_s getOrDefault ["mapMode", "SELECT"]) isNotEqualTo "SELECT"}}) && {(_s getOrDefault ["mapCam", ""]) isEqualTo ""}) then {
+if ((missionNamespace getVariable ["comspec_atak_native_map_squadbar", true]) isNotEqualTo false && {!(_interactive && {(_s getOrDefault ["mapToolsOpen", false]) || {_searchOpen} || {(_s getOrDefault ["mapMode", "SELECT"]) isNotEqualTo "SELECT"}})} && {(_s getOrDefault ["mapCam", ""]) isEqualTo ""}) then {
     private _sqY = if (!isNull _hdC) then { (ctrlPosition _hdC) params ["", "_hy", "", "_hh"]; _hy + _hh + pixelH * 3 } else { _by + _pad + ([0, _fs * 1.6] select (!isNull (_ov getOrDefault ["compassTape", controlNull]))) };
+    // Bandeaux d'apps empilés en haut de la carte : la réglette passe sous la pile au lieu de la croiser.
+    if (_pinTopEnd > 0) then { _sqY = _sqY max (_pinTopEnd + pixelH * 3); };
     _sqRect = [_bx + _pad, _sqY, ((_mw - _toolCol - 2 * _pad) min (_mw * 0.6)) max (_font * 6 / _ratio), _fs * 1.2];
-    if ((count units group player) > 1) then { _hud pushBack [(_sqRect select 0) - _bx, _sqY - _by, (_sqRect select 0) + (_sqRect select 2) - _bx, _sqY + (_sqRect select 3) - _by]; };
+    // Place réservée aux étiquettes : les cases et le compteur seulement (mêmes mesures que fn_squadBar), pas toute la largeur.
+    private _sqN = count units group player;
+    if (_sqN > 1) then {
+        (["geom", [(_sqRect select 3) - pixelH * 6, format ["%1/%1", _sqN]]] call comspec_atak_native_fnc_squadBar) params ["", "_sqCw", "_sqGap", "_sqCntW"];
+        private _sqW = ((_sqN * (_sqCw + _sqGap)) + _sqCntW + pixelW * 6) min (_sqRect select 2);
+        _hud pushBack [(_sqRect select 0) - _bx, _sqY - _by, (_sqRect select 0) + _sqW - _bx, _sqY + (_sqRect select 3) - _by];
+    };
+};
+// Rose ou bandeau du cap, barre d'outils de droite, bouton des calques en haut à droite et RECHERCHER : les étiquettes
+// (fn_mapLbl) ne passent jamais dessous (avant, « TOUR DE CONTRÔLE » était coupé par la rose).
+{
+    private _c = _ov getOrDefault [_x, controlNull];
+    if (!isNull _c) then { (ctrlPosition _c) params ["_cx", "_cy", "_cw2", "_ch2"]; _hud pushBack [_cx - _bx, _cy - _by, _cx + _cw2 - _bx, _cy + _ch2 - _by]; };
+} forEach ["needle", "compassCard", "compassTape"];
+if (_interactive) then {
+    private _sth = _fs * 1.9;
+    _hud pushBack [_mw - _toolCol, 0, _mw, _mh];
+    _hud pushBack [_mw - _toolCol - _pad * 2 - _sth / _ratio, 0, _mw - _toolCol, _pad * 2 + _sth];
+    _hud pushBack [0, _mh - _panH - _pad * 3 - _sth, _pad * 2 + (((_sth / _ratio) + _fs * 5.8 / _ratio) min _panW), _mh - _panH - _pad];
 };
 uiNamespace setVariable ["COMSPEC_ATAK_SquadRect", _sqRect];
 uiNamespace setVariable ["COMSPEC_ATAK_SquadSig", [[], []]];
@@ -250,98 +331,16 @@ if (_interactive) then {
     _sbt ctrlAddEventHandler ["ButtonClick", { ["toggle"] call comspec_atak_native_fnc_mapSearch; }];
     _ov set ["tool_search", _sbt];
 
-    // Menu des outils carte, au-dessus du bouton
+    // Menu OUTILS : rangé par intention, décrit par la table de fn_mapToolMenu et dessiné par elle à l'ouverture (jamais par
+    // image). Ancré à gauche de la barre d'outils, sous la pastille de l'outil actif ; fermé par ✕, Échap, un second appui
+    // sur OUTILS ou un clic sur la carte hors du panneau (pas par un glisser : fn_mapMouseButtonUp).
+    _s set ["mapToolsRect", []];
     if (_s getOrDefault ["mapToolsOpen", false]) then {
-        // Outils rangés par usage ; une ligne « # » est un titre de section.
-        private _items = [
-            ["#", "", "NAVIGATION"],
-            ["ROUTE", "map_route", "GPS : itinéraire"],
-            ["WP", "app_waypoints", "Points de passage"],
-            ["SEARCH", "app_osint", "Rechercher (IMEI, numéro, balise)"],
-            ["#", "", "MESURER"],
-            ["MEASURE", "map_measure", "Mesure A-B"],
-            ["HEIGHT", "map_height", "Hauteur"],
-            ["LOS", "map_los", "Ligne de vue"],
-            ["FLAT", "map_flat", "Terrain plat"],
-            ["IPTGT", "app_jtac", "JTAC : IP » cible (cap magnétique)"],
-            ["#", "", "DESSINER"],
-            ["LINE", "map_measure", "Tracer un trait"],
-            ["DRAW", "map_labels", "Dessin libre"],
-            ["HOUSES", "map_house", "Marquer bâtiments"],
-            ["#", "", "AFFICHAGE"],
-            ["DISTANCE", "map_distance", "Distance"],
-            ["COMPASS", "map_compass", "Boussole"],
-            ["GRID", "map_grid", format ["Grille %1 chiffres", profileNamespace getVariable ["COMSPEC_ATAK_GridDigits", 6]]],
-            ["ZONES", "map_grid", "Zones tactiques"],
-            ["SIGINT", "map_los", "Goniométrie (émetteurs)"],
-            ["LABELS", "map_labels", "Indicatifs des unités"],
-            ["PHONE", "app_athena", "Sur mon téléphone (QR code)"],
-            ["CLEAR", "map_clear", "Tout effacer"]
-        ];
-        // Drone appairé et en état : ses ordres se donnent aussi depuis la carte.
-        private _drn = missionNamespace getVariable ["COMSPEC_ATAK_Drone", objNull];
-        if (!isNull _drn && {alive _drn}) then { _items insert [0, [["#", "", "DRONE"], ["DRONE", "app_drone", "Drone : ordres sur la carte"]]]; };
-        private _rh = _fs * 1.55;
-        private _mwid = _panW;
-        // Autant de lignes que la hauteur le permet, puis une seconde colonne.
-        private _bottom = _tby - _pad;
-        private _perCol = (floor ((_bottom - _by - _pad) / _rh)) max 1;
-        private _cols = ceil ((count _items) / _perCol);
-        private _rows = ceil ((count _items) / _cols);
-        private _my0 = _bottom - _rh * _rows;
-        private _bg = ["COMSPEC_RscMapPanel", [_bx + _pad, _my0 - _pad / 2, _mwid * _cols + _pad / 2 * (_cols - 1), _rh * _rows + _pad / 2]] call _mk;
-        _bg ctrlSetBackgroundColor [0.025, 0.030, 0.027, 0.97];
-        private _mode = _s getOrDefault ["mapMode", "SELECT"];
-        {
-            _x params ["_key", "_icon", "_label"];
-            private _col = floor (_forEachIndex / _rows);
-            private _y0 = _my0 + (_forEachIndex mod _rows) * _rh;
-            private _bx = _bx + _col * (_mwid + _pad / 2);
-            if (_key isEqualTo "#") then {
-                // Titre de section
-                private _h = ["COMSPEC_RscText", [_bx + _pad * 1.5, _y0 + _rh * 0.25, _mwid - _pad * 2, _rh * 0.75], _label] call _mk;
-                _h ctrlSetFont (COMSPEC_ATAK_FontSet select 1);
-                _h ctrlSetFontHeight (_fs * 0.78);
-                _h ctrlSetTextColor (COMSPEC_ATAK_Th get "mapDim");
-                private _ln = ["COMSPEC_RscText", [_bx + _pad * 1.5, _y0 + _rh - pixelH, _mwid - _pad * 2, pixelH]] call _mk;
-                _ln ctrlSetBackgroundColor (((COMSPEC_ATAK_Th get "accent") select [0, 3]) + [0.25]);
-                continue;
-            };
-            private _active = switch (_key) do {
-                case "DISTANCE": { _s getOrDefault ["mapDistance", true] };
-                case "COMPASS": { (["COMSPEC_ATAK_Compass", true, "native_compass"] call comspec_atak_native_fnc_pref) select 0 };
-                case "GRID": { (profileNamespace getVariable ["COMSPEC_ATAK_GridDigits", 6]) > 6 };
-                case "ZONES": { profileNamespace getVariable ["COMSPEC_ATAK_ZonesLayer", true] };
-                case "SIGINT": { profileNamespace getVariable ["COMSPEC_ATAK_SigintLayer", true] };
-                case "LABELS": { (["COMSPEC_ATAK_Labels", true, "native_map_labels"] call comspec_atak_native_fnc_pref) select 0 };
-                default { _mode isEqualTo _key };
-            };
-            if (_active && {_key isEqualTo _mode}) then {
-                private _hl = ["COMSPEC_RscText", [_bx + _pad, _y0, _mwid, _rh]] call _mk;
-                _hl ctrlSetBackgroundColor (((COMSPEC_ATAK_Th get "accent") select [0, 3]) + [0.16]);
-            };
-            private _ic = ["COMSPEC_RscIcon", [_bx + _pad * 1.5, _y0 + _rh * 0.15, _rh * 0.7 / _ratio, _rh * 0.7], _dir + _icon + ".paa"] call _mk;
-            _ic ctrlSetTextColor ([(COMSPEC_ATAK_Th get "mapText"), (COMSPEC_ATAK_Th get "mapOk")] select _active);
-            // Les neuf premiers outils portent leur numéro : la même touche quand la carte est ouverte (fn_mapToolMenu).
-            private _kn = (["numbered"] call comspec_atak_native_fnc_mapToolMenu) find _key;
-            if (_kn >= 0) then { _label = format ["%1  %2", _kn + 1, (_label) call comspec_atak_native_fnc_tr]; };
-            private _t = ["COMSPEC_RscText", [_bx + _pad * 2.5 + _rh * 0.7 / _ratio, _y0, _mwid - _pad * 2 - _rh * 0.7 / _ratio, _rh], _label] call _mk;
-            _t ctrlSetFontHeight _fs;
-            _t ctrlSetTextColor ([(COMSPEC_ATAK_Th get "mapText"), (COMSPEC_ATAK_Th get "mapOk")] select _active);
-            private _b = ["COMSPEC_RscButtonOverlay", [_bx + _pad, _y0, _mwid, _rh]] call _mk;
-            _b setVariable ["key", _key];
-            _b ctrlAddEventHandler ["ButtonClick", { params ["_c"]; [_c getVariable "key"] call comspec_atak_native_fnc_mapToolMenu; }];
-        } forEach _items;
+        private _mTop = _by + _pad + ([0, _fs * 1.5 + _pad] select ((_s getOrDefault ["mapMode", "SELECT"]) isNotEqualTo "SELECT"));
+        ["build", [_bx + _mw - _toolCol - _pad / 2, _mTop, _tby - _pad, _mw, _mh, _font, _fs, _ratio, _pad]] call comspec_atak_native_fnc_mapToolMenu;
     };
 
-    // Barre d'outils à droite (taille choisie dans Réglages > Carte : petite, normale, grande)
-    private _tbScale = profileNamespace getVariable ["COMSPEC_ATAK_MapToolbarScale", 1];
-    if !(_tbScale isEqualType 0) then { _tbScale = 1; };
-    private _ihMax = (_mh - 2 * _pad) / 8;
-    // Normale : comme avant. Grande : jamais plus haute que la carte ne le permet.
-    private _ih = (((_ihMax min (_font * 2.1)) * _tbScale) min _ihMax);
-    private _iw = _ih / _ratio;
-    private _tx = _bx + _mw - _iw - _pad;
+    // Barre d'outils à droite (taille choisie dans Réglages > Carte : petite, normale, grande ; _tbScale, lu plus haut).
     // Par fréquence d'usage. Indicatifs et « Sur mon téléphone » sont dans OUTILS > AFFICHAGE.
     private _tools = [
         // Deux états : un appui centre sur moi, un second (dans les 8 s) suit ma position, l'appui suivant arrête tout suivi.
@@ -382,12 +381,26 @@ if (_interactive) then {
         (uiNamespace getVariable ["COMSPEC_ATAK_MapSearch", createHashMap]) set ["open", false];
         [{ ["MAP"] call comspec_atak_native_fnc_pageRender; }] call comspec_atak_native_fnc_nextFrame;
     }];
+    // Raccourci « Sur mon téléphone » : le logo Athena de la barre donne le QR code de la carte sur le vrai téléphone
+    // (retiré de la barre par la refonte « barre d'outils par usage » ; l'outil du menu OUTILS reste).
+    if !(_l get "mini") then {
+        _tools pushBack ["phoneqr", "\z\comspec_atak_native\addons\main\data\app_athena.paa", "Sur mon téléphone : QR code de la carte", { ["PHONE"] call comspec_atak_native_fnc_mapToolMenu; }];
+    };
     // Drone appairé : bascule carte / vue drone plein écran / vue incrustée.
     if (alive (missionNamespace getVariable ["COMSPEC_ATAK_Drone", objNull])) then {
         _tools pushBack ["droneview", "app_drone", "Vue drone : carte, plein écran ou incrustée", { ["view"] call comspec_atak_native_fnc_droneAction; }];
     };
+    // Hauteur d'un bouton : la barre commence un demi-bouton sous le haut de la carte et compte 6 à 9 boutons (drone
+    // appairé : 9). Diviser par 8 la faisait dépasser en bas dès 8 boutons ; jusqu'à 7, la taille d'avant est gardée.
+    private _ihMax = (_mh - 2 * _pad) / (((count _tools) + 0.5) max 8);
+    // Normale : comme avant. Grande : jamais plus haute que la carte ne le permet.
+    private _ih = (((_ihMax min (_font * 2.1)) * _tbScale) min _ihMax);
+    private _iw = _ih / _ratio;
+    private _tx = _bx + _mw - _iw - _pad;
     private _ty0 = _by + _pad + _ih * 0.5;
     ["COMSPEC_RscMapPanel", [_tx - _pad / 2, _ty0 - _pad / 2, _iw + _pad, _ih * (count _tools) + _pad]] call _mk;
+    // Zone de la barre : un clic de la carte dessous n'agit pas sur la carte (fn_mapMouseButtonUp).
+    _s set ["mapToolbarRect", [_tx - _pad / 2, _ty0 - _pad / 2, _iw + _pad, _ih * (count _tools) + _pad]];
     {
         _x params ["_key", "_icon", "_tip", "_code"];
         // Bouton centrer / suivre : un fond posé derrière l'icône dit sans ambiguïté que la carte suit.
@@ -396,6 +409,12 @@ if (_interactive) then {
             _fbg ctrlSetBackgroundColor (COMSPEC_ATAK_Th get "mapActive");
             _fbg ctrlShow false;
             _ov set ["tool_centerBg", _fbg];
+        };
+        // État reflété : outil en cours (MARQUEUR, PING : mêmes ids que mapMode) ou menu OUTILS ouvert / outil du menu actif.
+        private _tbMode = _s getOrDefault ["mapMode", "SELECT"];
+        if ((_key isEqualTo _tbMode) || {_key isEqualTo "menu" && {(_s getOrDefault ["mapToolsOpen", false]) || {(_tbMode isNotEqualTo "SELECT") && {((["table"] call comspec_atak_native_fnc_mapToolMenu) findIf { (_x select 0) isEqualTo _tbMode }) >= 0}}}}) then {
+            private _abg = ["COMSPEC_RscText", [_tx, _ty0 + _forEachIndex * _ih, _iw, _ih * 0.92]] call _mk;
+            _abg ctrlSetBackgroundColor (COMSPEC_ATAK_Th get "mapActive");
         };
         private _b = ["COMSPEC_RscIconButton", [_tx, _ty0 + _forEachIndex * _ih, _iw, _ih * 0.92], [_dir + _icon + ".paa", _icon] select ((_icon select [0, 1]) isEqualTo "\")] call _mk;
         _b ctrlSetTooltip ((_tip) call comspec_atak_native_fnc_tr);
@@ -436,7 +455,7 @@ if (_interactive) then {
                 params ["_ns", "_var", "_def"];
                 // Réglage CBA côté joueur (noms sur la carte) : enregistré par CBA, le même que dans le menu CBA.
                 if (_ns isEqualTo "C") exitWith {
-                    [_var, !(missionNamespace getVariable [_var, _def]), false, "client"] call CBA_settings_fnc_set;
+                    [_var, !(missionNamespace getVariable [_var, _def])] call comspec_atak_native_fnc_setSetting;
                     [{ ["MAP"] call comspec_atak_native_fnc_pageRender; }] call comspec_atak_native_fnc_nextFrame;
                 };
                 private _n = [profileNamespace, missionNamespace] select (_ns isEqualTo "M");
@@ -526,8 +545,9 @@ if (_interactive) then {
             private _ho = { (_x getOrDefault ["affiliation", ""]) isEqualTo "hostile" } count _units;
             private _sitOpen = !("sit" in _folds);
             // Résumés d'en-tête courts (le volet est étroit) : alliés en bleu · contacts (en rouge s'il y en a), ou l'indicatif.
+            // Encres du thème, pas celles des calques de la carte : le volet SITUATION est une surface claire en thème jour.
             _rows pushBack ["fold", ["Situation", "Unité sélectionnée"] select ((count _sel) > 0),
-                [format ["<t color='#47b3ff'>%1</t> · <t color='%3'>%2</t>", _fr, _ho, [(COMSPEC_ATAK_Th get "hexMapDim"), (COMSPEC_ATAK_Th get "hexMapAlert")] select (_ho > 0)], _sel getOrDefault ["callsign", "CONTACT"]] select ((count _sel) > 0),
+                [format ["<t color='%4'>%1</t> · <t color='%3'>%2</t>", _fr, _ho, [(COMSPEC_ATAK_Th get "hexTextMuted"), (COMSPEC_ATAK_Th get "hexAlert")] select (_ho > 0), COMSPEC_ATAK_Th get "hexFriend"], _sel getOrDefault ["callsign", "CONTACT"]] select ((count _sel) > 0),
                 _sitOpen, "sit" call _foldCode];
             // Texte du résumé ou de la fiche : rafraîchi chaque seconde par fn_inspectorUpdate dans ce même contrôle.
             uiNamespace setVariable ["COMSPEC_ATAK_InspTextCtrl", controlNull];
@@ -541,19 +561,26 @@ if (_interactive) then {
                     ["VOIR MON GROUPE", { (uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) set ["grpTab", "MINE"]; ["GROUP"] call comspec_atak_native_fnc_navigate; }, false, true, "Ouvre l'app Groupe"]
                 ]];
             };
-            // Fond de carte : boutons sur deux rangées au-delà de trois (TOPO CLAIR SOMBRE / NUIT SATELLITE HYBRIDE, PHOTO en plus).
+            // Fond de carte (liste de fn_mapStyle, CLASSIQUE en premier) : grille fixe de deux colonnes, une rangée de
+            // hauteur fixe par paire (quatre rangées), dans le volet défilant : aucun bouton rejeté hors de la vue ni coupé,
+            // quelle que soit la taille de l'interface (avant : deux rangées de quatre, CLASSIQUE sixième). Le fond choisi
+            // est en vert ; dessous, sa description (texte qui passe à la ligne). SATELLITE sans la photo de cette carte :
+            // pas de bouton, une ligne grise dit pourquoi.
             private _style = [] call comspec_atak_native_fnc_mapStyle;
-            private _styles = [["TOPO", "TOPO"], ["CLAIR", "LIGHT"], ["SOMBRE", "DARK"], ["NUIT", "NIGHT"], ["ARDOISE", "SLATE"], ["CLASSIQUE", "SAT"], ["HYBRIDE", "HYBRID"]];
-            if ((["info"] call comspec_atak_native_fnc_photoMap) isNotEqualTo []) then { _styles pushBack ["SATELLITE", "PHOTO"]; };
+            private _bgAll = ["LIST"] call comspec_atak_native_fnc_mapStyle;
+            private _styles = _bgAll select { _x select 3 };
             private _bgOpen = !("bg" in _folds);
             _rows pushBack ["fold", "Fond de carte", (_styles select ((_styles findIf { (_x select 1) isEqualTo _style }) max 0)) select 0, _bgOpen, "bg" call _foldCode];
             if (_bgOpen) then {
                 private _opts = _styles apply {
-                    _x params ["_t", "_k"];
-                    [_t, format ["[%1] call comspec_atak_native_fnc_mapStyle; ['MAP'] call comspec_atak_native_fnc_pageRender;", str _k], _k isEqualTo _style, "Fond de carte (aussi dans Réglages > Carte)"]
+                    _x params ["_t", "_k", "_desc"];
+                    [_t, format ["[%1] call comspec_atak_native_fnc_mapStyle; ['MAP'] call comspec_atak_native_fnc_pageRender;", str _k], _k isEqualTo _style, _desc]
                 };
-                private _per = [count _opts, ceil ((count _opts) / 2)] select ((count _opts) > 3);
-                for "_i" from 0 to ((count _opts) - 1) step _per do { _rows pushBack ["segment", "", _opts select [_i, _per]]; };
+                for "_i" from 0 to ((count _opts) - 1) step 2 do { _rows pushBack ["segment", "", _opts select [_i, 2]]; };
+                private _hDim = COMSPEC_ATAK_Th get "hexTextMuted";
+                private _cur = _styles param [(_styles findIf { (_x select 1) isEqualTo _style }) max 0, []];
+                if ((count _cur) > 2) then { _rows pushBack ["text", format ["<t size='0.8' color='%1'>%2</t>", _hDim, _cur select 2]]; };
+                if (({ (_x select 1) isEqualTo "PHOTO" } count _styles) isEqualTo 0) then { _rows pushBack ["text", format ["<t size='0.75' color='%1'>SATELLITE : nécessite le mod COMSPEC ATAK Photo</t>", _hDim]]; };
             };
             // Bandeau du curseur et mon point GPS : choix du joueur (profil), préparés au changement (fn_mapPrefs).
             private _bcNow = ["band"] call comspec_atak_native_fnc_mapPrefs;
@@ -603,6 +630,34 @@ if (_interactive) then {
                     ["Altitudes (heatmap)", "P", "COMSPEC_ATAK_LayerHeat", false, "", "Couleurs selon l'altitude du terrain"]
                 ]]
             ];
+            // Explications dépliables du volet : chaque réglage tient sur une ligne (libellé + état), son texte d'aide est caché
+            // et s'ouvre au toucher du libellé (chevron), sur toute la largeur du volet. Une seule explication ouverte à la
+            // fois, gardée pour la session (uiNamespace COMSPEC_ATAK_MapPanelHelp : clé de la ligne ouverte, "" : aucune).
+            // Avant : l'aide était écrite dans la ligne, dans la colonne étroite laissée par l'interrupteur (fn_formRender).
+            uiNamespace setVariable ["COMSPEC_ATAK_MapPanelHelpToggle", {
+                params [["_k", ""]];
+                uiNamespace setVariable ["COMSPEC_ATAK_MapPanelHelp", ["", _k] select ((uiNamespace getVariable ["COMSPEC_ATAK_MapPanelHelp", ""]) isNotEqualTo _k)];
+                ["MAP"] call comspec_atak_native_fnc_pageRender;
+            }];
+            private _helpOpen = uiNamespace getVariable ["COMSPEC_ATAK_MapPanelHelp", ""];
+            if !(_helpOpen isEqualType "") then { _helpOpen = ""; };
+            private _helpCode = { format ["[%1] call (uiNamespace getVariable 'COMSPEC_ATAK_MapPanelHelpToggle');", str _this] };
+            // Ligne « switch » avec aide -> ligne compacte à chevron, puis l'aide en dessous seulement si elle est ouverte.
+            private _foldSwitch = {
+                params ["_r", "_k"];
+                _r = +_r;
+                private _hp = _r param [4, ""];
+                if ((_r param [0, ""]) isNotEqualTo "switch" || {_hp isEqualTo ""}) exitWith { _rows pushBack _r; };
+                while { (count _r) < 7 } do { _r pushBack ([false, ""] select ((count _r) isEqualTo 6)); };
+                _r set [4, ""];
+                _r set [7, [_helpOpen isEqualTo _k, _k call _helpCode]];
+                _rows pushBack _r;
+                if (_helpOpen isEqualTo _k) then { _rows pushBack ["text", format ["<t size='0.8' color='%1'>%2</t>", COMSPEC_ATAK_Th get "hexTextDim", _hp call comspec_atak_native_fnc_tr]]; };
+            };
+            // Mode Essentiel (4.18.0, fn_essentialMode) : même interrupteur que le bouton de l'accueil et de Réglages.
+            { [_x, "essential"] call _foldSwitch; } forEach (["rows"] call comspec_atak_native_fnc_essentialMode);
+            // Apps épinglées (réglages du joueur, fn_mapPinnedApp) : « Apps épinglées · n/3 », le choix se déplie.
+            _rows append (["panelRows", [_helpOpen isEqualTo "pins", "pins" call _helpCode]] call comspec_atak_native_fnc_mapPinnedApp);
             _rows pushBack ["title", "Calques"];
             {
                 _x params ["_key", "_title", "_items"];
@@ -620,7 +675,8 @@ if (_interactive) then {
                     {
                         _x params ["_lbl", "_ns", "_var", "_def", "", ["_help", ""]];
                         (_st select _forEachIndex) params ["_on", "_locked"];
-                        _rows pushBack ["switch", _lbl, _on, format ["[%1, %2, %3] call (uiNamespace getVariable 'COMSPEC_ATAK_LayerToggle');", str _ns, str _var, _def], ["", _help] select _full, _locked];
+                        // Vue CONFIGURATION : l'explication du calque se déplie sous sa ligne (même règle que plus haut).
+                        [["switch", _lbl, _on, format ["[%1, %2, %3] call (uiNamespace getVariable 'COMSPEC_ATAK_LayerToggle');", str _ns, str _var, _def], ["", _help] select _full, _locked], "layer:" + _var] call _foldSwitch;
                     } forEach _items;
                     // Étiquettes : taille du texte (même réglage que la réglette de Réglages > Carte) et opacité du fond,
                     // enregistrées dans le profil.
@@ -637,6 +693,8 @@ if (_interactive) then {
                             ["", "Indicatifs, noms et coordonnées ; réglage fin dans Réglages > Carte"] select _full];
                         _rows pushBack ["segment", "Fond des étiquettes", ["COMSPEC_ATAK_LblBgAlpha", _baNow, [["LÉGER", 0.55], ["NORMAL", 0.8], ["OPAQUE", 0.95]]] call _lblSeg,
                             ["", "Plaque sombre derrière les noms : plus opaque, plus lisible sur une carte chargée"] select _full];
+                        // Fond des noms sans plaque (indicatifs simples, repères, lieux, distances) : mêmes lignes que Réglages > Carte.
+                        _rows append (["rows", "names"] call comspec_atak_native_fnc_mapPrefs);
                     };
                 };
             } forEach _groups;
@@ -708,9 +766,9 @@ if (_interactive) then {
         private _xw = _hh / _ratio;
         private _tx0 = _hx + pixelW * 10 + _hh * 0.7 / _ratio;
         private _txt = ["COMSPEC_RscStructuredText", [_tx0, _by + _pad + _hh * 0.12, (_hw - (_tx0 - _hx) - _xw) max 0, _hh * 0.88]] call _mk;
-        _txt ctrlSetFontHeight (_fs * 0.92);
-        _txt ctrlSetStructuredText parseText ((format ["<t font='COMSPEC_BarlowBold' color='" + (COMSPEC_ATAK_Th get "hexMapOk") + "'>%1</t>  <t color='#e6efe9'>%2</t>  <t size='0.85' color='" + (COMSPEC_ATAK_Th get "hexMapDim") + "'>%3</t>",
-            _name, _what, "glisser : déplacer la carte · clic droit : quitter" call comspec_atak_native_fnc_tr]) call comspec_atak_native_fnc_tr);
+        _txt ctrlSetFontHeight ((_fs * 0.92) max COMSPEC_ATAK_FontMin);
+        _txt ctrlSetStructuredText parseText ((format ["<t font='COMSPEC_BarlowBold' color='" + (COMSPEC_ATAK_Th get "hexMapOk") + "'>%1</t>  <t color='" + (COMSPEC_ATAK_Th get "hexMapText") + "'>%2</t>  <t size='0.85' color='" + (COMSPEC_ATAK_Th get "hexMapDim") + "'>%3</t>",
+            _name, _what, "glisser : déplacer la carte · clic droit ou Échap : quitter" call comspec_atak_native_fnc_tr]) call comspec_atak_native_fnc_tr);
         private _xb = ["COMSPEC_RscButton", [_hx + _hw - _xw, _by + _pad, _xw, _hh], "✕"] call _mk;
         _xb ctrlSetFontHeight _fs;
         _xb ctrlSetTooltip (("Quitter l'outil") call comspec_atak_native_fnc_tr);
@@ -767,95 +825,10 @@ if (_interactive && {(count (_search getOrDefault ["hit", createHashMap])) > 0} 
         ["card", [_bx + (_mw - _cw) / 2, _by + _mh - _panH - _pad * 2 - _fs * 2 - _chh - _selUp, _cw, _chh]] call comspec_atak_native_fnc_jtacTool;
     };
 };
-// Marqueur sélectionné (clic gauche sur une étiquette) : fiche au-dessus du panneau curseur. Liseré et pastille de la
-// couleur du marqueur, titre, nature (alerte, joueur, mission), grille · distance · azimut, note, puis une rangée
-// d'actions qui ne chevauche jamais le texte : Y ALLER, CENTRER, MODIFIER (marqueur de joueur), SUPPRIMER / EFFACER.
-private _sel = _s getOrDefault ["selectedMarker", ""];
-if (_interactive && {_sel isNotEqualTo ""} && {(markerShape _sel) isNotEqualTo ""} && {(count (_s getOrDefault ["markerEdit", createHashMap])) isEqualTo 0}) then {
-    private _note = ((missionNamespace getVariable ["COMSPEC_ATAK_MarkerNotes", createHashMap]) getOrDefault [_sel, ["", ""]]) select 0;
-    private _kind = [_sel] call comspec_atak_native_fnc_markerDeletable;
-    // Horodatage : heure de pose (heure du jeu), âge et auteur (COMSPEC_ATAK_MarkerMeta : EH MarkerCreated, ou heure de la
-    // pose transmise avec le marqueur en mode réseau ATAK, fn_markerNet). Inconnu pour un marqueur posé avant mon arrivée.
-    private _stamp = "";
-    private _mt = (missionNamespace getVariable ["COMSPEC_ATAK_MarkerMeta", createHashMap]) getOrDefault [_sel, []];
-    if ((count _mt) > 0 && {(_mt select 0) isEqualType ""} && {(count (_mt select 0)) >= 6}) then {
-        private _h = _mt select 0;
-        private _age = floor (((dayTime * 3600 - ((parseNumber (_h select [0, 2])) * 3600 + (parseNumber (_h select [2, 2])) * 60 + parseNumber (_h select [4, 2]))) + 86400) mod 86400 / 60);
-        _stamp = format [[("Posé à %1:%2 · il y a %3 min") call comspec_atak_native_fnc_tr, ("Posé à %1:%2 · à l'instant") call comspec_atak_native_fnc_tr] select (_age < 1), _h select [0, 2], _h select [2, 2], _age];
-        if ((_mt param [1, ""]) isEqualType "" && {(_mt param [1, ""]) isNotEqualTo ""}) then { _stamp = format ["%1 · %2", _stamp, toUpper (_mt select 1)]; };
-    };
-    private _pw = ((_mw * 0.46) max (_font * 12 / _ratio)) min (_mw - 2 * _pad);
-    private _px = _bx + (_mw - _pw) / 2;
-    private _lineH = _fs * 1.05;
-    private _btnH = _fs * 1.5;
-    private _in = _pad * 0.8;
-    private _ph = _in + _fs * 1.3 + _lineH + ([0, _lineH] select (_stamp isNotEqualTo "")) + ([0, _lineH] select (_note isNotEqualTo "")) + _in * 0.6 + _btnH + _in;
-    private _py = _by + _mh - _panH - _pad * 2 - _ph;
-    // Couleur du marqueur (CfgMarkerColors), claire par défaut (marqueur sans couleur ou noir sur fond sombre).
-    private _rgba = (getArray (configFile >> "CfgMarkerColors" >> (markerColor _sel) >> "color")) apply { if (_x isEqualType "") then { call compile _x } else { _x } };
-    if ((count _rgba) isNotEqualTo 4 || {((_rgba select 0) + (_rgba select 1) + (_rgba select 2)) < 0.3}) then { _rgba = (COMSPEC_ATAK_Th get "mapText"); };
-    _rgba = [_rgba select 0, _rgba select 1, _rgba select 2, 1];
-    { private _o = ["COMSPEC_RscText", [_px + pixelW * _x, _py + pixelH * _x, _pw, _ph]] call _mk; _o ctrlSetBackgroundColor [0, 0, 0, 0.22]; } forEach [2, 4];
-    private _brd = ["COMSPEC_RscText", [_px - pixelW, _py - pixelH, _pw + pixelW * 2, _ph + pixelH * 2]] call _mk;
-    _brd ctrlSetBackgroundColor [0.30, 0.36, 0.32, 0.9];
-    private _cbg = ["COMSPEC_RscText", [_px, _py, _pw, _ph]] call _mk;
-    _cbg ctrlSetBackgroundColor [0.035, 0.042, 0.038, 0.97];
-    private _edge = ["COMSPEC_RscText", [_px, _py, pixelW * 4, _ph]] call _mk;
-    _edge ctrlSetBackgroundColor _rgba;
-    // Pastille : l'icône du marqueur dans sa couleur.
-    private _tH = _fs * 1.3 + _lineH;
-    private _tW = _tH / _ratio;
-    private _tx0 = _px + pixelW * 4 + _in / _ratio * 0.6;
-    private _chip = ["COMSPEC_RscText", [_tx0, _py + _in, _tW, _tH]] call _mk;
-    _chip ctrlSetBackgroundColor [_rgba select 0, _rgba select 1, _rgba select 2, 0.16];
-    private _ic = ["COMSPEC_RscIcon", [_tx0 + _tW * 0.15, _py + _in + _tH * 0.15, _tW * 0.7, _tH * 0.7], getText (configFile >> "CfgMarkers" >> (markerType _sel) >> "icon")] call _mk;
-    _ic ctrlSetTextColor _rgba;
-    // Fermer (en haut à droite).
-    private _cw = _fs * 1.2;
-    private _cx = _px + _pw - _cw / _ratio - _in / _ratio * 0.6;
-    private _cl = ["COMSPEC_RscIcon", [_cx, _py + _in, _cw / _ratio, _cw], "\z\comspec_atak_native\addons\main\data\ui_close.paa"] call _mk;
-    _cl ctrlSetTextColor [0.55, 0.62, 0.58, 1];
-    private _clb = ["COMSPEC_RscButtonOverlay", [_cx, _py + _in, _cw / _ratio, _cw]] call _mk;
-    _clb ctrlSetTooltip (("Fermer la fiche") call comspec_atak_native_fnc_tr);
-    _clb ctrlAddEventHandler ["ButtonClick", { (uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) set ["selectedMarker", ""]; [{ ["MAP"] call comspec_atak_native_fnc_pageRender; }] call comspec_atak_native_fnc_nextFrame; }];
-    // Titre, nature, position ; note s'il y en a une.
-    private _mp = getMarkerPos _sel;
-    private _dd = player distance2D _mp;
-    private _kindTxt = ["MISSION", "JOUEUR", "ALERTE"] select _kind;
-    private _kindCol = [(COMSPEC_ATAK_Th get "hexMapDim"), (COMSPEC_ATAK_Th get "hexMapOk"), "#f2a33a"] select _kind;
-    private _txX = _tx0 + _tW + _in / _ratio * 0.6;
-    private _txt = ["COMSPEC_RscStructuredText", [_txX, _py + _in - _fs * 0.1, _cx - _txX - _in / _ratio * 0.4, _tH + ([0, _lineH] select (_stamp isNotEqualTo "")) + ([0, _lineH] select (_note isNotEqualTo "")) + _fs * 0.2]] call _mk;
-    _txt ctrlSetStructuredText parseText ((format ["<t font='COMSPEC_BarlowBold' size='1.15' color='#e6efe9'>%1</t>  <t size='0.72' color='%2'>%3</t><br/><t font='EtelkaMonospacePro' size='0.82' color='" + (COMSPEC_ATAK_Th get "hexMapDim") + "'>%4 · %5 · %6°</t>%7%8",
-        ([([markerText _sel] call comspec_atak_native_fnc_markerAutoName), "(sans titre)"] select ((markerText _sel) isEqualTo "")) regexReplace ["[<>&]", ""], _kindCol, _kindTxt,
-        [_mp, 8] call comspec_atak_native_fnc_gridRef, [format ["%1 m", round _dd], format ["%1 km", (_dd / 1000) toFixed 1]] select (_dd >= 1000), round (player getDir _mp),
-        ["", format ["<br/><t size='0.78' color='" + (COMSPEC_ATAK_Th get "hexMapDim") + "'>%1</t>", _stamp regexReplace ["[<>&]", ""]]] select (_stamp isNotEqualTo ""),
-        ["", format ["<br/><t size='0.85' color='#c9d3cd'>%1</t>", (_note regexReplace ["[<>&]", ""]) select [0, 90]]] select (_note isNotEqualTo "")]) call comspec_atak_native_fnc_tr);
-    _txt ctrlSetFontHeight _fs;
-    // Actions : une rangée en bas de la fiche.
-    private _acts = [
-        ["Y ALLER", "COMSPEC_RscButtonPrimary", { private _m = (uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) getOrDefault ["selectedMarker", ""]; private _p = getMarkerPos _m; [[_p select 0, _p select 1, 0], [([markerText _m] call comspec_atak_native_fnc_markerAutoName), "Marqueur"] select ((markerText _m) isEqualTo "")] spawn comspec_atak_native_fnc_routeCompute; }],
-        ["CENTRER", "COMSPEC_RscButton", { private _s = uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]; _s set ["mapFollow", false]; [getMarkerPos (_s getOrDefault ["selectedMarker", ""])] call comspec_atak_native_fnc_mapCenter; }]
-    ];
-    if (_kind isEqualTo 1) then {
-        _acts pushBack ["MODIFIER", "COMSPEC_RscButton", { [(uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) getOrDefault ["selectedMarker", ""]] call comspec_atak_native_fnc_markerEditOpen; }];
-    };
-    if (_kind > 0) then {
-        _acts pushBack [["", "SUPPRIMER", "EFFACER"] select _kind, "COMSPEC_RscButton", { [(uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) getOrDefault ["selectedMarker", ""]] call comspec_atak_native_fnc_markerDelete; }];
-    };
-    private _ay = _py + _ph - _in - _btnH;
-    private _ax0 = _px + pixelW * 4 + _in / _ratio * 0.6;
-    private _aw = ((_px + _pw - _in / _ratio * 0.6) - _ax0 - _pad * 0.5 * ((count _acts) - 1)) / (count _acts);
-    {
-        _x params ["_lbl", "_cls", "_code"];
-        private _b = [_cls, [_ax0 + _forEachIndex * (_aw + _pad * 0.5), _ay, _aw, _btnH], _lbl] call _mk;
-        _b ctrlSetFont (COMSPEC_ATAK_FontSet select 1);
-        _b ctrlSetFontHeight ((_fs * 0.85) max COMSPEC_ATAK_FontMin);
-        if (_lbl in ["SUPPRIMER", "EFFACER"]) then { _b ctrlSetTextColor (COMSPEC_ATAK_Th get "mapAlert"); };
-        _b ctrlAddEventHandler ["ButtonClick", _code];
-    } forEach _acts;
-    if (_kind > 0) then {
-        _txt ctrlSetTooltip ((["", "Double clic : modifier · Suppr : effacer", "Suppr : effacer cette alerte de la carte"] select _kind) call comspec_atak_native_fnc_tr);
-    };
+// Marqueur sélectionné (clic gauche sur un repère, un contact ou une alerte) : fiche au-dessus du panneau curseur
+// (fn_contactCard : pastille à la forme de l'affiliation, grille · distance · azimut, âge et auteur, note, actions).
+if (_interactive && {(_s getOrDefault ["selectedMarker", ""]) isNotEqualTo ""} && {(count (_s getOrDefault ["markerEdit", createHashMap])) isEqualTo 0}) then {
+    [_mk, _bx, _by, _mw, _mh, _panH, _pad, _fs, _font, _ratio] call comspec_atak_native_fnc_contactCard;
 };
 
 // Éditeur de marqueur. La carte est figée pendant l'édition : sinon elle garde la molette (zoom)
@@ -978,7 +951,7 @@ if (_dv isNotEqualTo "OFF") then {
                 _b ctrlSetBackgroundColor (switch (_state) do { case "on": { (((COMSPEC_ATAK_Th get "accent") select [0, 3]) + [0.9]) }; case "red": { (COMSPEC_ATAK_Th get "mapAlert") }; default { [0.08, 0.1, 0.09, 0.9] }; });
                 _b ctrlSetTooltip ((_tip) call comspec_atak_native_fnc_tr);
                 _b ctrlAddEventHandler ["ButtonClick", _code];
-                if ((_lbl select [0, 8]) isEqualTo "VIDÉO DU") then { uiNamespace setVariable ["COMSPEC_ATAK_DroneFeedBtn", _b]; };
+                if ((_lbl find "VIDÉO DU") isEqualTo 0) then { uiNamespace setVariable ["COMSPEC_ATAK_DroneFeedBtn", _b]; };
                 _made pushBack [_b, ctrlTextWidth _b, _forEachIndex];
             } forEach _btns;
             private _avail = _mw - _pad * 2 - _gap * ({ (count _x) isEqualTo 1 } count _btns) - (_pad / 3) * (count _made);
@@ -1010,7 +983,7 @@ if (_dv isNotEqualTo "OFF") then {
         // (retour de TTRD, 19/10 : l'incrustation prenait la moitié de l'écran), AGRANDIR la passe à la place de la carte.
         private _iw2 = _mw * ([0.42, 0.36] select _mini);
         private _ih2 = _iw2 * 0.5625 * _ratio;
-        private _ix = _bx + _mw - _iw2 - _pad - ([0, ((((_mh - 2 * _pad) / 7) min (_font * 2.1)) / _ratio) + _pad] select _interactive);
+        private _ix = _bx + _mw - _iw2 - _pad - _toolCol;
         private _iy = _by + _pad;
         ["build", [_ix, _iy, _iw2, _ih2], "INSET", false] call comspec_atak_native_fnc_droneFlir;
         if (_interactive) then {

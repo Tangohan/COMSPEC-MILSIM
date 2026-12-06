@@ -27,14 +27,18 @@ private _icon = "\a3\ui_f\data\igui\cfg\simpletasks\types\radio_ca.paa";
 private _dataDir = "\z\comspec_atak_native\addons\main\data\";
 private _kindIcon = createHashMapFromArray [["snd", _dataDir + "app_music.paa"], ["mus", _dataDir + "app_music.paa"], ["mp3", _dataDir + "app_music.paa"],
     ["pho", _dataDir + "app_gallery.paa"], ["pos", _dataDir + "app_map.paa"], ["wp", _dataDir + "app_waypoints.paa"], ["plan", _dataDir + "app_plan.paa"],
-    ["seek", _dataDir + "app_sse.paa"], ["sse", _dataDir + "app_sse.paa"], ["idc", _dataDir + "app_sse.paa"], ["note", _dataDir + "app_notes.paa"]];
+    ["seek", _dataDir + "app_sse.paa"], ["sse", _dataDir + "app_sse.paa"], ["idc", _dataDir + "app_sse.paa"], ["fiche", _dataDir + "app_wanted.paa"], ["note", _dataDir + "app_notes.paa"]];
 private _kindName = createHashMapFromArray [["snd", "son"], ["mus", "musique"], ["mp3", "morceau (fichier)"], ["pho", "photo"], ["pos", "position"],
-    ["wp", "itinéraire"], ["plan", "plan"], ["seek", "fiche SEEK"], ["sse", "fiche SSE"], ["idc", "papiers (contrôle ID)"], ["note", "note"]];
+    ["wp", "itinéraire"], ["plan", "plan"], ["seek", "fiche SEEK"], ["sse", "fiche SSE"], ["idc", "papiers (contrôle ID)"], ["fiche", "fiche du site"], ["note", "note"]];
 private _esc = { params ["_t"]; { _t = [_t, _x select 0, _x select 1] call CBA_fnc_replace; } forEach [["&", "&amp;"], ["<", "&lt;"], [">", "&gt;"]]; _t };
 private _act = { params ["_a", ["_v", ""]]; compile format ["[%1, %2] call comspec_atak_native_fnc_btAction;", str _a, str _v] };
 // Vue dédiée d'une fiche CONTRÔLE ID (reçue ou à partager).
 private _idcKey = _ui getOrDefault ["idcView", ""];
+// Touche retour (fn_back) : referme le sous-écran ouvert (fiche CONTRÔLE ID, envoi à un appareil, élément reçu déplié)
+// au lieu de quitter l'app.
+private _st0 = uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap];
 if (_idcKey isNotEqualTo "") exitWith {
+    _st0 set ["backSub", [_page, ["idcClose"] call _act]];
     private _rows = ["idcRows", _idcKey] call comspec_atak_native_fnc_btItems;
     private _have = (count (["idcGet", _idcKey] call comspec_atak_native_fnc_btItems)) > 0;
     _rows pushBack ["buttons", [["‹ RETOUR", ["idcClose"] call _act], ["CARTE", ["idcMap", _idcKey] call _act, false, _have], ["JOINDRE À UNE FRM", ["idcFrm", _idcKey] call _act, true, _have]]];
@@ -147,6 +151,8 @@ if ((count _paired) isEqualTo 0) then { _rows pushBack ["text", "<t color='" + _
 
 // Envoi à l'appareil choisi : un onglet par sorte d'élément.
 if (_target isNotEqualTo "") then {
+    // « target » sur l'appareil déjà choisi : referme l'envoi (même effet que FERMER).
+    _st0 set ["backSub", [_page, ["target", _target] call _act]];
     private _tab = _ui getOrDefault ["tab", "snd"];
     if !(_tab in ["snd", "mus", "pho", "data", "sheet"]) then { _tab = "snd"; };
     private _q = toLower (_ui getOrDefault ["q", ""]);
@@ -238,6 +244,7 @@ if ((count _inbox) > 0) then {
             case "pos": { "repère sur la carte" };
             case "seek": { "aussi dans le journal du terminal SEEK" };
             case "idc": { "vue dédiée" };
+            case "fiche": { "app Fiches, rubrique Reçues" };
             default { "" };
         };
         private _canView = !(_kind in ["pho", "mp3"]);
@@ -245,11 +252,18 @@ if ((count _inbox) > 0) then {
         private _open = if (_kind isEqualTo "idc") then {
             private _k = (createHashMapFromArray ((_data select { _x isEqualType [] && {(count _x) isEqualTo 2} }))) getOrDefault ["key", ""];
             ["idcOpen", _k] call _act
-        } else { ["view", _id] call _act };
+        } else {
+            // Fiche du site (app Fiches) : VOIR l'ouvre dans MA liste, donc selon MON habilitation.
+            if (_kind isEqualTo "fiche") then {
+                compile format ["['openRef', %1] call comspec_atak_native_fnc_fichesAction;", str (_data param [0, ""])]
+            } else { ["view", _id] call _act }
+        };
         _rows pushBack ["person", _kindIcon getOrDefault [_kind, _icon], format ["<t font='COMSPEC_BarlowBold'>%1</t><br/><t size='0.8' color='" + (COMSPEC_ATAK_Th get "hexTextMuted") + "'>%2 · de %3 · %4%5</t>",
             [_title] call _esc, _kindName getOrDefault [_kind, "élément"], [_from] call _esc, _hh, ["", format [" · %1", _where]] select (_where isNotEqualTo "")],
             [[["VOIR", "FERMER"] select (_view isEqualTo _id), _open, false, _canView]], [COMSPEC_ATAK_Th get "textDim", _acc] select (_view isEqualTo _id)];
         if (_view isEqualTo _id && {_canView} && {_kind isNotEqualTo "idc"}) then {
+            // Élément reçu déplié : retour le replie (prioritaire sur l'envoi, dessiné plus haut).
+            _st0 set ["backSub", [_page, ["view", _id] call _act]];
             private _lines = ["sheetLines", [_kind, _data]] call comspec_atak_native_fnc_btItems;
             _rows pushBack ["text", (_lines apply { format ["<t size='0.8' color='" + (COMSPEC_ATAK_Th get "hexTextMuted") + "'>%1</t>  <t size='0.85'>%2</t>", [_x select 0] call _esc, [_x select 1] call _esc] }) joinString "<br/>"];
         };

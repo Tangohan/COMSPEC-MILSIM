@@ -48,15 +48,9 @@ $kindColors = [
     'custom' => '#7dd3fc',
 ];
 ?>
-<div class="breadcrumb">
-    Athena / SSE /
-    <a class="link" href="<?= $h(url('atak/sse/toiles')) ?>">Investigations</a> /
-    <strong><?= $h($mesh['reference_code'] ?? '') ?></strong>
-</div>
 
 <div class="page-heading sse-mesh-heading">
     <div>
-        <div class="page-heading-overline">Investigation // Graphe relationnel</div>
         <h1><?= $h($mesh['title'] ?? '') ?></h1>
         <p class="sse-mesh-heading-meta">
             <span class="<?= $h($classBadge) ?>"><?= $h($mesh['classification_label'] ?? '') ?></span>
@@ -72,6 +66,7 @@ $kindColors = [
         <?php endif; ?>
     </div>
     <div class="page-reference sse-mesh-kpis">
+        <?php if (!empty($canManage)): ?><a class="btn" href="<?= $h(url('atak/sse/fiches/nouvelle?from=mesh:' . (int) $mesh['id'])) ?>">Rédiger une fiche</a><?php endif; ?>
         <div class="sse-mesh-kpi">
             <span class="sse-mesh-kpi-label">Référence</span>
             <strong><?= $h($mesh['reference_code'] ?? '') ?></strong>
@@ -86,6 +81,8 @@ $kindColors = [
         </div>
     </div>
 </div>
+
+<?php \App\Services\Sse\Attach\SseAttachWindow::section('mesh', (int) ($mesh['id'] ?? 0)); ?>
 
 <div class="sse-mesh-workspace">
     <div class="sse-mesh-stage panel">

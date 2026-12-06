@@ -92,16 +92,20 @@ $platformNav = [
         ['path' => 'admin/system/advanced-fiche-edit', 'label' => 'Édition avancée de fiche', 'icon' => 'edit', 'access' => 'system', 'desc' => 'Autorisations temporaires de modification'],
         ['path' => 'admin/roles', 'label' => 'Rôles système', 'icon' => 'shield', 'access' => 'system', 'desc' => 'Rôles et droits de la plateforme'],
         ['path' => 'admin/site-roles', 'label' => 'Affectations rôles site', 'icon' => 'badge', 'access' => 'system', 'desc' => 'Qui porte quel rôle de site'],
+        ['path' => 'admin/steam-doublons', 'label' => 'Steam en double', 'icon' => 'key', 'access' => 'system', 'desc' => 'Un même Steam relié à plusieurs comptes : qui le garde'],
         ['path' => 'admin/system/recruitment-portal-tools', 'label' => 'Outils du portail candidatures', 'icon' => 'tool', 'access' => 'system', 'desc' => 'Diagnostic et réparation des candidatures'],
     ]],
     ['key' => 'moderation', 'label' => 'Modération & sécurité', 'items' => [
         ['path' => 'admin/system/blocklist', 'label' => 'Liste de restriction', 'icon' => 'ban', 'access' => 'system', 'desc' => 'E-mails et réseaux bloqués sur tout le site'],
+        ['path' => 'admin/sanctions', 'label' => 'Bannissements et contestations', 'icon' => 'ban', 'access' => 'system', 'desc' => 'Décisions individuelles, par organisation ou automatiques et demandes de réexamen'],
         ['path' => 'admin/system/member-sanctions', 'label' => 'Sanctions du site', 'icon' => 'gavel', 'access' => 'system', 'desc' => 'Restrictions de compte, messagerie, modules'],
         ['path' => 'admin/system/noms-inappropries', 'label' => 'Noms inappropriés', 'icon' => 'flag', 'access' => 'system', 'desc' => 'Mots floutés dans les noms d’unités, alertes à traiter'],
     ]],
     ['key' => 'communication', 'label' => 'Communication', 'items' => [
         ['path' => 'admin/system/alerts', 'label' => 'Alertes plateforme', 'icon' => 'megaphone', 'access' => 'system', 'desc' => 'Bandeaux et annonces sur le portail'],
+        ['path' => 'admin/system/messages-communautes', 'label' => 'Messages aux communautés', 'icon' => 'megaphone', 'access' => 'system', 'desc' => 'Messages dans les back-offices : ciblage, programmation, suivi'],
         ['path' => 'admin/system/e-mails', 'label' => 'Envois d’e-mails', 'icon' => 'mail', 'access' => 'system', 'desc' => 'Quota quotidien, alertes regroupées, volume par type'],
+        ['path' => 'admin/system/boite-contact', 'label' => 'Boîte de contact', 'icon' => 'chat', 'access' => 'system', 'desc' => 'Messages reçus sur l’adresse de contact du site et réponses depuis la plateforme'],
         ['path' => 'admin/system/retrospective', 'label' => 'Rétrospective annuelle', 'icon' => 'star', 'access' => 'system', 'desc' => 'Bilan de l’année des joueurs et des unités : date de publication, aperçu'],
         ['path' => 'admin/newsletter', 'label' => 'Lettre d’information', 'icon' => 'mail', 'access' => 'system', 'desc' => 'Inscrits depuis la page d’accueil'],
         ['path' => 'admin/system/cooperation/catalog', 'label' => 'Types de coopération', 'icon' => 'coop', 'access' => 'system', 'desc' => 'Catalogue des coopérations entre unités'],
@@ -169,8 +173,9 @@ $initials = count($words) > 1
     : mb_strtoupper(mb_substr($userName, 0, 2));
 ?>
 <nav class="ath-sidebar ath-sidebar--platform" id="ath-sidebar" aria-label="Navigation administration plateforme">
+    <?php $athSeasonal = athena_seasonal_logo_img(); ?>
     <div class="ath-sidebar__head">
-        <a href="<?= $h(url('admin')) ?>" class="ath-sidebar__logo" title="Pilotage du site" aria-label="Pilotage du site">A</a>
+        <a href="<?= $h(url('admin')) ?>" class="ath-sidebar__logo" title="Pilotage du site" aria-label="Pilotage du site"<?= $athSeasonal !== '' ? ' style="background:transparent"' : '' ?>><?= $athSeasonal !== '' ? $athSeasonal : 'A' ?></a>
         <div class="ath-sidebar__brand">
             <a href="<?= $h(url('admin')) ?>" class="ath-sidebar__brand-name">ATHENA<span>.</span></a>
             <div class="ath-sidebar__brand-sub">ADMINISTRATION · PLATEFORME</div>

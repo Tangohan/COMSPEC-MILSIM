@@ -144,7 +144,14 @@ private _unitOf = {
     if (_id isEqualTo "") exitWith { objNull };
     objectFromNetId _id
 };
-private _render = { [{ if (((uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) getOrDefault ["activePage", ""]) isEqualTo "DRONE") then { ["DRONE"] call comspec_atak_native_fnc_pageRender; }; }] call comspec_atak_native_fnc_nextFrame; };
+// Perf (lot 3) : un seul rendu de la page par image. Chaque « call _render » déposait son propre rendu complet pour
+// l'image suivante : une action qui en enchaîne plusieurs (ou le passage d'une seconde, avec l'armement et le journal)
+// redessinait toute la page autant de fois dans la même image (33 ms le rendu, 124 au pire).
+private _render = {
+    if ((missionNamespace getVariable ["COMSPEC_ATAK_DroneRenderFrame", -1]) isEqualTo diag_frameNo) exitWith {};
+    missionNamespace setVariable ["COMSPEC_ATAK_DroneRenderFrame", diag_frameNo];
+    [{ if (((uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) getOrDefault ["activePage", ""]) isEqualTo "DRONE") then { ["DRONE"] call comspec_atak_native_fnc_pageRender; }; }] call comspec_atak_native_fnc_nextFrame;
+};
 private _send = {
     params ["_cmd", ["_args", []]];
     // Zones interdites au drone (fn_noFly) : un ordre dont le but y tombe est refusé (le retour automatique passe toujours).
@@ -226,6 +233,22 @@ private _log = {
     missionNamespace setVariable ["COMSPEC_ATAK_DroneLogN", (missionNamespace getVariable ["COMSPEC_ATAK_DroneLogN", 0]) + 1];
 };
 private _modeName = { params ["_m"]; (createHashMapFromArray [["ROUTE", "route"], ["STANDBY", "veille"], ["HOVER", "stationnaire"], ["FOLLOW", "suivi"], ["HOME", "retour au pilote"], ["LAND", "atterrissage"], ["RTH", "retour automatique au point de décollage"], ["STRIKE", "frappe"], ["HUNT", "recherche"], ["MANUAL", "pilotage manuel"], ["STICK", "manette"], ["GOTO", "vers le point"], ["LOITER", "orbite"], ["OBSERVE", "observation"], ["ESCORT", "escorte"]]) getOrDefault [_m, toLower _m] };
+// Raison d'un décollage refusé ou raté (code de fn_droneProfile), pour la ligne d'état de l'app : rien ne s'affiche à l'écran d'Arma.
+private _takeoffWhy = {
+    params ["_code"];
+    createHashMapFromArray [
+        ["DEAD", "Drone détruit : décollage impossible"],
+        ["UGV", "Drone terrestre : le décollage ne s'applique pas à ce drone"],
+        ["UNKNOWN", "Type de drone inconnu : décollage refusé"],
+        ["FLYING", "Drone déjà en vol : décollage ignoré"],
+        ["FUEL", "Batterie trop faible pour décoller"],
+        ["CONNECTED", "Drone piloté depuis le terminal d'un autre joueur : décollage refusé"],
+        ["OVERHEAD", "Obstacle au-dessus du drone (toit, arbre) : déplacez-le à découvert"],
+        ["NOROOM", "Pas assez d'espace dégagé devant le drone : tournez-le face à un espace libre"],
+        ["STUCK", "Le drone n'a pas pu décoller : essayez à un autre endroit"],
+        ["CRASH", "Décollage raté : le drone n'a pas pris d'altitude, tournez-le face à un espace libre"]
+    ] getOrDefault [_code, "Décollage refusé"]
+};
 // Grille saisie (6, 8 ou 10 chiffres) → centre de la case, position ASL ; [] si invalide.
 private _gridPos = {
     params ["_txt"];
@@ -293,7 +316,7 @@ private _camMake = {
     if ((count _off) isNotEqualTo 3) then { _off = _bc vectorAdd [0, 0.35, -0.35]; };
     private _cam = "camera" camCreate [0, 0, 0];
     _cam setPosASL (_d modelToWorldVisualWorld _off);
-    _cam cameraEffect ["Internal", "Back", _name];
+    _cam cameraEffect ["Internal", "Back", _name]; ["keep"] call comspec_atak_native_fnc_tocRtt;
     _cam camSetFov (0.7 / ((missionNamespace getVariable ["COMSPEC_ATAK_DroneZoom", 1]) max 1));
     _cam camCommit 0;
     _cam attachTo [_d, _off];
@@ -417,7 +440,7 @@ private _camOpen = {
         if (!_show) exitWith {
             if (([_cam, "rendering", true] call comspec_atak_native_fnc_camVar)) then {
                 [_cam, "rendering", false, true] call comspec_atak_native_fnc_camVar;
-                _cam cameraEffect ["Terminate", "Back", ([_cam, "r2t", "comspec_dronecam"] call comspec_atak_native_fnc_camVar)];
+                _cam cameraEffect ["Terminate", "Back", ([_cam, "r2t", "comspec_dronecam"] call comspec_atak_native_fnc_camVar)]; ["keep"] call comspec_atak_native_fnc_tocRtt;
                 ["INFO", "DRONE", format ["Flux caméra suspendu (app Drone quittée) : rendu %1 coupé", ([_cam, "r2t", ""] call comspec_atak_native_fnc_camVar)]] call comspec_atak_native_fnc_log;
             };
         };
@@ -426,7 +449,7 @@ private _camOpen = {
         private _direct = !isNull (missionNamespace getVariable ["COMSPEC_ATAK_DroneDirectCam", objNull]);
         if (_direct && {([_cam, "rendering", true] call comspec_atak_native_fnc_camVar)}) then {
             [_cam, "rendering", false, true] call comspec_atak_native_fnc_camVar;
-            _cam cameraEffect ["Terminate", "Back", ([_cam, "r2t", "comspec_dronecam"] call comspec_atak_native_fnc_camVar)];
+            _cam cameraEffect ["Terminate", "Back", ([_cam, "r2t", "comspec_dronecam"] call comspec_atak_native_fnc_camVar)]; ["keep"] call comspec_atak_native_fnc_tocRtt;
         };
         // Photo demandée par le poste web (Overwatch connect, fn_webCmdUavPhoto) : elle relance cette caméra sur l'ancienne
         // cible fixe comspec_dronecam ; à la fin du cliché, caméra et cible neuves.
@@ -567,7 +590,7 @@ private _camOpen = {
 };
 private _camClose = {
     private _cam = missionNamespace getVariable ["COMSPEC_ATAK_DroneCam", objNull];
-    if (!isNull _cam) then { _cam cameraEffect ["Terminate", "Back", ([_cam, "r2t", "comspec_dronecam"] call comspec_atak_native_fnc_camVar)]; camDestroy _cam; };
+    if (!isNull _cam) then { _cam cameraEffect ["Terminate", "Back", ([_cam, "r2t", "comspec_dronecam"] call comspec_atak_native_fnc_camVar)]; camDestroy _cam; ["keep"] call comspec_atak_native_fnc_tocRtt; };
     missionNamespace setVariable ["COMSPEC_ATAK_DroneCam", objNull];
     [missionNamespace getVariable ["COMSPEC_ATAK_DroneCamPfh", -1]] call CBA_fnc_removePerFrameHandler;
     missionNamespace setVariable ["COMSPEC_ATAK_DroneCamPfh", -1];
@@ -586,7 +609,7 @@ private _camBind = {
     private _cam = missionNamespace getVariable ["COMSPEC_ATAK_DroneCam", objNull];
     if (isNull _cam) exitWith { "" };
     if (!(([_cam, "rendering", false] call comspec_atak_native_fnc_camVar)) || {(([_cam, "q", -1] call comspec_atak_native_fnc_camVar)) isNotEqualTo (call _camQ)}) then {
-        _cam cameraEffect ["Terminate", "Back", ([_cam, "r2t", "comspec_dronecam"] call comspec_atak_native_fnc_camVar)];
+        _cam cameraEffect ["Terminate", "Back", ([_cam, "r2t", "comspec_dronecam"] call comspec_atak_native_fnc_camVar)]; ["keep"] call comspec_atak_native_fnc_tocRtt;
         camDestroy _cam;
         _cam = call _camMake;
     };
@@ -864,8 +887,15 @@ switch (_act) do {
     };
     case "takeoff": {
         if (isNull _d || {!(call _needLink)}) exitWith {};
+        // Contrôles avant d'envoyer (famille du drone, déjà en vol, batterie, terminal, espace dégagé) : l'échec s'affiche sur la ligne d'état.
+        (["check", _d] call comspec_atak_native_fnc_droneProfile) params ["_code", "_pf"];
+        if (_code isNotEqualTo "OK") exitWith {
+            [[_code] call _takeoffWhy, ["#e5483a", "#8a9a93"] select (_code isEqualTo "FLYING")] call _log;
+            call _render;
+        };
         ["takeoff"] call _send;
         [format ["Ordre : démarrage et décollage, %1 m", _s getOrDefault ["droneAlt", 40]]] call _log;
+        [format ["Décollage : %1", createHashMapFromArray [["CLIMB", "montée à la verticale"], ["ROLL", "roulage sur la piste"], ["ASSIST", "lancement à la main, cap droit devant"]] getOrDefault [_pf getOrDefault ["method", "CLIMB"], "montée à la verticale"]], "#8a9a93"] call _log;
         call _render;
     };
     case "cqb": {
@@ -1180,6 +1210,7 @@ switch (_act) do {
                 if ((count _pts) isEqualTo 0) exitWith { _s set ["droneMapPts", [_p]]; };
                 private _a = _pts select 0;
                 _s set ["droneMapPts", []];
+                if (_kind in ["UCAV_ORBIT", "UCAV_HUNT"]) exitWith { ["mapZone", [_kind, _a, _p]] call comspec_atak_native_fnc_ucav; };
                 if (isNull _d || {!(call _needLink)}) exitWith {};
                 if (_kind isEqualTo "HUNT") then {
                     // Zone de recherche rectangulaire : deux coins opposés.
@@ -1325,6 +1356,8 @@ switch (_act) do {
             case "ZONE": {
                 private _zk = _s getOrDefault ["droneZoneKind", "LOITER"];
                 _rows pushBack ([["TOURNER AUTOUR", "LOITER", "Le drone tourne autour du point"], ["OBSERVER", "OBSERVE", "Le drone tourne autour du point, caméra fixée dessus"], ["CHERCHER DES ENNEMIS", "HUNT", "Le drone fouille la zone et signale le premier ennemi vu"]] apply { [_x select 0, ["zoneKind", _x select 1], _zk isEqualTo (_x select 1), _x select 2] });
+                // UCAV commandé (fn_ucav) : la même zone pour son orbite ou son Rechercher et tuer.
+                if (alive (missionNamespace getVariable ["COMSPEC_ATAK_Ucav", objNull])) then { _rows pushBack ([["UCAV : ORBITE", "UCAV_ORBIT", "Centre puis bord : orbite de l'UCAV"], ["UCAV : RECHERCHER ET TUER", "UCAV_HUNT", "Deux coins : zone de Rechercher et tuer de l'UCAV"]] apply { [_x select 0, ["zoneKind", _x select 1], _zk isEqualTo (_x select 1), _x select 2] }); };
             };
         };
         _rows pushBack [["S'ARRÊTER ICI", ["mode", "hover"], false, "Le drone s'arrête et reste en vol stationnaire"], ["REVENIR À MOI", ["mode", "home"], false, "Le drone revient au-dessus de vous"]];
@@ -1451,13 +1484,12 @@ switch (_act) do {
         if (isNull _v) exitWith {};
         camUseNVG false;
         false setCamUseTI 0;
-        _v cameraEffect ["Terminate", "Back"];
+        _v cameraEffect ["Terminate", "Back"]; ["keep"] call comspec_atak_native_fnc_tocRtt;
         camDestroy _v;
         missionNamespace setVariable ["COMSPEC_ATAK_DroneDirectCam", objNull];
         missionNamespace setVariable ["COMSPEC_ATAK_DroneShotCam", objNull];
         if (_arg isEqualTo true && {alive player} && {isNull (uiNamespace getVariable ["COMSPEC_ATAK_Display", displayNull])}) then {
-            [true] call comspec_atak_native_fnc_open;
-            [{ ["DRONE"] call comspec_atak_native_fnc_navigate; }] call comspec_atak_native_fnc_nextFrame;
+            ["DRONE"] call comspec_atak_native_fnc_openApp;
         };
     };
     // Marquage au viseur de la caméra du drone (appui sur MARQUER ou touche « Marquer la cible »).
@@ -1492,6 +1524,8 @@ switch (_act) do {
     };
     case "picked": {
         // Appelé par la carte (fn_mapMouseButtonDown) avec la position touchée : la grille à 10 chiffres remplit le champ.
+        // Point demandé par la vue UCAV (fn_ucav "pickMap") : orbite ou Rechercher et tuer sur ce point.
+        if ((_s getOrDefault ["ucavPick", ""]) isNotEqualTo "") exitWith { ["picked", _arg] call comspec_atak_native_fnc_ucav; };
         _s set ["droneTaskGridVal", [_arg, 10] call comspec_atak_native_fnc_gridRef];
         _s set ["droneTab", "TASK"];
         ["INFO", format ["Point de la tâche : %1", [_arg, 8] call comspec_atak_native_fnc_gridRef], 3, 30] call comspec_atak_native_fnc_notify;
@@ -1808,6 +1842,10 @@ switch (_act) do {
         if ((_ev select 0) > (missionNamespace getVariable ["COMSPEC_ATAK_DroneEvtN", 0])) then {
             missionNamespace setVariable ["COMSPEC_ATAK_DroneEvtN", _ev select 0];
             _ev params ["", "_kind", "_pos", "_what"];
+            if (_kind isEqualTo "TAKEOFF") exitWith {
+                [[_what] call _takeoffWhy, "#e5483a"] call _log;
+                call _render;
+            };
             if (_kind isEqualTo "OBSTACLE") exitWith {
                 ["WARNING", "Drone : obstacle devant, arrêt en stationnaire"] call _say;
                 [format ["CQB : obstacle devant en %1, arrêt en stationnaire", [_pos, 8] call comspec_atak_native_fnc_gridRef], "#f2ab33"] call _log;
@@ -1835,19 +1873,33 @@ switch (_act) do {
         };
         // Capteur : seulement en vol et avec le retour vidéo.
         // Réglage serveur « Repérage automatique par drone » (désactivé par défaut) : sinon le pilote repère lui-même.
-        if ((_l select 2) && {((getPosATL _d) select 2) > 3} && {_m isNotEqualTo "STANDBY"} && {missionNamespace getVariable ["comspec_atak_native_drone_autospot", false]}) then { call _scan; };
+        if ((_l select 2) && {((getPosATL _d) select 2) > 3} && {_m isNotEqualTo "STANDBY"} && {missionNamespace getVariable ["comspec_atak_native_drone_autospot", false]}) then {
+            private _scanT0 = diag_tickTime;
+            call _scan;
+            ["drone : repérage", _scanT0] call comspec_atak_native_fnc_perfAcc;
+        };
         // Ordre qui n'avance pas : reprise automatique, une fois (pas en pilotage manuel ni en veille).
         if ((_l select 2) && {!(_m in ["MANUAL", "STANDBY", "STICK"])}) then { call _watch; };
         // Ordre du clic droit en attente : accusé ou silence du drone, à chaque seconde (liaison ou non, veille comprise).
         call _watchMap;
+        // Perf (lot 3) : télémétrie et incrustations réécrites seulement quand leur texte change (texte brut gardé sur le
+        // contrôle). Avant, les six textes étaient traduits, analysés et reposés à chaque seconde, changés ou non.
+        private _osdT0 = diag_tickTime;
+        private _osdPut = {
+            params ["_c", "_raw"];
+            if (isNull _c || {(_c getVariable ["cs_osd", 0]) isEqualTo _raw}) exitWith {};
+            _c setVariable ["cs_osd", _raw];
+            _c ctrlSetStructuredText parseText ((_raw) call comspec_atak_native_fnc_tr);
+        };
         private _osd = uiNamespace getVariable ["COMSPEC_ATAK_DroneOsd", controlNull];
-        if (!isNull _osd) then { _osd ctrlSetStructuredText parseText ((([_d, _l] call comspec_atak_native_fnc_droneOsd)) call comspec_atak_native_fnc_tr); };
+        if (!isNull _osd) then { [_osd, [_d, _l] call comspec_atak_native_fnc_droneOsd] call _osdPut; };
         private _feed = uiNamespace getVariable ["COMSPEC_ATAK_DroneFeedTxt", []];
         if ((count _feed) isEqualTo 5 && {!isNull (_feed select 0)}) then {
             private _t = [_d, _l, uiNamespace getVariable ["COMSPEC_ATAK_DroneFeedKind", "FEED"]] call comspec_atak_native_fnc_droneOsd;
-            { _x ctrlSetStructuredText parseText (((_t select _forEachIndex)) call comspec_atak_native_fnc_tr); } forEach _feed;
+            { [_x, _t select _forEachIndex] call _osdPut; } forEach _feed;
         };
         ["gimbalHud"] call comspec_atak_native_fnc_droneAction;
+        ["drone : OSD", _osdT0] call comspec_atak_native_fnc_perfAcc;
         // Journal de performance (retour de TTRD : le jeu rame avec le drone ou les photos) : toutes les 30 s, les caméras
         // qui rendent dans une texture (chacune redessine la scène à chaque image) et les images par seconde.
         if (diag_tickTime >= (missionNamespace getVariable ["COMSPEC_ATAK_PerfLogAt", 0])) then {
@@ -1872,8 +1924,13 @@ switch (_act) do {
         // lignes écrites, pas taille du journal : plafonné à 100 lignes, il ne se redessinait plus une fois plein.
         private _sig = [missionNamespace getVariable ["COMSPEC_ATAK_DroneLogN", 0], count (missionNamespace getVariable ["COMSPEC_ATAK_DroneTracks", createHashMap])];
         if (_sig isNotEqualTo (missionNamespace getVariable ["COMSPEC_ATAK_DroneSig", []])) then {
+            // Perf (lot 3) : au plus un rendu complet toutes les 2 s pour ces deux onglets (journal bavard, pistes qui
+            // défilent). La signature n'est retenue qu'une fois la page redessinée : la ligne arrivée entre-temps n'est
+            // pas perdue, elle s'affiche au passage suivant (une seconde plus tard au plus).
+            private _menus = (_s getOrDefault ["droneTab", "PILOT"]) in ["TARGETS", "LOG"] && {uiNamespace getVariable ["COMSPEC_ATAK_DroneMenusShown", false]};
+            if (_menus && {diag_tickTime - (missionNamespace getVariable ["COMSPEC_ATAK_DroneSigAt", -10]) < 2}) exitWith {};
             missionNamespace setVariable ["COMSPEC_ATAK_DroneSig", _sig];
-            if ((_s getOrDefault ["droneTab", "PILOT"]) in ["TARGETS", "LOG"] && {uiNamespace getVariable ["COMSPEC_ATAK_DroneMenusShown", false]}) then { call _render; };
+            if (_menus) then { missionNamespace setVariable ["COMSPEC_ATAK_DroneSigAt", diag_tickTime]; call _render; };
         };
     };
 };

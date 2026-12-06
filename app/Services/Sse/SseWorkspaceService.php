@@ -64,7 +64,7 @@ final class SseWorkspaceService
             }
         }
 
-        $interest = $this->interest->listForTenant($tenantId, []);
+        $interest = $this->interest->listForSession($tenantId);
         $interestPending = 0;
         foreach ($interest as $row) {
             $st = (string) ($row['status'] ?? '');
@@ -320,6 +320,30 @@ final class SseWorkspaceService
         $limit = max(5, min(60, $limit));
         $perSource = max(5, (int) ceil($limit / 3));
 
+        // Identifiants SSE (numéro d'identification, nom de code, DSE, nom de fiche) : en tête, avec les droits de lecture de chaque donnée.
+        try {
+            $identifiers = new SseIdentifierService();
+            foreach ($identifiers->search($tenantId, $q, $perSource) as $row) {
+                $type = (string) $row['entity_type'];
+                $def = SseIdentifierService::TYPES[$type] ?? null;
+                if ($def === null) {
+                    continue;
+                }
+                $entity = SseIdentifierAccess::entityRow($tenantId, $type, (int) $row['entity_id']);
+                if ($entity === null || !SseIdentifierAccess::canRead($type, $entity)) {
+                    continue;
+                }
+                $out[] = [
+                    'type' => $def['label'],
+                    'ref' => (string) $row['ident_no'],
+                    'label' => (string) $row['sheet_name'],
+                    'hint' => $row['codename'] . ' · ' . $row['dse'],
+                    'href' => url(sprintf($def['href'], (int) $row['entity_id'])),
+                ];
+            }
+        } catch (\Throwable) {
+        }
+
         try {
             foreach ($this->persons->searchForTenant($tenantId, $q, $perSource) as $p) {
                 $out[] = [
@@ -366,7 +390,7 @@ final class SseWorkspaceService
         }
 
         try {
-            foreach ($this->interest->listForTenant($tenantId, ['q' => $q]) as $row) {
+            foreach ($this->interest->listForSession($tenantId, $q, 20) as $row) {
                 $out[] = [
                     'type' => 'Dossier d’intérêt',
                     'ref' => (string) ($row['reference_code'] ?? ''),

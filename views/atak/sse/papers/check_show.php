@@ -7,6 +7,8 @@ $h = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, '
 /** @var array<string,mixed> $check */
 /** @var array<string,mixed>|null $doc */
 /** @var array<string,mixed>|null $person */
+/** @var array<string,mixed>|null $paperImage photo du papier visible par ce lecteur (SseCheckPaperImageService::view) */
+$paperImage = is_array($paperImage ?? null) ? $paperImage : null;
 $results = is_array($check['results'] ?? null) ? $check['results'] : [];
 /** Résultat d'un niveau en lignes lisibles « clé : valeur ». */
 $describe = static function (mixed $res) use (&$describe): string {
@@ -25,11 +27,9 @@ $describe = static function (mixed $res) use (&$describe): string {
 };
 require __DIR__ . '/_subnav.php';
 ?>
-<div class="breadcrumb">Athena / SSE / <a class="link" href="<?= $h(url('atak/sse/papiers/controles')) ?>">Contrôles reçus</a> / <strong><?= $h($check['ref']) ?></strong></div>
 
 <div class="page-heading">
     <div>
-        <div class="page-heading-overline">Contrôle d’identité // <?= $h($check['created_at']) ?></div>
         <h1><?= $h($check['ref']) ?></h1>
         <p>Verdict sur place : <span class="badge idp-verdict--<?= $h($check['verdict'] !== '' ? $check['verdict'] : 'none') ?>"><?= $h($check['verdict_label']) ?></span></p>
     </div>
@@ -38,6 +38,9 @@ require __DIR__ . '/_subnav.php';
         <?php if (!empty($check['grid'])): ?><div class="muted">Carroyage <?= $h($check['grid']) ?></div><?php endif; ?>
     </div>
 </div>
+
+<?php \App\Services\Sse\Links\SseLinksWidget::render('check', (int) $check['id']); ?>
+<?php \App\Services\Sse\Attach\SseAttachWindow::section('check', (int) $check['id']); ?>
 
 <section class="panel">
     <div class="panel-header"><div class="panel-title"><span class="panel-index">01</span> Ce qui a été présenté</div></div>
@@ -51,11 +54,20 @@ require __DIR__ . '/_subnav.php';
         <div><span class="muted">Opération</span><br><strong><?= $h($check['op_key'] ?? '—') ?></strong></div>
         <div><span class="muted">Dossier</span><br><strong><?= $h($check['case_ref'] ?? '—') ?></strong></div>
     </div>
+    <?php if ($paperImage !== null): ?>
+        <div class="panel-body idp-paper-shot">
+            <a href="<?= $h($paperImage['url']) ?>" target="_blank" rel="noopener"><img src="<?= $h($paperImage['thumb_url']) ?>" alt="Photo du papier présenté au contrôle <?= $h($check['ref']) ?>" loading="lazy"></a>
+            <p class="muted">Photo du papier prise par le contrôleur. Cliquez pour l’ouvrir en grand.</p>
+        </div>
+    <?php endif; ?>
     <div class="panel-body idp-actions">
         <?php if ($doc !== null): ?>
             <a class="btn btn--ghost" href="<?= $h(url('atak/sse/papiers/documents/' . (int) $doc['id'])) ?>">Papier du registre <?= $h($doc['ref']) ?></a>
         <?php else: ?>
             <span class="muted">Papier absent du registre.</span>
+            <?php if (!empty($canConsign) && (int) ($check['identity_id'] ?? 0) > 0 && trim((string) ($check['doc_number'] ?? '')) !== ''): ?>
+                <a class="btn" href="<?= $h(url('atak/sse/papiers/identites/' . (int) $check['identity_id'] . '?consigner=' . (int) $check['id'] . '#papiers')) ?>">Consigner ce papier</a>
+            <?php endif; ?>
         <?php endif; ?>
         <?php if ($person !== null): ?>
             <a class="btn btn--ghost" href="<?= $h(url('atak/sse/identites/' . (int) $person['id'])) ?>">Fiche personne <?= $h($person['display_name'] ?? ('IDN-' . (int) $person['id'])) ?></a>

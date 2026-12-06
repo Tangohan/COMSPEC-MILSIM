@@ -18,9 +18,9 @@ class CfgPatches {
         requiredVersion = 1.0;
         requiredAddons[] = {"comspec_overwatch_main", "cba_main", "cba_xeh", "cba_settings", "A3_Modules_F"};
         author = "COMSPEC";
-        version = 1.634;
-        versionStr = "1.6.34";
-        versionAr[] = {1, 6, 34};
+        version = 1.636;
+        versionStr = "1.6.36";
+        versionAr[] = {1, 6, 36};
         // 1.6.18 : écusson « Donateur Athena » (CfgUnitInsignia COMSPEC_Donor_*, fn_applyDonorPerk).
         // 1.6.19 : correctif de sécurité 2.4.1 (adresse d'Athena vérifiée avant la connexion, fn_connect).
         // 1.6.20 : revue du mod, tours 4 et 5 (regroupement ATAK natif 2.5.0).
@@ -38,6 +38,8 @@ class CfgPatches {
         // 1.6.32 : ATAK natif 2.9.39 — rôle affiché unique (fn_getUnitRole, fn_setUnitRole, fn_getUnitsList, fn_fillZeusGroupId), indicatif d'appareil choisi par le pilote remonté à Athena (fn_reportCrewedAirAssets).
         // 1.6.33 : ATAK natif 3.0.1 — optimisation : relais élu par sort natif (fn_initProxyTrackServer), count direct des tables, une seule boucle de masquage du panneau Tenues (fn_arsenalOverlayAction).
         // 1.6.34 : ATAK natif 3.0.5 — optimisation DLL : Perf.Stats (temps par commande callExtension) ajoutée aux commandes rapides (fn_extFast).
+        // 1.6.35 : ATAK natif 4.25.0 — compte non lié ou refusé : une seule pause partagée par tous les canaux (fn_linkGate, 60 s doublées jusqu'à 15 min), files d'envoi gardées (fn_outboxFlush, fn_queueMapMarker), une ligne de journal par changement d'état, aucun affichage.
+        // 1.6.36 : ATAK natif 4.29.0 — optimisation : menus ACE posés par file (fn_initACE), fiche opérateur arrêtée net sans Steam UID (fn_operatorProfileUidGate), file des gestionnaires de marqueurs (fn_markerEhQueue), images en double retirées.
     };
 };
 
@@ -72,6 +74,7 @@ class CfgFunctions {
             class sseCollectMedical {};
             class sseBiometricSample {};
             class sseSignAtak {};
+            class seekSignPad {};
             class sseOpenTerminal {};
             class sseOpenFromKeybind {};
             class sseHasTerminalItem {};
@@ -83,9 +86,20 @@ class CfgFunctions {
             class sseUnitSeed {};
             class sseTerminalPage {};
             class sseActiveCase {};
+            class sseCatalogue {};
+            class sseCatalogueSeek {};
             class sseApplyProfile {};
             class sseProfilePreset {};
             class sseEdenWriteField {};
+            // SEEK II : contrôle rapide, verdict, enrôlement, signer et envoyer, batterie.
+            class seekQuick {};
+            class seekVerdict {};
+            class seekState {};
+            class seekEnroll {};
+            class seekSend {};
+            class seekFx {};
+            class seekScale {};
+            class seekBattery {};
             // Fiches de renseignement simplifiées (rédacteur plein cadre ATAK)
             class intelNoteCatalog {};
             class intelNoteCache {};
@@ -198,7 +212,7 @@ class CfgFunctions {
             class aceAddSelfAction {};
             class aceSweepPlayerSelfActions {};
             class acePadAction {};
-            class onInterruptLoad {};
+            class athenaConfigEntries {};
             class log {};
             class logAtakEvent {};
             class logAtakStateChange {};
@@ -206,10 +220,12 @@ class CfgFunctions {
             class noteUplinkReturn {};
             class noteLinkTraffic {};
             class uplinkQuiet {};
+            class linkGate {};
             class arsenalOpen {};
             class aceLoadoutsRepair {};
             class uplinkHold {};
             class extDirect {};
+            class syncMark {};
             class extFast {};
             class startLogSession {};
             class logTransmission {};
@@ -377,6 +393,7 @@ class CfgFunctions {
             class applyOperatorProfileResponse {};
             class syncOperatorProfile {};
             class operatorProfileTick {};
+            class operatorProfileUidGate {};
             class initOperatorProfileSync {};
             class setCallsign {};
             class applyGroupIdFromCallsign {};
@@ -561,6 +578,7 @@ class CfgFunctions {
             class resolveBceMarkerText {};
             class resolveMarkerEhName {};
             class syncMapMarker {};
+            class markerEhQueue {};
             class isSyncableMapMarker {};
             class forceSyncMapMarkers {};
             class syncNearbyMapMarkers {};
@@ -891,8 +909,8 @@ class CfgFactionClasses
 #include "display_diag_isolate.hpp"
 #include "display_theater_survey.hpp"
 
-// Bouton menu Échap : injecté en SQF (DisplayLoad), pas via héritage RscDisplayInterrupt
-// — l’héritage config casse le démarrage Arma (Undefined base / Member already defined).
+// Menu Échap : plus aucun contrôle d'Overwatch connect. Ses entrées (état de la liaison, Dépannage liaison, Service Athéna)
+// rejoignent la Configuration ATHENA de l'ATAK natif (fn_athenaConfigEntries, appelé au preInit).
 
 // Modules Zeus/Eden — un seul CfgVehicles (deux class CfgVehicles = Member already defined)
 class CfgVehicles

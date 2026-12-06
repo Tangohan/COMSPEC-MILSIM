@@ -1,7 +1,7 @@
 private _perfT0 = diag_tickTime;
-// Profil : les écritures regroupées (fn_saveProfile, une par minute au plus) sont vidées en fin de mission.
+// Profil : les écritures regroupées (fn_saveProfile) et les sauvegardes périodiques sont vidées en fin de mission.
 {
-    addMissionEventHandler [_x, { if (missionNamespace getVariable ["COMSPEC_ProfileSavePending", false]) then { [true] call comspec_atak_native_fnc_saveProfile; }; }];
+    addMissionEventHandler [_x, { ["flush"] call comspec_atak_native_fnc_profileSave; }];
 } forEach ["Ended", "MPEnded"];
 /*
     Mémoire serveur de l'état partagé du téléphone, pour les joueurs qui rejoignent en cours de partie :
@@ -16,6 +16,8 @@ if (missionNamespace getVariable ["COMSPEC_ATAK_ServerInitDone", false]) exitWit
 missionNamespace setVariable ["COMSPEC_ATAK_ServerInitDone", true];
 // Le serveur a le mod : il écrit le plan partagé de l'app Plan (sinon les clients gardent leurs tracés en brouillon).
 missionNamespace setVariable ["COMSPEC_ATAK_PlanSrvOn", true, true];
+// Version du mod du serveur, une fois : référence des étiquettes « Version du mod » du Centre Zeus (fn_zeusCentre, fn_verCmp).
+missionNamespace setVariable ["COMSPEC_ATAK_ServerVersion", missionNamespace getVariable ["COMSPEC_ATAK_NativeVersion", ""], true];
 // Téléphones de joueurs ramassés par l'IA ennemie, exploitation du BFT et compromissions (fn_captureServer).
 ["init"] call comspec_atak_native_fnc_captureServer;
 // Socles de recharge CS-10 : mémoire, recharge et emplacements (fn_dockServer).
@@ -41,6 +43,10 @@ if (!hasInterface) then { ["init"] call comspec_atak_native_fnc_radioGuard; };
 ["initServer"] call comspec_atak_native_fnc_screenCast;
 // Écrans TOC : registre, données du réseau calculées ici pour tous (fn_tocFeed), écrans gardés d'une partie à l'autre.
 ["initServer"] call comspec_atak_native_fnc_tocScreen;
+// Salle TOC tenue (4.12.0) : droits, verrou, journal des actions, postes nommés, relève (fn_tocAccess).
+["init"] call comspec_atak_native_fnc_tocAccess;
+// Activité radio du camp (fn_tocRadio) : événements seulement, collecte éteinte tant que personne ne regarde.
+["initServer"] call comspec_atak_native_fnc_tocRadio;
 // IA et ATAK : IA équipées par le réglage ou la mission, leurs points PLI envoyés par le serveur (fn_aiAtak).
 ["init"] call comspec_atak_native_fnc_aiAtak;
 // Graphe de référence du maillage (fn_meshGraph) : une seconde entre deux regards, rien sans la liaison réaliste. La variable dit
@@ -49,14 +55,26 @@ missionNamespace setVariable ["COMSPEC_ATAK_MeshSrvOn", true, true];
 [{ ["serverTick"] call comspec_atak_native_fnc_meshGraph; }, 1] call COMSPEC_ATAK_PfhSpread;
 // Objet obligatoire pour le réseau (fn_netRequire) : le serveur lit les inventaires, rien à faire quand le réglage est vide.
 [{ ["serverTick"] call comspec_atak_native_fnc_netRequire; }, 2] call COMSPEC_ATAK_PfhSpread;
+// Mode de liaison de la mission (fn_linkMode) : le serveur seul compte les relais posés (Eden, Zeus) et publie « sat »
+// (aucun relais) ou « relay » (au moins un, même détruit) à tous, arrivées en cours de partie comprises.
+["serverInit"] call comspec_atak_native_fnc_linkMode;
+[{ ["serverTick"] call comspec_atak_native_fnc_linkMode; }, 2] call COMSPEC_ATAK_PfhSpread;
 // Bilan [PERF] sur un serveur dédié (le client le fait de son côté) : rien n'est écrit si rien n'a été mesuré.
-if (!hasInterface) then { [{ ["report"] call comspec_atak_native_fnc_perfAcc; }, 30] call COMSPEC_ATAK_PfhSpread; };
+// Images du serveur comptées à chaque image (fn_perfAcc "frame") : img/s moyens et mini de la fenêtre, 99e centile,
+// « Image figée » du serveur ; le bilan ajoute joueurs, unités, nœuds et diffusions du graphe du maillage.
+if (!hasInterface) then {
+    [{ ["frame"] call comspec_atak_native_fnc_perfAcc; }, 0] call CBA_fnc_addPerFrameHandler;
+    [{ ["report"] call comspec_atak_native_fnc_perfAcc; }, 30] call CBA_fnc_addPerFrameHandler;
+};
 // Registre des clés du maillage : mécanique de jeu, décochée par défaut (fn_meshKeys).
 ["init"] call comspec_atak_native_fnc_meshKeys;
 // Actions Zeus sur le maillage, droits vérifiés ici (fn_meshTools).
 ["init"] call comspec_atak_native_fnc_meshTools;
 // Nœuds simulés du maillage : événement refusé tant que le mode développeur est décoché (fn_devMeshSim).
 ["init"] call comspec_atak_native_fnc_devMeshSim;
+// Objets d'appui du mod cachés du Zeus (fn_zeusHide) : demandes des clients, puis balayage de ceux qui se réinscrivent.
+["comspec_atak_native_zeusHide", { params [["_objs", []]]; ["add", [_objs]] call comspec_atak_native_fnc_zeusHide; }] call CBA_fnc_addEventHandler;
+[{ ["sweep"] call comspec_atak_native_fnc_zeusHide; }, 30] call COMSPEC_ATAK_PfhSpread;
 // Adresse publique du serveur, pour reconnaître le serveur de la communauté (fn_serverPresence).
 ["serverInit"] call comspec_atak_native_fnc_serverPresence;
 // Téléphones accrochés aux gilets (fn_vestMount) restés seuls après une déconnexion.
@@ -143,6 +161,15 @@ addMissionEventHandler ["MarkerDeleted", { params ["_m"]; ["srvMeta", [_m, objNu
 ["comspec_atak_native_sideEvent", {
     params [["_ev", ""], ["_args", []], ["_side", ""]];
     if !(_ev in ["comspec_atak_native_logi", "comspec_atak_native_medevac", "comspec_atak_native_medevacStatus", "comspec_atak_native_bda", "comspec_atak_native_report", "comspec_atak_native_alert", "comspec_atak_native_orderAck", "comspec_atak_native_reportRcpt", "comspec_atak_native_tocMsg", "comspec_atak_native_localOrder", "comspec_atak_native_chatLocal", "comspec_atak_native_aiOrdState", "comspec_atak_native_fsState"]) exitWith {};
+    // Expéditeur réel (fn_eventSender) : le camp annoncé doit être le sien ; sinon l'événement est jeté (un client modifié ne peut
+    // pas écrire dans le flux d'un autre camp). Appel non distant (serveur, hôte) : cru comme avant.
+    private _snd = [] call comspec_atak_native_fnc_eventSender;
+    private _authentic = true;
+    if (!isNull _snd && {(str side group _snd) isNotEqualTo _side}) then {
+        _authentic = false;
+        ["WARN", "EVENT", format ["%1 jeté : camp annoncé %2, camp réel %3 (%4)", _ev, _side, str side group _snd, name _snd]] call comspec_atak_native_fnc_log;
+    };
+    if (!_authentic) exitWith {};
     [_ev, _args] call CBA_fnc_localEvent;
     private _to = allPlayers select { !local _x && {(str side group _x) isEqualTo _side} };
     // Compte rendu : auteur retenu pour ses accusés ; « MON GROUPE » ne part qu'aux joueurs du groupe (le client filtre aussi).

@@ -39,6 +39,12 @@ private _th = _tw * _ratio * ([0.92, 0.8] select (_l get "mini")); // mode PETIT
 private _secH = _font * 1.6;
 private _gw = _bw - 0.012 - 2 * _pad;
 private _apps = ["filter", ([] call comspec_atak_native_fnc_appList) select { [_x] call comspec_atak_native_fnc_appVisible }] call comspec_atak_native_fnc_appSpaces;
+// App SSE (fn_sseHub) : les apps qu'elle regroupe ne sont plus à la racine des sections, une seule tuile « SSE » les
+// ouvre. Leurs épingles et récentes passent à l'app SSE (« migrate ») ; mes groupes et la recherche les gardent, pages comme avant.
+["migrate"] call comspec_atak_native_fnc_sseHub;
+private _hubIds = ["rootHidden", _apps] call comspec_atak_native_fnc_sseHub;
+private _rootApps = _apps select { !((_x get "id") in _hubIds) };
+private _hubApps = _apps select { (_x get "id") in _hubIds };
 private _interactive = (uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) getOrDefault ["interactive", false];
 // Mode PETIT : champ de recherche compact (hauteur d'un en-tête de section), sans les puces de filtre.
 private _mini = _l get "mini";
@@ -112,6 +118,9 @@ if (_searchOn) then {
     _y = _y + _sh + ([_pad, _pad * 0.5] select _mini);
 };
 
+// Mode Essentiel (4.18.0, fn_essentialMode) : un bouton réduit le téléphone aux apps de base, le même bouton remet tout.
+_y = _y + (["bar", [_pad, _y, _gw, _font, _mini]] call comspec_atak_native_fnc_essentialMode);
+
 // Profil de rôle ou vue complète (fn_appSpaces) : le bouton pour passer de l'un à l'autre, rien sans profil ni apps regroupées.
 private _viewBar = ["viewBar"] call comspec_atak_native_fnc_appSpaces;
 if (_viewBar isNotEqualTo "") then {
@@ -132,7 +141,7 @@ private _pins = profileNamespace getVariable ["COMSPEC_ATAK_PinnedApps", []];
 if !(_pins isEqualType []) then { _pins = []; };
 private _secSel = [uiNamespace getVariable ["COMSPEC_ATAK_LauncherSection", ""], ""] select !_chipsOn;
 private _sections = [];
-{ _sections pushBackUnique (_x get "section"); } forEach _apps;
+{ _sections pushBackUnique (_x get "section"); } forEach _rootApps;
 // Filtre GROUPES (*FOLD) gardé : il était remis à TOUT ici (pas une section d'apps), le filtre ne filtrait rien.
 if (_secSel isNotEqualTo "" && {!(_secSel in ["*PIN", "*FOLD"])} && {!(_secSel in _sections)}) then { _secSel = ""; };
 if (_secSel isEqualTo "*PIN" && {(count _pins) isEqualTo 0}) then { _secSel = ""; };
@@ -364,7 +373,9 @@ private _byPage = createHashMap;
 { _byPage set [_x get "page", _x]; } forEach _apps;
 private _pinApps = (_pins apply { _byPage getOrDefault [_x, createHashMap] }) select { (count _x) > 0 };
 private _groups = [];
-private _secGroups = { { private _sec = _x; _groups pushBack [_sec, _sec, _apps select { (_x get "section") isEqualTo _sec }, _this, true]; } forEach _sections; };
+// Apps du dossier SSE : groupe montré seulement par la recherche (taper « Recherchés » trouve l'app, pas seulement le dossier).
+private _hubGroup = { if (_searchOn && {(count _this) > 0}) then { _groups pushBack ["", "SSE", _this, false, true]; }; };
+private _secGroups = { { private _sec = _x; _groups pushBack [_sec, _sec, _rootApps select { (_x get "section") isEqualTo _sec }, _this, true]; } forEach _sections; _hubApps call _hubGroup; };
 switch (true) do {
     case (_secSel isEqualTo "*PIN"): { _groups pushBack ["", "Épinglées", _pinApps, true, true]; };
     case (_secSel isEqualTo "*FOLD"): {
@@ -372,7 +383,10 @@ switch (true) do {
         // Recherche depuis GROUPES : toutes les apps, par section.
         if (_searchOn) then { false call _secGroups; };
     };
-    case (_secSel isNotEqualTo ""): { _groups pushBack ["", _secSel, _apps select { (_x get "section") isEqualTo _secSel }, true, true]; };
+    case (_secSel isNotEqualTo ""): {
+        _groups pushBack ["", _secSel, _rootApps select { (_x get "section") isEqualTo _secSel }, true, true];
+        (_hubApps select { (_x get "section") isEqualTo _secSel }) call _hubGroup;
+    };
     default {
         if ((count _pinApps) > 0) then { _groups pushBack ["*PIN", "Épinglées", _pinApps, true, false]; };
         private _rec = profileNamespace getVariable ["COMSPEC_ATAK_AppRecent", []];

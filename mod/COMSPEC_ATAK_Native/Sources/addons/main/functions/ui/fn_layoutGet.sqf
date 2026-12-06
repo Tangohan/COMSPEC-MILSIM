@@ -5,6 +5,64 @@
     La coque est la texture carrée du S7 (tools/src) ou d'un autre modèle (coques des rendus tools/render_phones.py,
     photos tools/frame_photos.py) ; l'écran occupe la zone transparente de chacune.
 */
+// 4.2.1 : disposition mémorisée. Un rendu de page l'appelait une dizaine de fois, chaque appel relisant l'inventaire
+// et recalculant toutes les zones. Elle est maintenant gardée pour une même combinaison d'entrées : état du téléphone
+// (en main, page carte, vue pilote, texture du JPC), réglages de mise en page du profil et du menu CBA, police,
+// résolution et safeZone, et ce qui dépend de l'équipement (modèle porté, terminal de bord, droit à l'appareil),
+// relu au plus toutes les 0,5 s, et tout de suite quand l'équipement, le véhicule ou le téléphone affiché changent.
+// Le calcul lui-même (corps ci-dessous, inchangé) tourne par l'appel interne ["#calcul"], sans passer par ce cache.
+// Effets de bord gardés : police (fn_fontSet) appliquée dans le calcul, COMSPEC_ATAK_FontMin et FontBody remis à
+// chaque lecture.
+if (isNil "_this" || {_this isNotEqualTo ["#calcul"]}) exitWith {
+    private _t0 = diag_tickTime;
+    if (isNil "COMSPEC_ATAK_LayoutEh" && {!isNil "CBA_fnc_addPlayerEventHandler"}) then {
+        COMSPEC_ATAK_LayoutEh = true;
+        { [_x, { COMSPEC_ATAK_LayoutInv = []; }] call CBA_fnc_addPlayerEventHandler; } forEach ["loadout", "vehicle", "unit"];
+    };
+    private _s0 = uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap];
+    // Équipement : relu au plus toutes les 0,5 s (positions du poste de commandement et du PC de TOC comprises).
+    private _invSig = [player, objectParent player, player getVariable ["COMSPEC_ATAK_PhoneForeign", 0], missionNamespace getVariable ["COMSPEC_ATAK_PhoneActive", ""]];
+    private _inv = missionNamespace getVariable ["COMSPEC_ATAK_LayoutInv", []];
+    if ((count _inv) < 3 || {_t0 - (_inv select 0) > 0.5} || {(_inv select 1) isNotEqualTo _invSig}) then {
+        private _term0 = [player] call comspec_atak_native_fnc_vehicleTerminal;
+        private _car0 = [player] call comspec_atak_native_fnc_phoneCarried;
+        private _ok0 = if ((_car0 select 2) isEqualTo "" && {(_car0 select 0) isNotEqualTo "s7"}) then { [_car0 select 0, player] call (missionNamespace getVariable ["COMSPEC_ATAK_ModelOk", { true }]) } else { true };
+        private _dev0 = if (_term0 in ["vehicle", "cp", "toc"]) then { [player, true] call comspec_atak_native_fnc_hasDevice } else { true };
+        _inv = [_t0, _invSig, [_term0, _car0, _ok0, _dev0]];
+        missionNamespace setVariable ["COMSPEC_ATAK_LayoutInv", _inv];
+    };
+    private _shellPref = profileNamespace getVariable ["COMSPEC_ATAK_Shell", "auto"];
+    private _key = [
+        _inv select 2,
+        _s0 getOrDefault ["interactive", false], _s0 getOrDefault ["quickView", ""], (_s0 getOrDefault ["activePage", ""]) isEqualTo "MAP", _s0 getOrDefault ["texture", false],
+        (_s0 getOrDefault ["activePage", ""]) in ["SSE", "WANTED", "FICHES", "SSEALERT", "SSEFIELD", "IDCHECK", "FICHIERS", "IDCOVER", "DATALINK"],
+        profileNamespace getVariable ["COMSPEC_ATAK_Mode", "MINI"], profileNamespace getVariable ["COMSPEC_ATAK_Orientation", "PORTRAIT"],
+        profileNamespace getVariable ["COMSPEC_ATAK_VehTablet", true], profileNamespace getVariable ["COMSPEC_ATAK_MiniScale", 1],
+        profileNamespace getVariable ["COMSPEC_ATAK_MiniAnchor", "BR"], profileNamespace getVariable ["COMSPEC_ATAK_TextScale", 1],
+        profileNamespace getVariable ["COMSPEC_ATAK_IconDensity", 0], _shellPref, _shellPref isEqualTo "auto" && {sunOrMoon < 0.5},
+        profileNamespace getVariable ["COMSPEC_ATAK_Offset_MINI_PORTRAIT", [0, 0]], profileNamespace getVariable ["COMSPEC_ATAK_Offset_MINI_LANDSCAPE", [0, 0]],
+        profileNamespace getVariable ["COMSPEC_ATAK_Offset_FULL_LANDSCAPE", [0, 0]], profileNamespace getVariable ["COMSPEC_ATAK_Offset_FULL_PORTRAIT", [0, 0]],
+        missionNamespace getVariable ["COMSPEC_ATAK_JpcTexH", 576], missionNamespace getVariable ["comspec_atak_native_full_scale", 1],
+        missionNamespace getVariable ["comspec_atak_native_font", "roboto"], missionNamespace getVariable ["COMSPEC_ATAK_FontFam", ""],
+        missionNamespace getVariable ["COMSPEC_ATAK_InspFull", false], missionNamespace getVariable ["COMSPEC_ATAK_InspOpen", false],
+        pixelW, pixelH, safeZoneX, safeZoneY, safeZoneW, safeZoneH
+    ];
+    private _memo = missionNamespace getVariable ["COMSPEC_ATAK_LayoutMemo", createHashMap];
+    private _hit = _memo getOrDefault [_key, []];
+    if ((count _hit) isEqualTo 3) exitWith {
+        COMSPEC_ATAK_FontMin = _hit select 1;
+        COMSPEC_ATAK_FontBody = _hit select 2;
+        ["disposition du téléphone (mémoire)", _t0] call comspec_atak_native_fnc_perfAcc;
+        +(_hit select 0)
+    };
+    private _res = ["#calcul"] call comspec_atak_native_fnc_layoutGet;
+    // Peu de combinaisons à la fois (porté, en main, carte, JPC) ; vidé au-delà de 16 (glisser de la coque, réglages).
+    if ((count _memo) >= 16) then { _memo = createHashMap; };
+    _memo set [_key, [+_res, COMSPEC_ATAK_FontMin, COMSPEC_ATAK_FontBody]];
+    missionNamespace setVariable ["COMSPEC_ATAK_LayoutMemo", _memo];
+    ["disposition du téléphone (calcul)", _t0] call comspec_atak_native_fnc_perfAcc;
+    _res
+};
 private _s = uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap];
 private _interactive = _s getOrDefault ["interactive", false];
 private _mode = toUpper (profileNamespace getVariable ["COMSPEC_ATAK_Mode", "MINI"]);
@@ -35,7 +93,7 @@ if (_term in ["vehicle", "cp", "toc"] && {profileNamespace getVariable ["COMSPEC
 private _visLand = (createHashMapFromArray [
     ["s7", [0.1025, 0.2798, 0.9263, 0.8535]], ["rugged", [0.1802, 0.3521, 0.8013, 0.7329]], ["iphone", [0.1035, 0.3071, 0.9580, 0.8042]], ["tablet", [0.1655, 0.3237, 0.8105, 0.6772]],
     ["keys", [0.1655, 0.3237, 0.8105, 0.6772]], ["sonim", [0.1089, 0.2456, 0.8613, 0.7031]],
-    ["s23", [0.1392, 0.2983, 0.8330, 0.7036]], ["ip17", [0.1167, 0.3154, 0.8755, 0.7866]]
+    ["s23", [0.1392, 0.2983, 0.8330, 0.7036]], ["ip17", [0.1177, 0.3169, 0.8745, 0.7866]]
 ]) getOrDefault [_model, []];
 if (_visLand isEqualTo []) then { _model = "s7"; _visLand = [0.1025, 0.2798, 0.9263, 0.8535]; };
 // Vertical : texture tournée d'un quart de tour horaire.
@@ -46,7 +104,7 @@ private _scrLand = (createHashMapFromArray [
     ["keys", [0.2217, 0.3666, 0.7549, 0.6336]], ["tablet", [0.2217, 0.3666, 0.7549, 0.6336]], ["sonim", [0.2220, 0.3477, 0.7552, 0.6528]],
     ["s23", [0.2221, 0.3449, 0.7553, 0.6553]],
     // iPhone 17 Pro : l'écran commence après la Dynamic Island (zone sûre d'iOS en paysage), l'île reste sur la coque.
-    ["ip17", [0.2221, 0.3801, 0.7553, 0.6201]]
+    ["ip17", [0.2219, 0.3805, 0.7551, 0.6204]]
 ]) getOrDefault [_model, [0.2222, 0.3496, 0.7549, 0.6509]];
 _scrLand params ["_sx0", "_sy0", "_sx1", "_sy1"];
 private _scr = [[1 - _sy1, _sx0, 1 - _sy0, _sx1], _scrLand] select _land;
@@ -131,10 +189,15 @@ COMSPEC_ATAK_FontMin = [_fontCaption, 0] select _texture; // texture : coordonn�
 // <t size='0.8'> (aides, sous-titres) reste au niveau des légendes. Texture (JPC) : taille de la classe, inchangée.
 COMSPEC_ATAK_FontBody = [_font * 1.15, 0] select _texture;
 private _statusH = _font * 1.45;
-private _appH = _font * 1.9;
 private _dock = !_land;
 // Carte en mode PETIT : ni dock ni rail (le bouton « apps » de la barre d'app y mène), la carte prend toute la largeur.
 private _slim = _mini && {!_texture} && {(_s getOrDefault ["activePage", ""]) isEqualTo "MAP"};
+// 4.2.2 : barre d'app à la hauteur de ce qu'elle montre. Téléphone porté en mode petit : pas de boutons, seulement le
+// titre, barre resserrée à la taille de la barre d'état. Carte en mode petit portée : ni titre (fn_titleFit) ni boutons,
+// la barre disparaît et la carte remonte jusqu'à la barre d'état (retour joueur : bande noire vide d'une fois et demie la
+// barre d'état). La pastille « main + touche » et les bandeaux de notification se posent alors sur le haut de la carte.
+private _appH = _font * ([1.9, 1.5] select (_mini && {!_interactive} && {!_texture}));
+if (_slim && {!_interactive}) then { _appH = 0; };
 private _dockH = [0, _font * 2.9] select (_dock && {!_slim});
 private _railW = [_font * 2.9 / _ratio, 0] select (_dock || _slim);
 // Panneau SITUATION repliable (réglage profil). Retour de jeu : à 24 % de l'écran, titres et valeurs se coupaient
@@ -143,6 +206,20 @@ private _inspW = [0, _sw * ([0.34, 0.74] select (missionNamespace getVariable ["
 private _pad = _sw * 0.012;
 private _bodyY = _sy + _statusH + _appH;
 private _bodyH = _sh - _statusH - _appH - _dockH;
+// Coque de l'app SSE (fn_sseHub) : une page SSE ouverte laisse en haut de la zone de contenu la place de la barre SOMMAIRE + fonctions,
+// que fn_pageRender dessine. Les pages mesurent leur zone avec « body » : elles se placent sous la barre sans rien changer.
+// Hauteur de la barre = rangées d'onglets réellement dessinées : en petit format portrait (ou texte agrandi), quatre onglets
+// (SOMMAIRE + trois fonctions) ne tiennent pas sur une rangée et le composant « tabs » de fn_formRender passe à la ligne ;
+// une seule rangée réservée cachait la seconde. Même règle que ce composant : libellé le plus long (11 caractères,
+// « CONTRÔLE ID ») à la taille plancher, largeur du formulaire (marges de fn_formRender et barre de défilement déduites).
+private _sseTabH = _font * 1.55 * 1.05;
+private _sseMinF = ([_fontCaption, 0] select _texture) max (_fontSmall * 0.6);
+private _sseNeed = 11 * _sseMinF * 0.55 * pixelW / pixelH;
+private _sseW = (_sw - _railW) - 0.014 - _pad * 4;
+private _ssePer = 4;
+while { _ssePer > 1 && {_sseNeed > (_sseW / _ssePer) * 0.86} } do { _ssePer = _ssePer - 1; };
+private _sseRows = ceil (4 / _ssePer);
+private _sseH = [0, _sseRows * (_sseTabH + pixelH * 2) - pixelH * 2 + _pad * 3.6] select ((_s getOrDefault ["activePage", ""]) in ["SSE", "WANTED", "FICHES", "SSEALERT", "SSEFIELD", "IDCHECK", "FICHIERS", "IDCOVER", "DATALINK"]);
 
 // Coque : texture de nuit (silhouette sombre) ou de jour à la couleur choisie (coyote, vert OD, noir).
 private _night = switch (profileNamespace getVariable ["COMSPEC_ATAK_Shell", "auto"]) do { case "day": { false }; case "night": { true }; default { sunOrMoon < 0.5 }; };
@@ -151,14 +228,16 @@ private _shellSfx = if (_night) then { "_night" } else { ["", "_" + _tint] selec
 createHashMapFromArray [
     ["mode", _mode], ["offsetKey", _offKey], ["visible", [_dx + _dw * _vx0, _dy + _dh * _vy0, _dw * (_vx1 - _vx0), _dh * (_vy1 - _vy0)]], ["mini", _mini], ["orientation", _orient], ["landscape", _land], ["interactive", _interactive], ["dock", _dock],
     ["phone", [_dx, _dy, _dw, _dh]], ["texture", _texture], ["phoneTexture", if (_texture) then { "" } else { if (_model isEqualTo "s7") then { format ["\z\comspec_atak_native\addons\main\data\phone_%1%2.paa", ["portrait", "landscape"] select _land, _shellSfx] } else {
-        format ["\z\comspec_atak_native\addons\main\data\phone_%1_%2%3.paa", ["portrait", "landscape"] select _land, _model, ["", "_night"] select _night] } }],
+        // Tablette à touches : les coques de la tablette (identiques octet pour octet, copies retirées en 4.2.1).
+        format ["\z\comspec_atak_native\addons\main\data\phone_%1_%2%3.paa", ["portrait", "landscape"] select _land, [_model, "tablet"] select (_model isEqualTo "keys"), ["", "_night"] select _night] } }],
     ["model", _model], ["terminal", _term],
     ["device", [_sx, _sy, _sw, _sh]],
     ["status", [_sx, _sy, _sw, _statusH]],
     ["appbar", [_sx, _sy + _statusH, _sw, _appH]],
     ["dockRect", [_sx, _sy + _sh - _dockH, _sw, _dockH]],
     ["rail", [_sx, _bodyY, _railW, _bodyH]],
-    ["body", [_sx + _railW, _bodyY, _sw - _railW, _bodyH]],
+    ["body", [_sx + _railW, _bodyY + _sseH, _sw - _railW, _bodyH - _sseH]],
+    ["sseStrip", [_sx + _railW, _bodyY, _sw - _railW, _sseH]],
     ["inspW", _inspW],
     ["font", _font],
     ["fontSmall", _fontSmall],
@@ -173,6 +252,9 @@ createHashMapFromArray [
     ["listH", _font * 2.4],
     ["tap", _font * 1.9],
     ["sp1", _pad], ["sp2", _pad * 2], ["sp3", _pad * 3], ["sp4", _pad * 4],
+    // 4.2.2 : largeur moyenne d'un caractère du texte courant (fontSmall), en unités horizontales : base des seuils de
+    // colonnes de fn_layoutCols (mise en page paysage d'abord), qui suivent ainsi la taille réelle du texte.
+    ["colChar", _fontSmall * 0.55 / _ratio],
     ["cols", (([[6, 5] select _mini, 3] select (!_land)) + (profileNamespace getVariable ["COMSPEC_ATAK_IconDensity", 0])) max 2],
     ["pad", _pad]
 ]

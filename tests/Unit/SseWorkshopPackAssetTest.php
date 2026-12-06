@@ -16,6 +16,11 @@ final class SseWorkshopPackAssetTest extends TestCase
     public function testBuildScriptsPointAtAddonBuilderLikeOverwatch(): void
     {
         $root = $this->sseRoot();
+        // Les scripts .bat ne sont plus suivis par Git depuis le signalement antivirus du Workshop (#1858) : le test
+        // ne vaut que sur un poste qui les a gardés en local.
+        if (!is_file($root . DIRECTORY_SEPARATOR . 'build_pbo.bat') || !is_file($root . DIRECTORY_SEPARATOR . 'build_mod.bat')) {
+            self::markTestSkipped('build_pbo.bat et build_mod.bat ne sont plus suivis par Git (#1858).');
+        }
         $build = (string) file_get_contents($root . DIRECTORY_SEPARATOR . 'build_pbo.bat');
         $wrapper = (string) file_get_contents($root . DIRECTORY_SEPARATOR . 'build_mod.bat');
 
@@ -65,7 +70,7 @@ final class SseWorkshopPackAssetTest extends TestCase
         foreach ([
             'main', 'core', 'generator', 'evidence', 'intel', 'interaction',
             'zeus', 'eden', 'ui', 'network', 'digital', 'biometrics',
-            'compat_ace', 'compat_bii',
+            'compat_ace', 'compat_bii', 'ia_rp',
         ] as $component) {
             self::assertFileExists($addons . DIRECTORY_SEPARATOR . $component . DIRECTORY_SEPARATOR . 'config.cpp');
             self::assertFileExists($addons . DIRECTORY_SEPARATOR . $component . DIRECTORY_SEPARATOR . '$PBOPREFIX$');

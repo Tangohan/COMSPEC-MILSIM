@@ -238,12 +238,14 @@ use App\Middleware\AtakModuleSanctionMiddleware;
 use App\Middleware\AtakWebAccessMiddleware;
 use App\Middleware\SsePortalAccessMiddleware;
 use App\Middleware\SseConfidentialityMiddleware;
+use App\Middleware\SseSectionAccessMiddleware;
 use App\Middleware\CourrierModuleSanctionMiddleware;
 use App\Controllers\Web\ActivityHubController;
 use App\Controllers\Web\MemberAlertsController;
 use App\Controllers\Web\CommunityCalendarFeedController;
 use App\Controllers\Web\OperateurTerrainController;
 use App\Controllers\Api\IntegrationsPublicEventsController;
+use App\Controllers\Admin\Organization\OrganizationDiscordBotController;
 use App\Controllers\Admin\Organization\OrganizationIntegrationsController;
 use App\Controllers\Admin\Organization\ComplianceBundleExportController;
 use App\Controllers\Admin\Organization\DoctrineAdminController;
@@ -264,7 +266,7 @@ return function (Router $router) {
     $mwAtakWeb = [AtakWebAccessMiddleware::class, AtakModuleSanctionMiddleware::class];
     $mwAtakMemberOnly = [AuthMiddleware::class, AtakModuleSanctionMiddleware::class];
     $mwSseClearance = [SsePortalAccessMiddleware::class];
-    $mwSsePortal = [SsePortalAccessMiddleware::class, SseConfidentialityMiddleware::class];
+    $mwSsePortal = [SsePortalAccessMiddleware::class, SseConfidentialityMiddleware::class, SseSectionAccessMiddleware::class];
     $mwCourrier = [AuthMiddleware::class, CourrierModuleSanctionMiddleware::class];
 
     $router->get('/', [HomeController::class, 'index']);
@@ -297,6 +299,7 @@ return function (Router $router) {
     $router->get('/cookies', [LegalController::class, 'cookies']);
     $router->get('/mentions-legales', [LegalController::class, 'legalNotice']);
     $router->get('/cgu', [LegalController::class, 'terms']);
+    $router->get('/code-de-conduite', [LegalController::class, 'conduct']);
     $router->get('/cgv', [LegalController::class, 'sales']);
     $router->get('/demande-donnees', [LegalController::class, 'gdprRequestForm']);
     $router->post('/demande-donnees', [LegalController::class, 'gdprRequestSubmit']);
@@ -345,6 +348,9 @@ return function (Router $router) {
     $router->get('/discord/roles-lies/retour', [\App\Controllers\Web\DiscordLinkedRolesController::class, 'callback'], [AuthMiddleware::class]);
     $router->post('/account/discord/actualiser', [\App\Controllers\Web\DiscordLinkedRolesController::class, 'sync'], [AuthMiddleware::class]);
     $router->post('/account/discord/delier', [\App\Controllers\Web\DiscordLinkedRolesController::class, 'unlink'], [AuthMiddleware::class]);
+    // « Continuer avec Discord » : connexion / départ d'inscription avec le compte Discord (sans session requise).
+    $router->get('/discord/connexion', [\App\Controllers\Web\DiscordLoginController::class, 'start']);
+    $router->get('/discord/connexion/retour', [\App\Controllers\Web\DiscordLoginController::class, 'callback']);
     $router->get('/traduire-site', [\App\Controllers\Web\SiteTranslationController::class, 'hub']);
     $router->get('/traduire-site/dico/{code}.js', [\App\Controllers\Web\SiteTranslationController::class, 'dictionary']);
     $router->post('/traduire-site/propositions/{id}', [\App\Controllers\Web\SiteTranslationController::class, 'decide']);
@@ -451,6 +457,10 @@ return function (Router $router) {
     $router->post('/logout', [AuthController::class, 'logout']);
     $router->get('/forgot-password', [AuthController::class, 'showForgotPassword'], [GuestMiddleware::class]);
     $router->post('/forgot-password', [AuthController::class, 'sendResetLink'], [GuestMiddleware::class]);
+    $router->get('/contester-sanction', [\App\Controllers\Auth\PlatformBanAppealController::class, 'show']);
+    $router->post('/contester-sanction/lien', [\App\Controllers\Auth\PlatformBanAppealController::class, 'requestLink']);
+    $router->post('/contester-sanction/deposer', [\App\Controllers\Auth\PlatformBanAppealController::class, 'submit']);
+    $router->post('/contester-sanction/repondre', [\App\Controllers\Auth\PlatformBanAppealController::class, 'reply']);
     $router->get('/reset-password', [AuthController::class, 'showResetPassword'], [GuestMiddleware::class]);
     $router->post('/reset-password', [AuthController::class, 'processResetPassword'], [GuestMiddleware::class]);
     $router->get('/evenements', [CommunityEventsController::class, 'index'], [AuthMiddleware::class]);
@@ -468,10 +478,36 @@ return function (Router $router) {
     $router->post('/api/events/{id}/rsvp', [CommunityEventsController::class, 'rsvpApi'], [AuthMiddleware::class]);
     $router->get('/dashboard', [HomeController::class, 'dashboard'], [AuthMiddleware::class]);
     $router->get('/jnet', [JnetPortalController::class, 'home'], [AuthMiddleware::class]);
+    $router->get('/jnet/espaces', [JnetPortalController::class, 'hub'], [AuthMiddleware::class]);
     $router->get('/jnet/unite', [JnetPortalController::class, 'unit'], [AuthMiddleware::class]);
     $router->get('/jnet/u/{id}', [JnetPortalController::class, 'unitSpace'], [AuthMiddleware::class]);
+    $router->get('/jnet/u/{id}/entree', [JnetPortalController::class, 'unitEntry'], [AuthMiddleware::class]);
+    $router->get('/jnet/u/{id}/recherche', [JnetPortalController::class, 'unitSearch'], [AuthMiddleware::class]);
+    $router->get('/jnet/u/{id}/personnaliser', [JnetPortalController::class, 'customizeSpace'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/personnaliser', [JnetPortalController::class, 'customizeSpaceSave'], [AuthMiddleware::class]);
     $router->post('/jnet/u/{id}/echanges', [JnetPortalController::class, 'postExchange'], [AuthMiddleware::class]);
     $router->post('/jnet/echanges/{id}/lu', [JnetPortalController::class, 'acknowledgeExchange'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/echanges/{eid}/relayer', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'relay'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/presence', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'presence'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/taches', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'addTask'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/taches/{tid}', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'taskAction'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/pages', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'createPage'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/pages/ordre', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'reorderPages'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/partager', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'share'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/relancer', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'remind'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/pages/{pid}', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'savePage'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/pages/{pid}/supprimer', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'deletePage'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/pages/{pid}/deplacer', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'movePage'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/pages/{pid}/case', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'togglePageTodo'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/pages/{pid}/vote', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'vote'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/pages/{pid}/reaction', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'react'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/pages/{pid}/commentaire', [\App\Controllers\Web\JnetUnitWorkspaceController::class, 'comment'], [AuthMiddleware::class]);
+    $router->get('/jnet/liens/recherche', [\App\Controllers\Web\JnetLinksController::class, 'search'], [AuthMiddleware::class]);
+    $router->get('/jnet/liens/nouveau', [JnetPortalController::class, 'linkNew'], [AuthMiddleware::class]);
+    $router->post('/jnet/liens', [\App\Controllers\Web\JnetLinksController::class, 'create'], [AuthMiddleware::class]);
+    $router->post('/jnet/liens/{id}/supprimer', [\App\Controllers\Web\JnetLinksController::class, 'remove'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/liaisons', [\App\Controllers\Web\JnetLinksController::class, 'createUnitLink'], [AuthMiddleware::class]);
+    $router->post('/jnet/u/{id}/liaisons/{lid}/fin', [\App\Controllers\Web\JnetLinksController::class, 'endUnitLink'], [AuthMiddleware::class]);
     $router->get('/jnet/personnel', [JnetPortalController::class, 'personnel'], [AuthMiddleware::class]);
     $router->get('/jnet/personnel/{id}', [JnetPortalController::class, 'personnelShow'], [AuthMiddleware::class]);
     $router->get('/jnet/operations', [JnetPortalController::class, 'operations'], [AuthMiddleware::class]);
@@ -486,8 +522,93 @@ return function (Router $router) {
     $router->post('/jnet/courrier/nouveau', [JnetPortalController::class, 'mailSend'], [AuthMiddleware::class]);
     $router->post('/jnet/courrier/lu', [JnetPortalController::class, 'mailMarkAllRead'], [AuthMiddleware::class]);
     $router->post('/jnet/courrier/{id}/reponse', [JnetPortalController::class, 'mailReply'], [AuthMiddleware::class]);
+    // Comptes rendus post-op dans le JNET : mêmes données et mêmes droits que /back-office/atak/comptes-rendus (AarReportAccess).
+    $router->get('/jnet/comptes-rendus', [\App\Controllers\Web\JnetReportsController::class, 'index'], [AuthMiddleware::class]);
+    $router->get('/jnet/comptes-rendus/{id}', [\App\Controllers\Web\JnetReportsController::class, 'show'], [AuthMiddleware::class]);
+    $router->post('/jnet/comptes-rendus/{id}/statut', [\App\Controllers\Web\JnetReportsController::class, 'status'], [AuthMiddleware::class]);
+    $router->post('/jnet/comptes-rendus/{id}/actions/basculer', [\App\Controllers\Web\JnetReportsController::class, 'toggleAction'], [AuthMiddleware::class]);
     $router->get('/jnet/systeme', [JnetPortalController::class, 'system'], [AuthMiddleware::class]);
     $router->post('/jnet/systeme/bascule', [JnetPortalController::class, 'switchPortal'], [AuthMiddleware::class]);
+    // Espace commun : éléments épinglés (le droit de publier pour l'organisation et la visibilité sont revérifiés côté serveur).
+    $router->post('/jnet/commun/epingles', [\App\Controllers\Web\JnetCommonController::class, 'pin'], [AuthMiddleware::class]);
+    $router->post('/jnet/commun/epingles/ordre', [\App\Controllers\Web\JnetCommonController::class, 'reorder'], [AuthMiddleware::class]);
+    $router->post('/jnet/commun/epingles/{id}/retirer', [\App\Controllers\Web\JnetCommonController::class, 'unpin'], [AuthMiddleware::class]);
+    $router->post('/jnet/commun/epingles/{id}/deplacer', [\App\Controllers\Web\JnetCommonController::class, 'move'], [AuthMiddleware::class]);
+    /*
+     * Pages « Ma situation » du membre dans JNET (/jnet/moi/*), en un seul bloc. Mêmes contrôleurs, mêmes droits et mêmes données
+     * qu'avant : la connexion et un contexte de communauté réelle (l'ancienne exception ma-situation d'OrganizationAdminMiddleware,
+     * sans droit de gestion), puis chaque contrôleur revérifie côté serveur et ne lit que la session (jamais un identifiant de
+     * membre venu de la requête). Chaque route passe par JnetMemberBridge, qui choisit l'habillage selon que le contrôleur est
+     * migré (JNET_MOI_READY) ou non. Table des pages et téléchargements : App\Support\JnetMemberPaths.
+     * Les anciennes adresses : lectures redirigées en 301 (BackOfficeLegacyRedirects et la boucle ci-dessous), envois toujours
+     * servis à /back-office/ma-situation/… (anciens formulaires, mod, e-mails) ; le filet CSRF couvre aussi /jnet/moi/.
+     */
+    $mwMoi = [AuthMiddleware::class, NonDefaultTenantMiddleware::class];
+    $moi = static fn (string $controller, string $action, ?string $owner = null): \Closure => \App\Support\JnetMemberBridge::handler($controller, $action, $owner);
+    $moiPapers = \App\Controllers\Admin\MemberIdentityPapersController::class;
+    $moiCover = \App\Controllers\Admin\MemberCoverExportController::class;
+    $router->get('/jnet/moi/ma-fiche', $moi(MemberSituationController::class, 'maFiche', PersonnelController::class), $mwMoi);
+    $router->get('/jnet/moi/ma-fiche/modifier', $moi(PersonnelController::class, 'editSelfBackOffice'), $mwMoi);
+    $router->get('/jnet/moi/unite', $moi(MemberSituationController::class, 'unite'), $mwMoi);
+    $router->get('/jnet/moi/evenements', $moi(MemberSituationController::class, 'evenements'), $mwMoi);
+    $router->get('/jnet/moi/qualifications', $moi(MemberSituationController::class, 'qualifications'), $mwMoi);
+    $router->get('/jnet/moi/qualifications/{awardId}/brevet', $moi(MemberSituationController::class, 'downloadBrevet'), $mwMoi);
+    $router->post('/jnet/moi/qualifications/{awardId}/generer-brevet', $moi(MemberSituationController::class, 'generateBrevet'), $mwMoi);
+    $router->post('/jnet/moi/qualifications/affichage', $moi(\App\Controllers\Admin\MemberQualificationDisplayController::class, 'toggleMine'), $mwMoi);
+    $router->get('/jnet/moi/avancement', $moi(MemberAdvancementController::class, 'index'), $mwMoi);
+    $router->post('/jnet/moi/avancement/{campaignId}/volontaire', $moi(MemberAdvancementController::class, 'volunteer'), $mwMoi);
+    $router->post('/jnet/moi/avancement/demande', $moi(MemberAdvancementController::class, 'requestAdvancement'), $mwMoi);
+    $router->post('/jnet/moi/avancement/affectation', $moi(MemberAdvancementController::class, 'requestAssignment'), $mwMoi);
+    $router->get('/jnet/moi/carriere', $moi(MemberSituationController::class, 'carriere'), $mwMoi);
+    $router->get('/jnet/moi/decorations', $moi(MemberSituationController::class, 'decorations'), $mwMoi);
+    $router->get('/jnet/moi/dotation', $moi(MemberSituationController::class, 'dotation'), $mwMoi);
+    $router->get('/jnet/moi/coffre', $moi(MemberSituationController::class, 'coffre'), $mwMoi);
+    $router->get('/jnet/moi/mes-demarches', $moi(MemberSituationController::class, 'mesDemarches', RhWorkspaceController::class), $mwMoi);
+    $router->get('/jnet/moi/carnet-de-vol', $moi(PilotLogbookController::class, 'mine'), $mwMoi);
+    $router->post('/jnet/moi/carnet-de-vol/ajouter', $moi(PilotLogbookController::class, 'add'), $mwMoi);
+    $router->post('/jnet/moi/carnet-de-vol/{entryId}/modifier', $moi(PilotLogbookController::class, 'update'), $mwMoi);
+    $router->post('/jnet/moi/carnet-de-vol/{entryId}/supprimer', $moi(PilotLogbookController::class, 'delete'), $mwMoi);
+    $router->get('/jnet/moi/mes-papiers', $moi($moiPapers, 'mine'), $mwMoi);
+    $router->post('/jnet/moi/mes-papiers/couverture', $moi($moiCover, 'generateMine'), $mwMoi);
+    $router->post('/jnet/moi/mes-papiers/etat-civil', $moi($moiPapers, 'alignMine'), $mwMoi);
+    $router->get('/jnet/moi/mes-papiers/couverture/{exportId}/telecharger', $moi($moiCover, 'downloadMine'), $mwMoi);
+    $router->get('/jnet/moi/liaison-atak', $moi(MemberSituationController::class, 'liaisonAtak'), $mwMoi);
+    $router->get('/jnet/moi/appareils', $moi(MemberSituationController::class, 'appareils'), $mwMoi);
+    $router->post('/jnet/moi/appareils/retirer', $moi(MemberSituationController::class, 'revokeAppareil'), $mwMoi);
+    $router->get('/jnet/moi/premiere-liaison', $moi(MemberSituationController::class, 'premiereLiaison', AtakFirstLinkController::class), $mwMoi);
+    $router->get('/jnet/moi/musique', $moi(MusicLibraryController::class, 'index'), $mwMoi);
+    $router->post('/jnet/moi/musique/envoyer', $moi(MusicLibraryController::class, 'upload'), $mwMoi);
+    $router->get('/jnet/moi/musique/ecouter/{id}', $moi(MusicLibraryController::class, 'listen'), $mwMoi);
+    $router->post('/jnet/moi/musique/morceaux/{id}/modifier', $moi(MusicLibraryController::class, 'trackUpdate'), $mwMoi);
+    $router->post('/jnet/moi/musique/morceaux/{id}/supprimer', $moi(MusicLibraryController::class, 'trackDelete'), $mwMoi);
+    $router->post('/jnet/moi/musique/morceaux/{id}/moderer', $moi(MusicLibraryController::class, 'trackModerate'), $mwMoi);
+    $router->post('/jnet/moi/musique/morceaux/{id}/duree', $moi(MusicLibraryController::class, 'trackDuration'), $mwMoi);
+    $router->post('/jnet/moi/musique/playlists/creer', $moi(MusicLibraryController::class, 'playlistCreate'), $mwMoi);
+    $router->post('/jnet/moi/musique/playlists/{id}/modifier', $moi(MusicLibraryController::class, 'playlistUpdate'), $mwMoi);
+    $router->post('/jnet/moi/musique/playlists/{id}/supprimer', $moi(MusicLibraryController::class, 'playlistDelete'), $mwMoi);
+    $router->post('/jnet/moi/musique/playlists/{id}/ajouter', $moi(MusicLibraryController::class, 'playlistAdd'), $mwMoi);
+    $router->post('/jnet/moi/musique/playlists/{id}/retirer', $moi(MusicLibraryController::class, 'playlistRemove'), $mwMoi);
+    $router->post('/jnet/moi/musique/playlists/{id}/deplacer', $moi(MusicLibraryController::class, 'playlistMove'), $mwMoi);
+    // Fiabilisation des données : la fiche du membre, relue bloc par bloc (adresse construite par JnetMemberPaths, hors table des 17 pages).
+    $moiCampaign = \App\Controllers\Web\MemberDataCampaignController::class;
+    $router->get('/' . \App\Support\JnetMemberPaths::path('fiabilisation'), $moi($moiCampaign, 'index'), $mwMoi);
+    $router->post('/' . \App\Support\JnetMemberPaths::path('fiabilisation/repondre'), $moi($moiCampaign, 'answer'), $mwMoi);
+    $router->post('/' . \App\Support\JnetMemberPaths::path('fiabilisation/confirmer'), $moi($moiCampaign, 'confirm'), $mwMoi);
+    $router->post('/' . \App\Support\JnetMemberPaths::path('fiabilisation/tout-confirmer'), $moi($moiCampaign, 'confirmAll'), $mwMoi);
+    $router->get('/' . \App\Support\JnetMemberPaths::path('fiabilisation/plus-tard'), $moi($moiCampaign, 'later'), $mwMoi);
+    // Anciennes adresses à paramètres (téléchargements, flux audio) : 301 en un saut, requête conservée. Les pages sans paramètre
+    // sont dans BackOfficeLegacyRedirects (JnetMemberPaths::legacyRedirects()).
+    foreach (\App\Support\JnetMemberPaths::DOWNLOADS as $moiDownload) {
+        $router->get('/' . \App\Support\JnetMemberPaths::legacyPath($moiDownload), static function (\App\Core\Request $r, array $p) use ($moiDownload): \App\Core\Response {
+            $slug = $moiDownload;
+            foreach ($p as $name => $value) {
+                $slug = str_replace('{' . $name . '}', rawurlencode((string) $value), $slug);
+            }
+            $query = http_build_query($r->queryParams(), '', '&', PHP_QUERY_RFC3986);
+
+            return \App\Core\Response::redirect(\App\Support\JnetMemberPaths::url($slug) . ($query !== '' ? '?' . $query : ''), 301);
+        });
+    }
     // Anciennes routes JNET → nouvelles
     $router->get('/jnet/sync', [JnetPortalController::class, 'sync'], [AuthMiddleware::class]);
     $router->get('/jnet/theatre', [JnetPortalController::class, 'theatre'], [AuthMiddleware::class]);
@@ -495,6 +616,25 @@ return function (Router $router) {
     $router->get('/jnet/intentions', [JnetPortalController::class, 'intents'], [AuthMiddleware::class]);
     $router->get('/jnet/effectifs', [JnetPortalController::class, 'roster'], [AuthMiddleware::class]);
     $router->get('/jnet/applications', [JnetPortalController::class, 'apps'], [AuthMiddleware::class]);
+    // Photothèque de l'extranet : photos terrain, visages étiquetés à la main, masques, commentaires, versement SSE.
+    $router->get('/jnet/photos', [\App\Controllers\Web\PhotoLibraryController::class, 'index'], [AuthMiddleware::class]);
+    $router->get('/jnet/photos/cibles', [\App\Controllers\Web\PhotoLibraryController::class, 'targets'], [AuthMiddleware::class]);
+    $router->get('/jnet/photos/{id}', [\App\Controllers\Web\PhotoLibraryController::class, 'show'], [AuthMiddleware::class]);
+    $router->get('/jnet/photos/{id}/image', [\App\Controllers\Web\PhotoLibraryController::class, 'image'], [AuthMiddleware::class]);
+    $router->get('/jnet/photos/{id}/donnees', [\App\Controllers\Web\PhotoLibraryController::class, 'data'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/visages', [\App\Controllers\Web\PhotoLibraryController::class, 'tagAdd'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/visages/{tid}', [\App\Controllers\Web\PhotoLibraryController::class, 'tagUpdate'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/visages/{tid}/retirer', [\App\Controllers\Web\PhotoLibraryController::class, 'tagRemove'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/masques', [\App\Controllers\Web\PhotoLibraryController::class, 'maskAdd'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/masques/{mid}/retirer', [\App\Controllers\Web\PhotoLibraryController::class, 'maskRemove'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/commentaires', [\App\Controllers\Web\PhotoLibraryController::class, 'commentAdd'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/commentaires/{cid}', [\App\Controllers\Web\PhotoLibraryController::class, 'commentEdit'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/commentaires/{cid}/supprimer', [\App\Controllers\Web\PhotoLibraryController::class, 'commentDelete'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/commentaires/{cid}/signaler', [\App\Controllers\Web\PhotoLibraryController::class, 'commentReport'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/etiquettes', [\App\Controllers\Web\PhotoLibraryController::class, 'labelAdd'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/etiquettes/retirer', [\App\Controllers\Web\PhotoLibraryController::class, 'labelRemove'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/sse', [\App\Controllers\Web\PhotoLibraryController::class, 'sseTransfer'], [AuthMiddleware::class]);
+    $router->post('/jnet/photos/{id}/sse/retirer', [\App\Controllers\Web\PhotoLibraryController::class, 'sseWithdraw'], [AuthMiddleware::class]);
     $router->get('/publier', [\App\Controllers\Web\PublicationLauncherController::class, 'index'], [AuthMiddleware::class]);
     $router->get('/articles', [MiniArticlesController::class, 'index'], [AuthMiddleware::class]);
     $router->get('/articles/{slug}', [MiniArticlesController::class, 'show'], [AuthMiddleware::class]);
@@ -509,6 +649,29 @@ return function (Router $router) {
     $router->post('/activite/messages/lu', [ActivityHubController::class, 'markTenantMessagesRead'], [AuthMiddleware::class]);
     $router->get('/calendrier/abonnement/{token}', [CommunityCalendarFeedController::class, 'ics']);
     $router->get('/operateur/terrain', [OperateurTerrainController::class, 'index'], [AuthMiddleware::class]);
+    // Outils opérateur : page d'accueil des outils de chaque membre, et « Mon identité » (identités, papiers, couvertures).
+    // Le membre n'agit que sur son propre compte ; écritures en POST avec jeton CSRF (OperatorHubController).
+    $opHub = \App\Controllers\Web\OperatorHubController::class;
+    $router->get('/operateur', [$opHub, 'index'], [AuthMiddleware::class]);
+    $router->post('/operateur/favoris', [$opHub, 'favorite'], [AuthMiddleware::class]);
+    $router->post('/operateur/acces/demander', [$opHub, 'accessRequest'], [AuthMiddleware::class]);
+    $router->post('/operateur/acces/annuler', [$opHub, 'accessCancel'], [AuthMiddleware::class]);
+    $router->get('/operateur/identite', [$opHub, 'identities'], [AuthMiddleware::class]);
+    $router->post('/operateur/identite/identites', [$opHub, 'identitySave'], [AuthMiddleware::class]);
+    $router->post('/operateur/identite/identites/{id}/photo', [$opHub, 'identityPhoto'], [AuthMiddleware::class]);
+    $router->post('/operateur/identite/identites/{id}/archiver', [$opHub, 'identityArchive'], [AuthMiddleware::class]);
+    $router->post('/operateur/identite/identites/{id}/activer', [$opHub, 'identityActivate'], [AuthMiddleware::class]);
+    $router->post('/operateur/identite/identites/{id}/principale', [$opHub, 'identityPrimary'], [AuthMiddleware::class]);
+    $router->post('/operateur/identite/identites/{id}', [$opHub, 'identitySave'], [AuthMiddleware::class]);
+    $router->get('/operateur/identite/documents', [$opHub, 'documents'], [AuthMiddleware::class]);
+    $router->post('/operateur/identite/documents', [$opHub, 'documentRequest'], [AuthMiddleware::class]);
+    $router->get('/operateur/identite/documents/{id}/specimen', [$opHub, 'documentSpecimen'], [AuthMiddleware::class]);
+    $router->post('/operateur/identite/documents/{id}/action', [$opHub, 'documentAction'], [AuthMiddleware::class]);
+    // Anciennes adresses des couvertures : il n'y a plus que des identités, tout renvoie à /operateur/identite.
+    $router->get('/operateur/identite/couverture', [$opHub, 'legacyCovers'], [AuthMiddleware::class]);
+    $router->post('/operateur/identite/couverture', [$opHub, 'legacyCovers'], [AuthMiddleware::class]);
+    $router->get('/operateur/identite/couverture/{id}/telecharger', [$opHub, 'legacyCovers'], [AuthMiddleware::class]);
+    $router->post('/operateur/identite/couverture/{id}', [$opHub, 'legacyCovers'], [AuthMiddleware::class]);
     $mwOperationalBoardEdit = [AuthMiddleware::class, OperationalBoardEditMiddleware::class];
     $router->get('/tableau-operationnel/p/{token}', [OperationalBoardController::class, 'publicWall']);
     $router->get('/tableau-operationnel', [OperationalBoardController::class, 'portalIndex'], [AuthMiddleware::class, OperationalBoardViewMiddleware::class]);
@@ -587,6 +750,7 @@ return function (Router $router) {
     $router->post('/mon-service/tache/{id}/accuser', [ActionCenterController::class, 'acknowledgeTask'], [AuthMiddleware::class]);
     $router->post('/mon-service/tache/{id}/demarrer', [ActionCenterController::class, 'startTask'], [AuthMiddleware::class]);
     $router->post('/mon-service/tache/{id}/terminer', [ActionCenterController::class, 'completeTask'], [AuthMiddleware::class]);
+    $router->post('/mon-service/circuit/{id}/avis', [ActionCenterController::class, 'giveOpinion'], [AuthMiddleware::class]);
     $router->get('/pointage', [PointageController::class, 'index'], [AuthMiddleware::class]);
     $router->post('/pointage/rsvp', [PointageController::class, 'rsvp'], [AuthMiddleware::class]);
     $router->post('/pointage/check-in', [PointageController::class, 'checkIn'], [AuthMiddleware::class]);
@@ -606,6 +770,78 @@ return function (Router $router) {
     $router->get('/salle-de-guerre', [WarRoomController::class, 'index'], [AuthMiddleware::class]);
     $router->get('/templates-unite', [UnitTemplatesController::class, 'index'], [AuthMiddleware::class]);
     $router->get('/federation', [FederationController::class, 'index'], [AuthMiddleware::class]);
+    // Poste TOC web et plans d'opération (docs/TOC-WEB.md) : membre connecté, droit atak.toc.use vérifié par les contrôleurs.
+    $tocWeb = \App\Controllers\Web\AtakTocController::class;
+    $tocApi = \App\Controllers\Api\AtakTocApiController::class;
+    $planApi = \App\Controllers\Api\AtakPlanApiController::class;
+    $router->get('/atak/toc', [$tocWeb, 'console'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/plans', [$tocWeb, 'plans'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/plans/aide', [$tocWeb, 'planHelp'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/plans/lien/{token}', [$tocWeb, 'sharedLink'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/plans/{id}/export.json', [$tocWeb, 'exportJson'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/plans/{id}/export.geojson', [$tocWeb, 'exportGeoJson'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/plans/{id}/export.kml', [$tocWeb, 'exportKml'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/plans/{id}/export.pdf', [$tocWeb, 'exportPdf'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/plans/{id}', [$tocWeb, 'editor'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/state', [$tocApi, 'state'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/action', [$tocApi, 'action'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/journal', [$tocApi, 'journal'], $mwAtakMemberOnly);
+    // Actions sur les téléphones en jeu (droit atak.toc.phone, fonction activée par la communauté, CSRF, journal).
+    $tocPhone = \App\Controllers\Api\AtakTocPhoneController::class;
+    $router->get('/atak/toc/api/phones', [$tocPhone, 'index'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/phones/events', [$tocPhone, 'events'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/phones/settings', [$tocPhone, 'settings'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/phones/{ref}', [$tocPhone, 'show'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/phones/{ref}/notify', [$tocPhone, 'notify'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/phones/{ref}/ring', [$tocPhone, 'ring'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/phones/{ref}/ring-stop', [$tocPhone, 'ringStop'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/phones/{ref}/locate', [$tocPhone, 'locate'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/phones/{ref}/triangulate', [$tocPhone, 'triangulate'], $mwAtakMemberOnly);
+    // Panneau Rapports du poste (BDA, comptes rendus, SITREP, 9-line) : lecture, lu / non lu, accusé, jonction à un plan, PDF.
+    $tocReports = \App\Controllers\Api\AtakTocReportsApiController::class;
+    $router->get('/atak/toc/api/reports', [$tocReports, 'index'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/reports/read-all', [$tocReports, 'readAll'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/reports/plans', [$tocReports, 'plans'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/reports/{key}', [$tocReports, 'show'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/reports/{key}/read', [$tocReports, 'read'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/reports/{key}/ack', [$tocReports, 'ack'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/reports/{key}/attach', [$tocReports, 'attach'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/reports/{key}/export.pdf', [$tocReports, 'pdf'], $mwAtakMemberOnly);
+    // Fiche de check-in CAS vierge (app JTAC du téléphone, onglet CKIN : la même fiche remplie sort par export.pdf).
+    $router->get('/atak/toc/cas-checkin.pdf', [$tocReports, 'casCheckinBlank'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/reset', [$tocApi, 'reset'], $mwAtakMemberOnly);
+    // Suppression, corbeille de 15 minutes et purge de la carte du poste TOC (docs/TOC-WEB.md) : droits vérifiés par le contrôleur.
+    $tocElements = \App\Controllers\Api\AtakTocElementsApiController::class;
+    $router->get('/atak/toc/api/elements/trash', [$tocElements, 'trash'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/elements/delete', [$tocElements, 'delete'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/elements/undo', [$tocElements, 'undo'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/elements/pin', [$tocElements, 'pin'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/elements/archive', [$tocElements, 'archive'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/purge/status', [$tocElements, 'purgeStatus'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/purge/authors', [$tocElements, 'purgeAuthors'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/purge/preview', [$tocElements, 'purgePreview'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/purge/start', [$tocElements, 'purgeStart'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/purge/step', [$tocElements, 'purgeStep'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/purge/cancel', [$tocElements, 'purgeCancel'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/plans', [$planApi, 'index'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans', [$planApi, 'store'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/plans/{id}', [$planApi, 'show'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans/{id}', [$planApi, 'update'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans/{id}/elements', [$planApi, 'elements'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans/{id}/phases', [$planApi, 'phases'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/plans/{id}/versions', [$planApi, 'versions'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans/{id}/versions', [$planApi, 'saveVersion'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans/{id}/versions/{vid}/restore', [$planApi, 'restore'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans/{id}/duplicate', [$planApi, 'duplicate'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans/{id}/delete', [$planApi, 'destroy'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans/{id}/share-link', [$planApi, 'shareLink'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/plans/{id}/comments', [$planApi, 'comments'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans/{id}/comments', [$planApi, 'comments'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans/{id}/publish', [$planApi, 'publish'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/plans/{id}/game-import', [$planApi, 'gameImport'], $mwAtakMemberOnly);
+    $router->post('/atak/toc/api/plans/{id}/import', [$planApi, 'importFile'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/orbat', [$planApi, 'orbat'], $mwAtakMemberOnly);
+    $router->get('/atak/toc/api/terrain/{mapId}/dem', [$planApi, 'dem'], $mwAtakMemberOnly);
     $router->get('/atak/passerelle', [AtakMapGatewayController::class, 'index'], $mwAtakMemberOnly);
     $router->post('/atak/passerelle/creer', [AtakMapGatewayController::class, 'create'], $mwAtakMemberOnly);
     $router->post('/atak/passerelle/rejoindre', [AtakMapGatewayController::class, 'redeem'], $mwAtakMemberOnly);
@@ -642,6 +878,7 @@ return function (Router $router) {
     $router->post('/account/sessions/fermer-les-autres', [AccountController::class, 'revokeOtherSessions'], [AuthMiddleware::class]);
     $router->get('/account/donnees', [AccountPrivacyController::class, 'index'], [AuthMiddleware::class]);
     $router->post('/account/donnees/export', [AccountPrivacyController::class, 'export'], [AuthMiddleware::class]);
+    $router->post('/account/donnees/region', [AccountPrivacyController::class, 'saveRegion'], [AuthMiddleware::class]);
     $router->post('/account/donnees/supprimer', [AccountPrivacyController::class, 'requestDeletion'], [AuthMiddleware::class]);
     $router->post('/account/donnees/annuler-suppression', [AccountPrivacyController::class, 'cancelDeletion'], [AuthMiddleware::class]);
     $router->get('/rh/charte', [HrCharterController::class, 'show'], [AuthMiddleware::class]);
@@ -680,12 +917,18 @@ return function (Router $router) {
     $router->post('/9-line/indicatif', [\App\Controllers\Web\AtakNineLineViewController::class, 'jtacCallsign'], [AuthMiddleware::class]);
     $router->post('/9-line/appareils/indicatif', [\App\Controllers\Web\AtakNineLineViewController::class, 'aircraftCallsign'], [AuthMiddleware::class]);
     $router->post('/9-line/{id}/supprimer', [\App\Controllers\Web\AtakNineLineViewController::class, 'delete'], [AuthMiddleware::class]);
+    $router->post('/9-line/{id}/nom', [\App\Controllers\Web\AtakNineLineViewController::class, 'rename'], [AuthMiddleware::class]);
+    // Fraîcheur des données du jeu : bandeau des pages 9-LINE, TOC et fiche ; diagnostic par joueur (responsables).
+    $router->get('/synchro-jeu', [\App\Controllers\Web\GameSyncFreshnessController::class, 'summary'], [AuthMiddleware::class]);
+    $router->get('/synchro-jeu/joueurs', [\App\Controllers\Web\GameSyncFreshnessController::class, 'players'], [AuthMiddleware::class]);
     $router->post('/account/security/devices/revoke', [\App\Controllers\Web\AtakDeviceSecurityController::class, 'revoke'], [AuthMiddleware::class]);
     $router->post('/account/security/devices/mobile/revoke', [\App\Controllers\Web\AtakDeviceSecurityController::class, 'revokeMobile'], [AuthMiddleware::class]);
     $router->get('/account/image', [AccountController::class, 'image'], [AuthMiddleware::class]);
     $router->post('/account/image', [AccountController::class, 'image'], [AuthMiddleware::class]);
     $router->get('/account/banner', [AccountController::class, 'banner'], [AuthMiddleware::class]);
     $router->post('/account/banner', [AccountController::class, 'banner'], [AuthMiddleware::class]);
+    $router->get('/account/personnage', [\App\Controllers\Web\AccountCharacterController::class, 'edit'], [AuthMiddleware::class]);
+    $router->post('/account/personnage', [\App\Controllers\Web\AccountCharacterController::class, 'edit'], [AuthMiddleware::class]);
     $router->get('/account/portrait', [AccountController::class, 'portrait'], [AuthMiddleware::class]);
     $router->post('/account/portrait', [AccountController::class, 'portrait'], [AuthMiddleware::class]);
     $router->get('/account/password', [AccountController::class, 'password'], [AuthMiddleware::class]);
@@ -702,7 +945,7 @@ return function (Router $router) {
     $router->get('/personnel/{id}/correction', [\App\Controllers\Web\PersonnelCorrectionController::class, 'form'], [AuthMiddleware::class]);
     $router->post('/personnel/{id}/correction', [\App\Controllers\Web\PersonnelCorrectionController::class, 'submit'], [AuthMiddleware::class]);
     $router->post('/personnel/{id}/correction/{requestId}/annuler', [\App\Controllers\Web\PersonnelCorrectionController::class, 'cancelOwn'], [AuthMiddleware::class]);
-    $router->get('/back-office/personnel/corrections', [\App\Controllers\Web\PersonnelCorrectionController::class, 'index'], [AuthMiddleware::class]);
+    // GET /back-office/personnel/corrections : onglet « Corrections » de Demandes RH (BackOfficeTabs), l'ancienne adresse répond 301.
     $router->post('/back-office/personnel/corrections/appliquer', [\App\Controllers\Web\PersonnelCorrectionController::class, 'applyDirect'], [AuthMiddleware::class]);
     $router->post('/back-office/personnel/corrections/lot', [\App\Controllers\Web\PersonnelCorrectionController::class, 'decideBatch'], [AuthMiddleware::class]);
     $router->post('/back-office/personnel/corrections/{id}/decide', [\App\Controllers\Web\PersonnelCorrectionController::class, 'decide'], [AuthMiddleware::class]);
@@ -775,6 +1018,8 @@ return function (Router $router) {
     $router->post('/m/api/marqueurs', [\App\Controllers\Web\AtakMobileAppsController::class, 'markerStore']);
     $router->post('/m/api/marqueurs/{id}', [\App\Controllers\Web\AtakMobileAppsController::class, 'markerUpdate']);
     $router->post('/m/api/marqueurs/{id}/supprimer', [\App\Controllers\Web\AtakMobileAppsController::class, 'markerDelete']);
+    $router->post('/m/api/carte/effacer', [\App\Controllers\Web\AtakMobileAppsController::class, 'mapClear']);
+    $router->post('/m/api/carte/effacer/annuler', [\App\Controllers\Web\AtakMobileAppsController::class, 'mapClearUndo']);
     $router->get('/m/api/briefs', [\App\Controllers\Web\AtakMobileAppsController::class, 'briefsData']);
     $router->post('/m/api/briefs/{id}/reponse', [\App\Controllers\Web\AtakMobileAppsController::class, 'briefRespond']);
     $router->get('/m/api/suivi/{id}', [\App\Controllers\Web\AtakMobileAppsController::class, 'noticeStatus']);
@@ -887,10 +1132,34 @@ return function (Router $router) {
     $router->post('/equipment/wardrobes/collections', [ArsenalWardrobeController::class, 'storeCollection'], [AuthMiddleware::class]);
     $router->post('/equipment/wardrobes/collections/{id}/delete', [ArsenalWardrobeController::class, 'destroyCollection'], [AuthMiddleware::class]);
     $router->post('/equipment/wardrobes/{id}/delete', [ArsenalWardrobeController::class, 'destroyWardrobe'], [AuthMiddleware::class]);
+    // Configurateur d'équipement (armes, accessoires, tenues, kits) : avant /equipment/{slug}.
+    $router->get('/equipment/configurateur', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'index'], [AuthMiddleware::class]);
+    $router->get('/equipment/configurateur/catalogue', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'catalogue'], [AuthMiddleware::class]);
+    $router->post('/equipment/configurateur/catalogue/import', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'importCatalog'], [AuthMiddleware::class]);
+    $router->post('/equipment/configurateur/catalogue/base', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'baseCatalog'], [AuthMiddleware::class]);
+    $router->get('/equipment/configurateur/script-export.sqf', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'exportScript'], [AuthMiddleware::class]);
+    $router->get('/equipment/configurateur/sources', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'sources'], [AuthMiddleware::class]);
+    $router->get('/equipment/configurateur/source', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'source'], [AuthMiddleware::class]);
+    $router->post('/equipment/configurateur/analyser', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'analyse'], [AuthMiddleware::class]);
+    $router->post('/equipment/configurateur/enregistrer', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'save'], [AuthMiddleware::class]);
+    $router->get('/equipment/configurateur/kits/{id}/versions', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'versions'], [AuthMiddleware::class]);
+    $router->get('/equipment/configurateur/kits/{id}/versions/{version}', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'version'], [AuthMiddleware::class]);
+    $router->post('/equipment/configurateur/kits/{id}/versions/{version}/restaurer', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'restore'], [AuthMiddleware::class]);
+    $router->get('/equipment/configurateur/membre', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'memberData'], [AuthMiddleware::class]);
+    $router->post('/equipment/configurateur/favori', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'favorite'], [AuthMiddleware::class]);
+    $router->post('/equipment/configurateur/pre-kits', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'savePrekit'], [AuthMiddleware::class]);
+    $router->post('/equipment/configurateur/pre-kits/{id}/supprimer', [\App\Controllers\Web\EquipmentConfiguratorController::class, 'deletePrekit'], [AuthMiddleware::class]);
     $router->get('/equipment/{slug}', [EquipmentController::class, 'show'], [AuthMiddleware::class]);
-    // Modpacks retirés : les mods sont servis par le Steam Workshop, les anciennes adresses mènent au guide d'installation.
-    foreach (['/modpacks', '/modpacks/images/{id}', '/modpacks/{id}/download', '/modpacks/{slug}'] as $legacyModpack) {
-        $router->get($legacyModpack, fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('atak/mod')), [AuthMiddleware::class]);
+    $modpack = \App\Controllers\Web\PublicModpackController::class;
+    $router->get('/modpacks', [$modpack, 'index']);
+    $router->get('/modpacks/telecharger', [$modpack, 'download']);
+    $router->get('/modpacks/telecharger-mod', [$modpack, 'downloadItem']);
+    $router->get('/modpacks/telecharger-selection', [$modpack, 'downloadSelection']);
+    $router->post('/modpacks/bloc', [$modpack, 'uploadBlock'], [AuthMiddleware::class]);
+    $router->post('/modpacks/publier', [$modpack, 'publish'], [AuthMiddleware::class]);
+    $router->post('/modpacks/reglages', [$modpack, 'configure'], [AuthMiddleware::class]);
+    foreach (['/modpacks/images/{id}', '/modpacks/{id}/download', '/modpacks/{slug}'] as $legacyModpack) {
+        $router->get($legacyModpack, fn () => \App\Core\Response::redirect(url('modpacks')));
     }
     /*
      * Ancien LMS « Formations » : ses pages sont servies par l'Academy (mêmes contrôleurs, mêmes droits, mêmes données).
@@ -956,8 +1225,21 @@ return function (Router $router) {
     $router->get('/back-office/renseignement/acces', [\App\Controllers\Admin\AdminSseAccessController::class, 'index'], [AuthMiddleware::class]);
     $router->post('/back-office/renseignement/acces', [\App\Controllers\Admin\AdminSseAccessController::class, 'issue'], [AuthMiddleware::class]);
     $router->post('/back-office/renseignement/acces/{id}/revoquer', [\App\Controllers\Admin\AdminSseAccessController::class, 'revoke'], [AuthMiddleware::class]);
+    // Centre de gestion des accès : habilitation et dérogations des membres (mêmes garde-fous que le bloc « Accès SSE » de la fiche effectifs).
+    $router->post('/back-office/renseignement/acces/personnels/habilitation', [\App\Controllers\Admin\AdminSseAccessController::class, 'peopleClearance'], [AuthMiddleware::class]);
+    $router->post('/back-office/renseignement/acces/personnels/acces', [\App\Controllers\Admin\AdminSseAccessController::class, 'peopleAccess'], [AuthMiddleware::class]);
+    $router->post('/back-office/renseignement/acces/personnels/{id}/regles/{ruleId}/retirer', [\App\Controllers\Admin\AdminSseAccessController::class, 'peopleRuleRevoke'], [AuthMiddleware::class]);
     $router->get('/back-office/renseignement/codes', [SsePortalController::class, 'staffEnter'], [AuthMiddleware::class]);
+    // Back-office › Renseignement › Fichiers SSE (atak.sse.files.admin) : fiches, fusion, extractions, journal, réglages.
+    $boSseFiles = \App\Controllers\Admin\AdminSseFilesController::class;
+    $router->get('/back-office/renseignement/fichiers', [$boSseFiles, 'index'], [AuthMiddleware::class]);
+    $router->post('/back-office/renseignement/fichiers/fusion', [$boSseFiles, 'merge'], [AuthMiddleware::class]);
+    $router->post('/back-office/renseignement/fichiers/extractions/{id}', [$boSseFiles, 'moderate'], [AuthMiddleware::class]);
+    $router->post('/back-office/renseignement/fichiers/reglages', [$boSseFiles, 'settingsSave'], [AuthMiddleware::class]);
+    $router->post('/back-office/renseignement/fichiers/contextes', [$boSseFiles, 'contextsSave'], [AuthMiddleware::class]);
+    $router->get('/back-office/renseignement/fichiers/{tab}', [$boSseFiles, 'index'], [AuthMiddleware::class]);
     $router->get('/back-office/renseignement', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/renseignement/acces')), [AuthMiddleware::class]);
+    $router->get('/atak/sse/accueil', [SsePortalController::class, 'home'], $mwSsePortal);
     $router->get('/atak/sse/operations', [SsePortalController::class, 'operations'], $mwSsePortal);
     $router->get('/atak/sse/workspace', [SseIntelligenceWorkspaceController::class, 'show'], $mwSsePortal);
     $router->post('/atak/sse/workspace/inbox/decide', [SseIntelligenceWorkspaceController::class, 'inboxDecide'], $mwSsePortal);
@@ -969,8 +1251,34 @@ return function (Router $router) {
     $router->post('/atak/sse/workspace/analyse/constats/{id}', [SseIntelligenceWorkspaceController::class, 'analysisFindingDecide'], $mwSsePortal);
     $router->get('/atak/sse/recherche', [SsePortalController::class, 'search'], $mwSsePortal);
     $router->get('/atak/sse/recherche/suggestions', [SsePortalController::class, 'searchSuggest'], $mwSsePortal);
+    $router->post('/atak/sse/identifiants/{type}/{id}', [\App\Controllers\Web\SseIdentifiersController::class, 'update'], $mwSsePortal);
     $router->get('/atak/sse/identites', [SsePortalController::class, 'identitiesIndex'], $mwSsePortal);
+    // Page Personnes (vue de travail) : actions groupées et réglage avant /{id} ; tiroir d'aperçu et actions d'une fiche.
+    $router->post('/atak/sse/identites/lot', [\App\Controllers\Web\SsePersonWorkController::class, 'batch'], $mwSsePortal);
+    $router->post('/atak/sse/identites/reglages', [\App\Controllers\Web\SsePersonWorkController::class, 'settings'], $mwSsePortal);
+    $router->get('/atak/sse/identites/{id}/apercu', [\App\Controllers\Web\SsePersonWorkController::class, 'drawer'], $mwSsePortal);
+    $router->post('/atak/sse/identites/{id}/classer', [\App\Controllers\Web\SsePersonWorkController::class, 'classify'], $mwSsePortal);
+    $router->post('/atak/sse/identites/{id}/verrouiller', [\App\Controllers\Web\SsePersonWorkController::class, 'lock'], $mwSsePortal);
+    $router->post('/atak/sse/identites/{id}/deverrouiller', [\App\Controllers\Web\SsePersonWorkController::class, 'unlock'], $mwSsePortal);
+    $router->post('/atak/sse/identites/{id}/clore', [\App\Controllers\Web\SsePersonWorkController::class, 'close'], $mwSsePortal);
+    $router->post('/atak/sse/identites/{id}/rouvrir', [\App\Controllers\Web\SsePersonWorkController::class, 'reopen'], $mwSsePortal);
     $router->get('/atak/sse/identites/{id}', [SsePortalController::class, 'identityShow'], $mwSsePortal);
+    $router->post('/atak/sse/identites/{id}/registre', [\App\Controllers\Web\SsePersonRegistryController::class, 'create'], $mwSsePortal);
+    // Fiches PDF d'une personne ou d'une identité (identification, vigilance, renseignement, contrôle, avis) : éditeur, brouillons, aperçu, émission.
+    $router->post('/atak/sse/identites/emission/vigilances/{id}/renouveler', [\App\Controllers\Web\SseVigilanceController::class, 'renew'], $mwSsePortal);
+    $router->post('/atak/sse/identites/emission/vigilances/{id}/lever', [\App\Controllers\Web\SseVigilanceController::class, 'lift'], $mwSsePortal);
+    $router->get('/atak/sse/identites/emission/phrases', [\App\Controllers\Web\SseSheetController::class, 'phrases'], $mwSsePortal);
+    $router->post('/atak/sse/identites/emission/phrases', [\App\Controllers\Web\SseSheetController::class, 'phraseSave'], $mwSsePortal);
+    $router->post('/atak/sse/identites/emission/phrases/{id}/supprimer', [\App\Controllers\Web\SseSheetController::class, 'phraseDelete'], $mwSsePortal);
+    $router->get('/atak/sse/identites/emissions/{id}/pdf', [\App\Controllers\Web\SseSheetController::class, 'download'], $mwSsePortal);
+    $router->post('/atak/sse/identites/emissions/{id}/reemettre', [\App\Controllers\Web\SseSheetController::class, 'reissueHigher'], $mwSsePortal);
+    $router->get('/atak/sse/identites/emission/{kind}/{id}/{model}', [\App\Controllers\Web\SseSheetController::class, 'editor'], $mwSsePortal);
+    $router->get('/atak/sse/identites/emission/{kind}/{id}/{model}/defauts', [\App\Controllers\Web\SseSheetController::class, 'defaults'], $mwSsePortal);
+    $router->post('/atak/sse/identites/emission/{kind}/{id}/{model}/brouillon', [\App\Controllers\Web\SseSheetController::class, 'draftSave'], $mwSsePortal);
+    $router->post('/atak/sse/identites/emission/{kind}/{id}/{model}/brouillon/{draft}/supprimer', [\App\Controllers\Web\SseSheetController::class, 'draftDelete'], $mwSsePortal);
+    $router->post('/atak/sse/identites/emission/{kind}/{id}/{model}/apercu', [\App\Controllers\Web\SseSheetController::class, 'preview'], $mwSsePortal);
+    $router->post('/atak/sse/identites/emission/{kind}/{id}/{model}/emettre', [\App\Controllers\Web\SseSheetController::class, 'issue'], $mwSsePortal);
+    $router->post('/atak/sse/identites/emission/{kind}/{id}/{model}/rapide', [\App\Controllers\Web\SseSheetController::class, 'quick'], $mwSsePortal);
     // RENS › Identités & documents (COMSPEC IDENTITY) : « nouvelle » / « nouveau » avant /{id}.
     $router->get('/atak/sse/papiers', [\App\Controllers\Web\SseIdentityRegistryController::class, 'documentsIndex'], $mwSsePortal);
     $router->get('/atak/sse/papiers/identites', [\App\Controllers\Web\SseIdentityRegistryController::class, 'identitiesIndex'], $mwSsePortal);
@@ -978,9 +1286,80 @@ return function (Router $router) {
     $router->post('/atak/sse/papiers/identites', [\App\Controllers\Web\SseIdentityRegistryController::class, 'identityStore'], $mwSsePortal);
     $router->get('/atak/sse/papiers/identites/{id}', [\App\Controllers\Web\SseIdentityRegistryController::class, 'identityShow'], $mwSsePortal);
     $router->post('/atak/sse/papiers/identites/{id}/images', [\App\Controllers\Web\SseIdWorkshopController::class, 'identityImages'], $mwSsePortal);
+    // Signalements des alertes SSE : page ouverte depuis le QR code (compte requis), QR en SVG, liste, états, révocation, propositions, photo.
+    $router->get('/atak/sse/signalement/{token}', [\App\Controllers\Web\SseAlertReportController::class, 'show'], $mwSsePortal);
+    $router->post('/atak/sse/signalement/{token}', [\App\Controllers\Web\SseAlertReportController::class, 'submit'], $mwSsePortal);
+    $router->get('/atak/sse/signalement/{token}/qr.svg', [\App\Controllers\Web\SseAlertReportController::class, 'qr'], $mwSsePortal);
+    $router->get('/atak/sse/avis/signalements', [\App\Controllers\Web\SseAlertReportController::class, 'index'], $mwSsePortal);
+    $router->post('/atak/sse/avis/signalements/{id}/statut', [\App\Controllers\Web\SseAlertReportController::class, 'status'], $mwSsePortal);
+    $router->get('/atak/sse/avis/signalements/{id}/photo', [\App\Controllers\Web\SseAlertReportController::class, 'photo'], $mwSsePortal);
+    $router->post('/atak/sse/avis/liens/{id}/revoquer', [\App\Controllers\Web\SseAlertReportController::class, 'revoke'], $mwSsePortal);
+    $router->post('/atak/sse/avis/propositions/{id}/decision', [\App\Controllers\Web\SseAlertReportController::class, 'decide'], $mwSsePortal);
+    // Avis de recherche posés depuis la fiche d'une identité fictive (jeu de rôle), notice PDF, détections système.
+    $router->get('/atak/sse/papiers/identites/{id}/avis/nouveau', [\App\Controllers\Web\SseWantedNoticeController::class, 'placeForm'], $mwSsePortal);
+    $router->post('/atak/sse/papiers/identites/{id}/avis', [\App\Controllers\Web\SseWantedNoticeController::class, 'place'], $mwSsePortal);
+    $router->get('/atak/sse/avis', [\App\Controllers\Web\SseWantedNoticeController::class, 'index'], $mwSsePortal);
+    $router->get('/atak/sse/avis/reglages', [\App\Controllers\Web\SseWantedNoticeController::class, 'settings'], $mwSsePortal);
+    $router->post('/atak/sse/avis/reglages', [\App\Controllers\Web\SseWantedNoticeController::class, 'settingsSave'], $mwSsePortal);
+    $router->post('/atak/sse/avis/reglages/services', [\App\Controllers\Web\SseWantedNoticeController::class, 'servicesSave'], $mwSsePortal);
+    $router->get('/atak/sse/avis/reglages/services/export', [\App\Controllers\Web\SseWantedNoticeController::class, 'servicesExport'], $mwSsePortal);
+    // Personnalisation des services demandeurs (fiche, surcharge d'un service livré, emblème téléversé) et service d'un avis émis.
+    $router->post('/atak/sse/avis/services/nouveau', [\App\Controllers\Web\SseWantedServiceController::class, 'create'], $mwSsePortal);
+    $router->post('/atak/sse/avis/services/{code}/modifier', [\App\Controllers\Web\SseWantedServiceController::class, 'update'], $mwSsePortal);
+    $router->post('/atak/sse/avis/services/{code}/retablir', [\App\Controllers\Web\SseWantedServiceController::class, 'reset'], $mwSsePortal);
+    $router->get('/atak/sse/avis/services/{code}/embleme', [\App\Controllers\Web\SseWantedServiceController::class, 'emblem'], $mwSsePortal);
+    $router->post('/atak/sse/avis/services/{code}/embleme', [\App\Controllers\Web\SseWantedServiceController::class, 'emblemUpload'], $mwSsePortal);
+    $router->post('/atak/sse/avis/services/{code}/embleme/retirer', [\App\Controllers\Web\SseWantedServiceController::class, 'emblemRemove'], $mwSsePortal);
+    $router->post('/atak/sse/avis/{id}/service', [\App\Controllers\Web\SseWantedServiceController::class, 'noticeRefresh'], $mwSsePortal);
+    $router->get('/atak/sse/avis/detections', [\App\Controllers\Web\SseWantedNoticeController::class, 'detections'], $mwSsePortal);
+    $router->post('/atak/sse/avis/detections/{id}/statut', [\App\Controllers\Web\SseWantedNoticeController::class, 'detectionStatus'], $mwSsePortal);
+    $router->get('/atak/sse/avis/{id}/pdf', [\App\Controllers\Web\SseWantedNoticeController::class, 'pdf'], $mwSsePortal);
+    $router->get('/atak/sse/avis/{id}/modifier', [\App\Controllers\Web\SseWantedNoticeController::class, 'editForm'], $mwSsePortal);
+    $router->post('/atak/sse/avis/{id}/modifier', [\App\Controllers\Web\SseWantedNoticeController::class, 'updateNotice'], $mwSsePortal);
+    $router->post('/atak/sse/avis/{id}/lever', [\App\Controllers\Web\SseWantedNoticeController::class, 'lift'], $mwSsePortal);
+    $router->post('/atak/sse/avis/{id}/renouveler', [\App\Controllers\Web\SseWantedNoticeController::class, 'renew'], $mwSsePortal);
+    $router->post('/atak/sse/avis/{id}/prolonger', [\App\Controllers\Web\SseWantedNoticeController::class, 'extend'], $mwSsePortal);
+    $router->post('/atak/sse/avis/{id}/decision', [\App\Controllers\Web\SseWantedNoticeController::class, 'decide'], $mwSsePortal);
+    $router->get('/atak/sse/avis/pieces/{id}/image', [\App\Controllers\Web\SseWantedNoticeController::class, 'attachmentImage'], $mwSsePortal);
+    $router->post('/atak/sse/avis/pieces/{id}/retirer', [\App\Controllers\Web\SseWantedNoticeController::class, 'attachmentRemove'], $mwSsePortal);
+    $router->post('/atak/sse/avis/pieces/{id}/principale', [\App\Controllers\Web\SseWantedNoticeController::class, 'attachmentMain'], $mwSsePortal);
+    $router->post('/atak/sse/avis/{id}/pieces', [\App\Controllers\Web\SseWantedNoticeController::class, 'attachmentAdd'], $mwSsePortal);
+    // Widget « Liaisons » (chemin de liaison, liens manuels) et page « Cerbères ».
+    $router->get('/atak/sse/liaisons/recherche', [\App\Controllers\Web\SseLinksController::class, 'search'], $mwSsePortal);
+    $router->post('/atak/sse/liaisons', [\App\Controllers\Web\SseLinksController::class, 'store'], $mwSsePortal);
+    $router->post('/atak/sse/liaisons/{id}/retirer', [\App\Controllers\Web\SseLinksController::class, 'remove'], $mwSsePortal);
+    // Fenêtre « Rattacher » universelle : lecture JSON (contexte, cibles d'un périmètre, détail d'une cible), écritures (CSRF, débit limité), pistes.
+    $router->get('/atak/sse/rattacher/contexte', [\App\Controllers\Web\SseAttachController::class, 'context'], $mwSsePortal);
+    $router->get('/atak/sse/rattacher/cibles', [\App\Controllers\Web\SseAttachController::class, 'targets'], $mwSsePortal);
+    $router->get('/atak/sse/rattacher/cible', [\App\Controllers\Web\SseAttachController::class, 'target'], $mwSsePortal);
+    $router->post('/atak/sse/rattacher/apercu', [\App\Controllers\Web\SseAttachController::class, 'preview'], $mwSsePortal);
+    $router->post('/atak/sse/rattacher/annuler', [\App\Controllers\Web\SseAttachController::class, 'undo'], $mwSsePortal);
+    $router->post('/atak/sse/rattacher/creer', [\App\Controllers\Web\SseAttachController::class, 'create'], $mwSsePortal);
+    $router->post('/atak/sse/rattacher/aligner', [\App\Controllers\Web\SseAttachController::class, 'align'], $mwSsePortal);
+    $router->post('/atak/sse/rattacher/reglage', [\App\Controllers\Web\SseAttachController::class, 'setting'], $mwSsePortal);
+    $router->post('/atak/sse/rattacher/{id}/modifier', [\App\Controllers\Web\SseAttachController::class, 'update'], $mwSsePortal);
+    $router->post('/atak/sse/rattacher/{id}/detacher', [\App\Controllers\Web\SseAttachController::class, 'detach'], $mwSsePortal);
+    $router->post('/atak/sse/rattacher/{id}/deplacer', [\App\Controllers\Web\SseAttachController::class, 'move'], $mwSsePortal);
+    $router->post('/atak/sse/rattacher', [\App\Controllers\Web\SseAttachController::class, 'store'], $mwSsePortal);
+    $router->get('/atak/sse/pistes', [\App\Controllers\Web\SseAttachController::class, 'leads'], $mwSsePortal);
+    $router->post('/atak/sse/pistes', [\App\Controllers\Web\SseAttachController::class, 'leadStore'], $mwSsePortal);
+    $router->get('/atak/sse/pistes/{id}', [\App\Controllers\Web\SseAttachController::class, 'leadShow'], $mwSsePortal);
+    $router->post('/atak/sse/pistes/{id}', [\App\Controllers\Web\SseAttachController::class, 'leadUpdate'], $mwSsePortal);
+    $router->get('/atak/sse/cerberes', [\App\Controllers\Web\SseLinksController::class, 'cerberes'], $mwSsePortal);
+    // Cerbère-Lecture : règles qui proposent type, thèmes et urgence des remontées (droits de « Gestion des fiches »).
+    $router->get('/atak/sse/detections', [\App\Controllers\Web\SseDetectionController::class, 'index'], $mwSsePortal);
+    $router->post('/atak/sse/detections/tester', [\App\Controllers\Web\SseDetectionController::class, 'test'], $mwSsePortal);
+    $router->post('/atak/sse/detections/regle', [\App\Controllers\Web\SseDetectionController::class, 'saveRule'], $mwSsePortal);
+    $router->post('/atak/sse/detections/retablir', [\App\Controllers\Web\SseDetectionController::class, 'reset'], $mwSsePortal);
+    // Widget Cerbère (bouton flottant du portail) : contenu du tiroir, lecture seule.
+    $router->get('/atak/sse/cerbere/panneau', [\App\Controllers\Web\SseCerbereWidgetController::class, 'panel'], $mwSsePortal);
     $router->get('/atak/sse/papiers/documents/nouveau', [\App\Controllers\Web\SseIdentityRegistryController::class, 'documentCreateForm'], $mwSsePortal);
     $router->post('/atak/sse/papiers/documents', [\App\Controllers\Web\SseIdentityRegistryController::class, 'documentStore'], $mwSsePortal);
+    $router->post('/atak/sse/papiers/identites/{id}/constates', [\App\Controllers\Web\SseIdentityRegistryController::class, 'documentObserve'], $mwSsePortal);
+    $router->post('/atak/sse/papiers/identites/{id}/constates/remontees', [\App\Controllers\Web\SseIdentityRegistryController::class, 'documentObserveFromChecks'], $mwSsePortal);
     $router->get('/atak/sse/papiers/documents/{id}', [\App\Controllers\Web\SseIdentityRegistryController::class, 'documentShow'], $mwSsePortal);
+    $router->get('/atak/sse/papiers/documents/{id}/face/{face}', [\App\Controllers\Web\SseIdentityRegistryController::class, 'documentFace'], $mwSsePortal);
+    $router->get('/atak/sse/papiers/documents/{id}/telecharger/{format}', [\App\Controllers\Web\SseIdentityRegistryController::class, 'documentDownload'], $mwSsePortal);
     $router->post('/atak/sse/papiers/documents/{id}/statuts', [\App\Controllers\Web\SseIdentityRegistryController::class, 'documentStatuses'], $mwSsePortal);
     $router->post('/atak/sse/papiers/documents/{id}/cycle', [\App\Controllers\Web\SseIdentityRegistryController::class, 'documentWorkflow'], $mwSsePortal);
     $router->get('/atak/sse/papiers/pays', [\App\Controllers\Web\SseIdentityRegistryController::class, 'countriesIndex'], $mwSsePortal);
@@ -995,17 +1374,85 @@ return function (Router $router) {
     $router->post('/atak/sse/papiers/controles/reglages', [\App\Controllers\Web\SseIdentityRegistryController::class, 'checksSettings'], $mwSsePortal);
     $router->get('/atak/sse/papiers/tableau', [\App\Controllers\Web\SseIdentityRegistryController::class, 'dashboard'], $mwSsePortal);
     $router->get('/atak/sse/papiers/controles/{id}', [\App\Controllers\Web\SseIdentityRegistryController::class, 'checkShow'], $mwSsePortal);
+    // Photo du papier d'un contrôle : route contrôlée (image privée, jamais une adresse de fichier).
+    $router->get('/atak/sse/papiers/controles/{id}/photo-papier', [\App\Controllers\Web\SseIdentityRegistryController::class, 'checkPaperImage'], $mwSsePortal);
+    // RENS › Identités & documents › Passage aux fichiers (QW, QV, QA, QB), journal, mentions, fiches SEEK II.
+    $router->get('/atak/sse/fichiers', [\App\Controllers\Web\SseFileController::class, 'index'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/requete', [\App\Controllers\Web\SseFileController::class, 'query'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/journal', [\App\Controllers\Web\SseFileController::class, 'journal'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/seek', [\App\Controllers\Web\SseFileController::class, 'seekIndex'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/mentions', [\App\Controllers\Web\SseFileController::class, 'mentionsIndex'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/mentions', [\App\Controllers\Web\SseFileController::class, 'mentionStore'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/mentions/{id}/lever', [\App\Controllers\Web\SseFileController::class, 'mentionLift'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/documents/{id}/signalement', [\App\Controllers\Web\SseFileController::class, 'documentReport'], $mwSsePortal);
+    // Fichiers : fiche sujet, annotations, recoupements, surveillances, photothèque, téléphones du jeu, lore des sessions.
+    $sseRec = \App\Controllers\Web\SseFileRecordController::class;
+    $router->get('/atak/sse/fichiers/sujet/{id}/imprimer', [$sseRec, 'subjectPrint'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/sujet/{id}', [$sseRec, 'subject'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/sujet/{id}/signalement', [$sseRec, 'profileUpdate'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/sujet/{id}/alias', [$sseRec, 'aliasStore'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/sujet/{id}/liens', [$sseRec, 'linkStore'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/sujet/{id}/notes', [$sseRec, 'noteStore'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/sujet/{id}/recoupements', [$sseRec, 'xrefDecide'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/sujet/{id}/surveiller', [$sseRec, 'watchSubject'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/alias/{id}/supprimer', [$sseRec, 'aliasDelete'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/liens/{id}/supprimer', [$sseRec, 'linkDelete'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/notes/{id}/supprimer', [$sseRec, 'noteDelete'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/annuler', [$sseRec, 'undo'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/surveillances', [$sseRec, 'watchStore'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/surveillances/{id}/supprimer', [$sseRec, 'watchDelete'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/recherches', [$sseRec, 'searchSave'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/recherches/{id}/supprimer', [$sseRec, 'searchDelete'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/source/{type}/{id}', [$sseRec, 'source'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/photos', [$sseRec, 'photobook'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/photos', [$sseRec, 'photoUpload'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/photos/{id}/image', [$sseRec, 'photoImage'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/photos/{id}/rattacher', [$sseRec, 'photoAttach'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/identites/{id}/{kind}', [$sseRec, 'identityImage'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/documents/{id}/fond', [$sseRec, 'documentBackground'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/acces-images', [$sseRec, 'accessRequests'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/acces-images/demande', [$sseRec, 'accessRequestStore'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/acces-images/{id}', [$sseRec, 'accessDecide'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/comparer', [$sseRec, 'compare'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/telephones', [$sseRec, 'phones'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/telephones/{id}/export', [$sseRec, 'phoneExport'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/telephones/{id}', [$sseRec, 'phoneShow'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/telephones/{id}/rattacher', [$sseRec, 'phoneAttach'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/appareils/{id}/accord', [$sseRec, 'deviceConsent'], $mwSsePortal);
+    // Générer du contenu : réseau fictif tiré des kits (gestion des fichiers SSE), aperçu, lot, suppression en bloc.
+    $sseGen = \App\Controllers\Web\SseContentGeneratorController::class;
+    $router->get('/atak/sse/fichiers/generer', [$sseGen, 'index'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/generer', [$sseGen, 'preview'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/generer/creer', [$sseGen, 'commit'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/generer/lots/{id}/supprimer', [$sseGen, 'delete'], $mwSsePortal);
+    $sseLore = \App\Controllers\Web\SseLoreController::class;
+    $router->get('/atak/sse/fichiers/lore', [$sseLore, 'index'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/lore', [$sseLore, 'store'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/lore/{id}/export', [$sseLore, 'export'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/lore/{id}/import', [$sseLore, 'import'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/lore/{id}/personnes', [$sseLore, 'personCreate'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/lore/{id}/personnes/{identityId}', [$sseLore, 'person'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/lore/{id}/personnes/{identityId}/retirer', [$sseLore, 'personRemove'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/lore/{id}/personnes/{identityId}', [$sseLore, 'personUpdate'], $mwSsePortal);
+    $router->get('/atak/sse/fichiers/lore/{id}', [$sseLore, 'show'], $mwSsePortal);
+    $router->post('/atak/sse/fichiers/lore/{id}', [$sseLore, 'update'], $mwSsePortal);
     // Papiers des membres (accès direct RENS, sans droit Effectifs) : mêmes actions que l'onglet de la fiche membre.
     $router->get('/atak/sse/papiers/membres', [\App\Controllers\Web\SseIdentityRegistryController::class, 'membersIndex'], $mwSsePortal);
     $router->get('/atak/sse/papiers/membres/{id}', [\App\Controllers\Web\SseIdentityRegistryController::class, 'memberShow'], $mwSsePortal);
     $router->post('/atak/sse/papiers/membres/{id}/identite-principale', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'savePrimary'], $mwSsePortal);
+    $router->post('/atak/sse/papiers/membres/{id}/etat-civil', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'civilAlign'], $mwSsePortal);
+    $router->post('/atak/sse/papiers/membres/{id}/etat-civil/volontaire', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'civilOverride'], $mwSsePortal);
     $router->post('/atak/sse/papiers/membres/{id}/identites', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'createAlias'], $mwSsePortal);
+    $router->post('/atak/sse/papiers/membres/{id}/identites/{identityId}/photo', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'identityPhoto'], $mwSsePortal);
     $router->get('/atak/sse/papiers/membres/{id}/documents/nouveau', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'documentForm'], $mwSsePortal);
     $router->get('/atak/sse/papiers/membres/{id}/documents/{docId}/modifier', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'documentForm'], $mwSsePortal);
     $router->post('/atak/sse/papiers/membres/{id}/documents', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'documentStore'], $mwSsePortal);
     $router->post('/atak/sse/papiers/membres/{id}/documents/{docId}/action', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'documentAction'], $mwSsePortal);
     $router->post('/atak/sse/papiers/membres/{id}/documents/{docId}', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'documentUpdate'], $mwSsePortal);
     $router->post('/atak/sse/papiers/membres/{id}/kit', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'kitSave'], $mwSsePortal);
+    $router->post('/atak/sse/papiers/membres/{id}/synchro-jeu', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'syncResolve'], $mwSsePortal);
+    $router->post('/atak/sse/papiers/membres/{id}/historique/{hid}/restaurer', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'syncRestore'], $mwSsePortal);
+    $router->post('/atak/sse/papiers/membres/{id}/envoyer-jeu', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'syncSend'], $mwSsePortal);
     $router->post('/atak/sse/papiers/membres/{id}/couverture', [\App\Controllers\Admin\MemberCoverExportController::class, 'generateFor'], $mwSsePortal);
     $router->get('/atak/sse/papiers/membres/{id}/couverture/{exportId}/telecharger', [\App\Controllers\Admin\MemberCoverExportController::class, 'downloadFor'], $mwSsePortal);
     // RENS › Identités & documents (COMSPEC IDENTITY, Lot 6) : atelier, kits types, préparation de mission, briefs, import/export.
@@ -1051,6 +1498,12 @@ return function (Router $router) {
     $router->get('/atak/sse/objets/{type}', [SsePortalController::class, 'objectRegistry'], $mwSsePortal);
     $router->get('/atak/sse/chronologie', [SsePortalController::class, 'timeline'], $mwSsePortal);
     $router->get('/atak/sse/anomalies', [SsePortalController::class, 'anomalies'], $mwSsePortal);
+    $router->get('/atak/sse/a-trier', [\App\Controllers\Web\SseTriageController::class, 'index'], $mwSsePortal);
+    $router->get('/atak/sse/a-trier/compteurs', [\App\Controllers\Web\SseTriageController::class, 'counters'], $mwSsePortal);
+    $router->post('/atak/sse/a-trier/traiter', [\App\Controllers\Web\SseTriageController::class, 'act'], $mwSsePortal);
+    $router->post('/atak/sse/a-trier/annuler', [\App\Controllers\Web\SseTriageController::class, 'undo'], $mwSsePortal);
+    $router->post('/atak/sse/a-trier/regles', [\App\Controllers\Web\SseTriageController::class, 'rulesSave'], $mwSsePortal);
+    $router->get('/atak/sse/a-trier/regles/apercu', [\App\Controllers\Web\SseTriageController::class, 'rulesPreview'], $mwSsePortal);
     $router->get('/atak/sse/rapprochements', [SsePortalController::class, 'suggestionsIndex'], $mwSsePortal);
     $router->post('/atak/sse/rapprochements/{id}/valider', [SsePortalController::class, 'suggestionAccept'], $mwSsePortal);
     $router->post('/atak/sse/rapprochements/{id}/rejeter', [SsePortalController::class, 'suggestionReject'], $mwSsePortal);
@@ -1066,20 +1519,48 @@ return function (Router $router) {
     $router->post('/atak/sse/campagnes/{id}', [SseCampaignController::class, 'action'], $mwSsePortal);
     $router->get('/atak/sse/fiches', [SseFieldNoteController::class, 'index'], $mwSsePortal);
     $router->get('/atak/sse/fiches/nouvelle', [SseFieldNoteController::class, 'composer'], $mwSsePortal);
+    // Gestion des fiches : référentiel de la communauté (étiquettes, catégories, types, trames, règles, import et export).
+    // « gestion » est un segment fixe : déclaré avant /{id}.
+    $router->get('/atak/sse/fiches/gestion', [\App\Controllers\Web\SseFieldNoteAdminController::class, 'index'], $mwSsePortal);
+    $router->get('/atak/sse/fiches/gestion/export', [\App\Controllers\Web\SseFieldNoteAdminController::class, 'export'], $mwSsePortal);
+    $router->post('/atak/sse/fiches/gestion/{action}', [\App\Controllers\Web\SseFieldNoteAdminController::class, 'save'], $mwSsePortal);
     $router->post('/atak/sse/fiches', [SseFieldNoteController::class, 'store'], $mwSsePortal);
     $router->get('/atak/sse/fiches/{id}', [SseFieldNoteController::class, 'show'], $mwSsePortal);
     $router->post('/atak/sse/fiches/{id}/pieces', [SseFieldNoteController::class, 'attachmentStore'], $mwSsePortal);
     $router->post('/atak/sse/fiches/{id}/pieces/{attachmentId}/supprimer', [SseFieldNoteController::class, 'attachmentDelete'], $mwSsePortal);
     $router->post('/atak/sse/fiches/{id}/suivi', [SseFieldNoteController::class, 'triage'], $mwSsePortal);
+    $router->post('/atak/sse/fiches/{id}/etiquettes', [SseFieldNoteController::class, 'tags'], $mwSsePortal);
     $router->post('/atak/sse/fiches/{id}/rattachement', [SseFieldNoteController::class, 'attachCase'], $mwSsePortal);
+    // Remontées du terrain : toutes leurs pages vivent au bureau SSE (les anciennes adresses du back-office y renvoient).
+    // Joueurs et réglages déclarés AVANT {source}/{id} : le routeur prend la première route qui correspond.
+    $router->get('/atak/sse/remontees', [\App\Controllers\Web\SseIntakeController::class, 'index'], $mwSsePortal);
+    $router->get('/atak/sse/remontees/joueurs', [\App\Controllers\Web\SseIntakeController::class, 'players'], $mwSsePortal);
+    $router->get('/atak/sse/remontees/joueurs/{key}', [\App\Controllers\Web\SseIntakeController::class, 'player'], $mwSsePortal);
+    $router->get('/atak/sse/remontees/reglages', [\App\Controllers\Web\SseIntakeController::class, 'settings'], $mwSsePortal);
+    $router->post('/atak/sse/remontees/reglages', [\App\Controllers\Web\SseIntakeController::class, 'settingsSave'], $mwSsePortal);
+    $router->get('/atak/sse/remontees/{source}/{id}', [\App\Controllers\Web\SseIntakeController::class, 'show'], $mwSsePortal);
+    $router->get('/atak/sse/remontees/{source}/{id}/suggestions', [\App\Controllers\Web\SseIntakeController::class, 'suggestions'], $mwSsePortal);
+    $router->post('/atak/sse/remontees/{source}/{id}/{action}', [\App\Controllers\Web\SseIntakeController::class, 'action'], $mwSsePortal);
     $router->get('/atak/sse/collecte', [SsePortalController::class, 'collecteHub'], $mwSsePortal);
     $router->get('/atak/sse/validation', [SsePortalController::class, 'validationQueue'], $mwSsePortal);
     $router->get('/atak/sse/rapports', [SsePortalController::class, 'reportsHub'], $mwSsePortal);
     $router->get('/atak/sse/documents', [SsePortalController::class, 'documentsIndex'], $mwSsePortal);
     $router->get('/atak/sse/documents/nouveau', [SsePortalController::class, 'documentCreateForm'], $mwSsePortal);
+    $router->get('/atak/sse/documents/brouillon', [SsePortalController::class, 'documentDraftShow'], $mwSsePortal);
+    $router->post('/atak/sse/documents/brouillon', [SsePortalController::class, 'documentDraftSave'], $mwSsePortal);
+    $router->post('/atak/sse/documents/modeles', [SsePortalController::class, 'documentTemplateStore'], $mwSsePortal);
+    $router->post('/atak/sse/documents/modeles/{id}/supprimer', [SsePortalController::class, 'documentTemplateDelete'], $mwSsePortal);
     $router->post('/atak/sse/documents', [SsePortalController::class, 'documentStore'], $mwSsePortal);
+    $router->post('/atak/sse/documents/medias', [SsePortalController::class, 'documentMediaUpload'], $mwSsePortal);
+    $router->post('/atak/sse/documents/medias/logo', [SsePortalController::class, 'documentMediaLogo'], $mwSsePortal);
+    $router->get('/atak/sse/documents/donnees', [SsePortalController::class, 'documentDataIndex'], $mwSsePortal);
+    $router->get('/atak/sse/documents/donnees/{type}/{id}', [SsePortalController::class, 'documentDataInsert'], $mwSsePortal);
+    $router->get('/atak/sse/documents/medias/{token}', [SsePortalController::class, 'documentMediaImage'], $mwSsePortal);
     $router->get('/atak/sse/documents/{id}', [SsePortalController::class, 'documentShow'], $mwSsePortal);
+    $router->post('/atak/sse/documents/{id}/signer', [SsePortalController::class, 'documentSign'], $mwSsePortal);
+    $router->get('/atak/sse/documents/{id}/signature/{sig}', [SsePortalController::class, 'documentSignatureImage'], $mwSsePortal);
     $router->get('/atak/sse/documents/{id}/modifier', [SsePortalController::class, 'documentEditForm'], $mwSsePortal);
+    $router->get('/atak/sse/documents/{id}/pdf', [SsePortalController::class, 'documentPdf'], $mwSsePortal);
     $router->post('/atak/sse/documents/{id}', [SsePortalController::class, 'documentUpdate'], $mwSsePortal);
     $router->post('/atak/sse/documents/{id}/statut', [SsePortalController::class, 'documentStatus'], $mwSsePortal);
     $router->get('/atak/sse/bibliotheque', [SsePortalController::class, 'textLibraryIndex'], $mwSsePortal);
@@ -1131,7 +1612,6 @@ return function (Router $router) {
     $router->get('/atak/sse/sceau/{token}', [SsePortalController::class, 'sealShow']);
     $router->post('/atak/sse/dossiers/{id}/caviardage', [SsePortalController::class, 'caseRedactionStore'], $mwSsePortal);
     $router->post('/atak/sse/dossiers/{id}/caviardage/{redactionId}/supprimer', [SsePortalController::class, 'caseRedactionDelete'], $mwSsePortal);
-    $router->get('/atak/sse/interet', [SsePortalController::class, 'interestCasesIndex'], $mwSsePortal);
     $router->get('/atak/sse/transmissions', [SsePortalController::class, 'transmissionsIndex'], $mwSsePortal);
     $router->get('/atak/sse/transmissions/pdf', [SsePortalController::class, 'transmissionsPdf'], $mwSsePortal);
     $router->post('/atak/sse/transmissions/relais', [SsePortalController::class, 'transmissionDiscordStore'], $mwSsePortal);
@@ -1141,16 +1621,29 @@ return function (Router $router) {
     $router->get('/atak/sse/transmissions/{id}', [SsePortalController::class, 'transmissionShow'], $mwSsePortal);
     $router->get('/atak/sse/transmissions/{id}/pdf', [SsePortalController::class, 'transmissionPdf'], $mwSsePortal);
     $router->post('/atak/sse/transmissions/{id}/discord', [SsePortalController::class, 'transmissionDiscordSend'], $mwSsePortal);
-    $router->get('/atak/sse/interet/nouveau', [SsePortalController::class, 'interestCaseCreateForm'], $mwSsePortal);
-    $router->post('/atak/sse/interet', [SsePortalController::class, 'interestCaseStore'], $mwSsePortal);
-    $router->get('/atak/sse/interet/{id}', [SsePortalController::class, 'interestCaseShow'], $mwSsePortal);
-    $router->post('/atak/sse/interet/{id}/description', [SsePortalController::class, 'interestCaseDescription'], $mwSsePortal);
-    $router->post('/atak/sse/interet/{id}/mise-a-jour', [SsePortalController::class, 'interestCaseJournal'], $mwSsePortal);
-    $router->post('/atak/sse/interet/{id}/etat', [SsePortalController::class, 'interestCaseStatus'], $mwSsePortal);
-    $router->post('/atak/sse/interet/{id}/diffusion', [SsePortalController::class, 'interestCaseAcl'], $mwSsePortal);
-    $router->post('/atak/sse/interet/{id}/investigation', [SsePortalController::class, 'interestCaseOpenInvestigation'], $mwSsePortal);
-    $router->post('/atak/sse/interet/{id}/croisements', [SsePortalController::class, 'interestCrossDecide'], $mwSsePortal);
-    $router->post('/atak/sse/interet/{id}/constituer', [SsePortalController::class, 'interestCaseConstitute'], $mwSsePortal);
+    // Dossiers d'intérêt : les routes littérales passent avant « {id} ».
+    $router->get('/atak/sse/interet', [\App\Controllers\Web\SseInterestCaseController::class, 'index'], $mwSsePortal);
+    $router->get('/atak/sse/interet/nouveau', [\App\Controllers\Web\SseInterestCaseController::class, 'createRedirect'], $mwSsePortal);
+    $router->get('/atak/sse/interet/liens/recherche', [\App\Controllers\Web\SseInterestCaseController::class, 'linkSearch'], $mwSsePortal);
+    $router->post('/atak/sse/interet', [\App\Controllers\Web\SseInterestCaseController::class, 'store'], $mwSsePortal);
+    $router->get('/atak/sse/interet/{id}', [\App\Controllers\Web\SseInterestCaseController::class, 'show'], $mwSsePortal);
+    $router->get('/atak/sse/interet/{id}/apercu', [\App\Controllers\Web\SseInterestCaseController::class, 'preview'], $mwSsePortal);
+    $router->get('/atak/sse/interet/{id}/pdf', [\App\Controllers\Web\SseInterestCaseController::class, 'pdf'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/modifier', [\App\Controllers\Web\SseInterestCaseController::class, 'update'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/description', [\App\Controllers\Web\SseInterestCaseController::class, 'description'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/mise-a-jour', [\App\Controllers\Web\SseInterestCaseController::class, 'note'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/etat', [\App\Controllers\Web\SseInterestCaseController::class, 'status'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/desarchiver', [\App\Controllers\Web\SseInterestCaseController::class, 'unarchive'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/supprimer', [\App\Controllers\Web\SseInterestCaseController::class, 'trash'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/restaurer', [\App\Controllers\Web\SseInterestCaseController::class, 'restore'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/supprimer-definitivement', [\App\Controllers\Web\SseInterestCaseController::class, 'purge'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/liens', [\App\Controllers\Web\SseInterestCaseController::class, 'linkAdd'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/liens/{linkId}/retirer', [\App\Controllers\Web\SseInterestCaseController::class, 'linkRemove'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/abonnement', [\App\Controllers\Web\SseInterestCaseController::class, 'watch'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/diffusion', [\App\Controllers\Web\SseInterestCaseController::class, 'acl'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/investigation', [\App\Controllers\Web\SseInterestCaseController::class, 'openInvestigation'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/croisements', [\App\Controllers\Web\SseInterestCaseController::class, 'crossDecide'], $mwSsePortal);
+    $router->post('/atak/sse/interet/{id}/constituer', [\App\Controllers\Web\SseInterestCaseController::class, 'constitute'], $mwSsePortal);
     $router->get('/atak/sse/personnes', [SsePortalController::class, 'personsIndex'], $mwSsePortal);
     $router->get('/atak/sse/sites', [SsePortalController::class, 'sitesIndex'], $mwSsePortal);
     $router->get('/atak/sse/sites/{id}', [SsePortalController::class, 'siteShow'], $mwSsePortal);
@@ -1206,6 +1699,22 @@ return function (Router $router) {
     $router->post('/atak/sse/dev/modeles/{id}/supprimer', [SseArmaModelsController::class, 'modelDelete'], $mwSsePortal);
     $router->get('/atak/sse/dev/modeles/{id}/export', [SseArmaModelsController::class, 'modelExport'], $mwSsePortal);
     $router->get('/atak/sse/acces', [SsePortalController::class, 'accessAdmin'], $mwSsePortal);
+    // Droits d'accès du portail SSE (onglet réservé au droit de gestion SSE, vérifié par le contrôleur : tout le reste est renvoyé à l'accueil).
+    $sseRights = \App\Controllers\Web\SseAccessRightsController::class;
+    $router->get('/atak/sse/droits', [$sseRights, 'index'], $mwSsePortal);
+    $router->get('/atak/sse/droits/grille', [$sseRights, 'grid'], $mwSsePortal);
+    $router->get('/atak/sse/droits/personnes', [$sseRights, 'people'], $mwSsePortal);
+    $router->post('/atak/sse/droits/simple', [$sseRights, 'simpleStore'], $mwSsePortal);
+    $router->post('/atak/sse/droits/situation', [$sseRights, 'recipeStore'], $mwSsePortal);
+    $router->get('/atak/sse/droits/membre', [$sseRights, 'member'], $mwSsePortal);
+    $router->get('/atak/sse/droits/membre/{id}', [$sseRights, 'member'], $mwSsePortal);
+    $router->post('/atak/sse/droits/membre/{id}/derogation', [$sseRights, 'ruleStore'], $mwSsePortal);
+    $router->get('/atak/sse/droits/qui', [$sseRights, 'who'], $mwSsePortal);
+    $router->get('/atak/sse/droits/historique', [$sseRights, 'history'], $mwSsePortal);
+    $router->post('/atak/sse/droits/modele', [$sseRights, 'template'], $mwSsePortal);
+    $router->post('/atak/sse/droits/regle/{id}/retirer', [$sseRights, 'ruleRevoke'], $mwSsePortal);
+    $router->get('/atak/sse/droits/section/{section}', [$sseRights, 'section'], $mwSsePortal);
+    $router->post('/atak/sse/droits/section/{section}/regle', [$sseRights, 'ruleStore'], $mwSsePortal);
     $router->post('/atak/sse/acces', [SsePortalController::class, 'accessIssue'], $mwSsePortal);
     $router->post('/atak/sse/acces/{id}/revoquer', [SsePortalController::class, 'accessRevoke'], $mwSsePortal);
     $router->get('/atak/sse/guide', [SsePortalController::class, 'guide'], $mwSsePortal);
@@ -1275,6 +1784,15 @@ return function (Router $router) {
     $router->post('/admin/system/retrospective/recalculer', [\App\Controllers\Admin\System\SystemYearReviewController::class, 'refresh'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/e-mails/reglages', [\App\Controllers\Admin\System\SystemMailTrafficController::class, 'saveSettings'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/e-mails/recapitulatif', [\App\Controllers\Admin\System\SystemMailTrafficController::class, 'sendDigestNow'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    // Boîte de contact de la plateforme (IMAP en lecture, SMTP en réponse) : administrateur du site uniquement.
+    $router->get('/admin/system/boite-contact', [\App\Controllers\Admin\System\SystemContactMailboxController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/system/boite-contact/actualiser', [\App\Controllers\Admin\System\SystemContactMailboxController::class, 'sync'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/system/boite-contact/nouveau', [\App\Controllers\Admin\System\SystemContactMailboxController::class, 'compose'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/system/boite-contact/envoyer', [\App\Controllers\Admin\System\SystemContactMailboxController::class, 'send'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/system/boite-contact/brouillon', [\App\Controllers\Admin\System\SystemContactMailboxController::class, 'saveDraft'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/system/boite-contact/fil/{id}', [\App\Controllers\Admin\System\SystemContactMailboxController::class, 'thread'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/system/boite-contact/fil/{id}/action', [\App\Controllers\Admin\System\SystemContactMailboxController::class, 'action'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/system/boite-contact/piece/{id}', [\App\Controllers\Admin\System\SystemContactMailboxController::class, 'attachment'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     // Registre des données (tableaux, corrélations, purge des joueurs fantômes).
     $router->get('/admin/system/donnees', [\App\Controllers\Admin\System\SystemDataRegistryController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/system/donnees/api', [\App\Controllers\Admin\System\SystemDataRegistryController::class, 'api'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
@@ -1283,6 +1801,7 @@ return function (Router $router) {
     $router->post('/admin/system/donnees/action', [\App\Controllers\Admin\System\SystemDataRegistryController::class, 'action'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/system/cron', [SystemCronController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     // Charge de l'application (requêtes par route et par communauté, erreurs, tendance), seuils d'alerte et priorité sous charge.
+    $router->get('/admin/system/securite', [\App\Controllers\Admin\System\SystemSecurityController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/system/surcharge', [\App\Controllers\Admin\System\SystemLoadController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/surcharge/reglages', [\App\Controllers\Admin\System\SystemLoadController::class, 'saveSettings'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     // Activités anormales détectées dans les envois du mod : alertes à décider par un humain, jamais de blocage automatique.
@@ -1318,6 +1837,15 @@ return function (Router $router) {
     $router->post('/admin/system/alerts/{id}/delete', [SystemPlatformAlertsController::class, 'delete'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/alerts/{id}/send-email', [SystemPlatformAlertsController::class, 'sendEmail'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/system/alerts', [SystemPlatformAlertsController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/system/messages-communautes', [\App\Controllers\Admin\System\SystemPlatformBoMessagesController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/system/messages-communautes/create', [\App\Controllers\Admin\System\SystemPlatformBoMessagesController::class, 'create'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/system/messages-communautes/cible', [\App\Controllers\Admin\System\SystemPlatformBoMessagesController::class, 'storeTargeted'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/system/messages-communautes/apercu', [\App\Controllers\Admin\System\SystemPlatformBoMessagesController::class, 'preview'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/system/messages-communautes', [\App\Controllers\Admin\System\SystemPlatformBoMessagesController::class, 'store'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/system/messages-communautes/{id}/edit', [\App\Controllers\Admin\System\SystemPlatformBoMessagesController::class, 'edit'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/system/messages-communautes/{id}/update', [\App\Controllers\Admin\System\SystemPlatformBoMessagesController::class, 'update'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/system/messages-communautes/{id}/toggle', [\App\Controllers\Admin\System\SystemPlatformBoMessagesController::class, 'toggle'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/system/messages-communautes/{id}/delete', [\App\Controllers\Admin\System\SystemPlatformBoMessagesController::class, 'delete'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/system/cooperation/catalog', [SystemCooperationCatalogController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/system/cooperation/catalog/create', [SystemCooperationCatalogController::class, 'create'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/cooperation/catalog', [SystemCooperationCatalogController::class, 'store'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
@@ -1325,6 +1853,7 @@ return function (Router $router) {
     $router->post('/admin/system/cooperation/catalog/{id}/update', [SystemCooperationCatalogController::class, 'update'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/cooperation/catalog/{id}/delete', [SystemCooperationCatalogController::class, 'delete'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/system/military-referential', [SystemMilitaryReferentialController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/system/military-referential/specialties', [SystemMilitaryReferentialController::class, 'specialties'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/system/military-referential/create', [SystemMilitaryReferentialController::class, 'create'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/military-referential', [SystemMilitaryReferentialController::class, 'store'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/system/military-referential/{id}/edit', [SystemMilitaryReferentialController::class, 'edit'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
@@ -1363,17 +1892,22 @@ return function (Router $router) {
     $router->post('/admin/system/updates/{id}/deploy', [\App\Controllers\Admin\System\SystemUpdatesController::class, 'deploy'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/updates/{id}/rollback', [\App\Controllers\Admin\System\SystemUpdatesController::class, 'rollback'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/tenants', [SystemTenantsController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/tenants/{id}/comptes', [\App\Controllers\Admin\System\SystemTenantAccountsController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/system/tenants/{id}/intervention', [SystemTenantInterventionController::class, 'show'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/tenants/{id}/intervention/enter', [SystemTenantInterventionController::class, 'enter'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/system/tenants/{id}/intervention/journal', [SystemTenantInterventionController::class, 'journal'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/tenants/{id}/intervention/actions/{actionId}/rollback', [SystemTenantInterventionController::class, 'rollback'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/apercu-formule', [\App\Controllers\Admin\System\PlanPreviewController::class, 'start'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/apercu-formule/vue', [\App\Controllers\Admin\System\PlanPreviewController::class, 'startView'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/apercu-formule/quitter', [\App\Controllers\Admin\System\PlanPreviewController::class, 'stop'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/tenant-intervention/leave', [SystemTenantInterventionController::class, 'leave'], [AuthMiddleware::class]);
     $router->get('/admin/tenants/{id}/edit', [SystemTenantsController::class, 'edit'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/tenants/{id}/identity', [SystemTenantsController::class, 'updateIdentity'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/tenants/{id}/profil', [SystemTenantsController::class, 'updateType'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/tenants/{id}/plan', [SystemTenantsController::class, 'updatePlan'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/tenants/{id}/langue', [SystemTenantsController::class, 'updateLocale'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/tenants/{id}/contact', [SystemTenantsController::class, 'updateOwner'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/tenants/{id}/logo', [SystemTenantsController::class, 'removeLogo'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/tenants/{id}/retrait', [SystemTenantsController::class, 'removal'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/tenants/{id}/archiver', [SystemTenantsController::class, 'archive'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/tenants/{id}/restaurer', [SystemTenantsController::class, 'restore'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
@@ -1430,10 +1964,10 @@ return function (Router $router) {
     $router->post('/admin/maintenance/{id}/notify', [SystemMaintenanceController::class, 'notifyMembers'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/maintenance', [SystemMaintenanceController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     // Ancienne page « Dons » : le compte PayPal se règle désormais dans Admin > Paiements (un seul réglage).
-    $router->get('/admin/system/dons', fn () => \App\Core\Response::redirect(url('admin/paiements') . '?vue=dons'), [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/system/dons', fn () => \App\Core\Response::redirect(url('admin/paiements') . '?vue=dons', 301), [AuthMiddleware::class, SystemAdminMiddleware::class]);
     // Console d'exploitation : état du site, migrations, sauvegardes, suppressions de comptes (double vérification).
     // La console d’exploitation est un onglet de la page de pilotage : l’ancienne adresse y renvoie (même onglet).
-    $router->get('/admin/system/exploitation', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('admin') . '?' . http_build_query(['onglet' => (string) $r->query('onglet', 'etat')] + array_filter(['q' => (string) $r->query('q', ''), 'sortie' => (string) $r->query('sortie', '')]))), [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/system/exploitation', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('admin') . '?' . http_build_query(['onglet' => (string) $r->query('onglet', 'etat')] + array_filter(['q' => (string) $r->query('q', ''), 'sortie' => (string) $r->query('sortie', '')])), 301), [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/exploitation/code', [\App\Controllers\Admin\System\SystemOpsConsoleController::class, 'sendCode'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/exploitation/verifier', [\App\Controllers\Admin\System\SystemOpsConsoleController::class, 'verify'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/system/exploitation/verrouiller', [\App\Controllers\Admin\System\SystemOpsConsoleController::class, 'lock'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
@@ -1460,6 +1994,10 @@ return function (Router $router) {
     $router->get('/admin/system/administrateurs-site', [SystemUsersController::class, 'platformAdmins'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/users/platform-admin', [SystemUsersController::class, 'setPlatformAdmin'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/users/person', [SystemUsersController::class, 'showPerson'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/users/ip-partagees', [SystemUsersController::class, 'sharedIps'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/users/relancer-verification', [SystemUsersController::class, 'resendVerification'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/users/selection/apercu', [SystemUsersController::class, 'previewBulkAction'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/users/selection/appliquer', [SystemUsersController::class, 'applyBulkAction'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/users/donnees', [SystemUsersDataController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/users/export', [SystemUsersController::class, 'exportCsv'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/users/export', [SystemUsersController::class, 'exportCsv'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
@@ -1482,12 +2020,26 @@ return function (Router $router) {
     $router->post('/admin/site-roles/assign', [SystemSiteRoleAssignmentController::class, 'assign'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->post('/admin/site-roles/revoke', [SystemSiteRoleAssignmentController::class, 'revoke'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin', [SystemDashboardController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/statistiques/pdf', [SystemDashboardController::class, 'statisticsPdf'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/sanctions', [\App\Controllers\Admin\System\SystemPlatformBansController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/sanctions/organisation', [\App\Controllers\Admin\System\SystemPlatformBansController::class, 'banOrganization'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/sanctions/lots/lever', [\App\Controllers\Admin\System\SystemPlatformBansController::class, 'liftBatch'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/sanctions/contestations/{id}', [\App\Controllers\Admin\System\SystemPlatformBansController::class, 'review'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/sanctions/contestations/{id}/acces', [\App\Controllers\Admin\System\SystemPlatformBansController::class, 'updateAppealAccess'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/sanctions/dossiers', [\App\Controllers\Admin\System\BanAppealCaseController::class, 'platformIndex'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/sanctions/dossiers/export', [\App\Controllers\Admin\System\BanAppealCaseController::class, 'platformExport'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/sanctions/dossiers/{id}', [\App\Controllers\Admin\System\BanAppealCaseController::class, 'platformShow'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->post('/admin/sanctions/dossiers/{id}/{action}', [\App\Controllers\Admin\System\BanAppealCaseController::class, 'platformAct'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/back-office/contestations', [\App\Controllers\Admin\System\BanAppealCaseController::class, 'communityIndex'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/contestations/{id}', [\App\Controllers\Admin\System\BanAppealCaseController::class, 'communityShow'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/contestations/{id}/{action}', [\App\Controllers\Admin\System\BanAppealCaseController::class, 'communityAct'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/admin/sanctions/automatique', [\App\Controllers\Admin\System\SystemPlatformBansController::class, 'saveAutomation'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     // Recherche globale (comptes et communautés), réservée aux administrateurs du site.
     $router->get('/admin/recherche', [\App\Controllers\Admin\System\SystemAdminSearchController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/analytics', [SystemAnalyticsController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     $router->get('/admin/newsletter', [SystemNewsletterAdminController::class, 'index'], [AuthMiddleware::class, SystemAdminMiddleware::class]);
     // Ancienne « synthèse opérationnelle », fusionnée dans la page de pilotage.
-    $router->get('/admin/ops-center', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('admin')), [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/admin/ops-center', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('admin'), 301), [AuthMiddleware::class, SystemAdminMiddleware::class]);
     // Back-office communauté (tenant) — préfixe /back-office
     $router->get('/back-office', [OrganizationDashboardController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class, ConfigurationUpdateIntroMiddleware::class]);
     // Menu latéral : pastilles (JSON) et favoris. Ouverts à toute personne connectée qui a un menu back-office ;
@@ -1509,19 +2061,13 @@ return function (Router $router) {
     $router->post('/back-office/tableaux/{id}/import', [\App\Controllers\Admin\BackOfficeHomeController::class, 'import'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/tableaux/{id}/export.csv', [\App\Controllers\Admin\BackOfficeHomeController::class, 'export'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/tableaux/{id}/supprimer', [\App\Controllers\Admin\BackOfficeHomeController::class, 'delete'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/carnet-de-vol', [PilotLogbookController::class, 'mine'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/carnet-de-vol/ajouter', [PilotLogbookController::class, 'add'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/carnet-de-vol/{entryId}/modifier', [PilotLogbookController::class, 'update'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/carnet-de-vol/{entryId}/supprimer', [PilotLogbookController::class, 'delete'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/mes-papiers', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'mine'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/mes-papiers/couverture', [\App\Controllers\Admin\MemberCoverExportController::class, 'generateMine'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/mes-papiers/couverture/{exportId}/telecharger', [\App\Controllers\Admin\MemberCoverExportController::class, 'downloadMine'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/liaison-atak', [MemberSituationController::class, 'liaisonAtak'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/appareils', [MemberSituationController::class, 'appareils'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ma-situation/mes-papiers/etat-civil', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'alignMine'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     // Musique (Mon espace) : bibliothèque musicale partagée avec l'app Musique de l'ATAK natif (MusicLibraryController).
-    $router->get('/back-office/ma-situation/musique', [MusicLibraryController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/musique/envoyer', [MusicLibraryController::class, 'upload'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/musique/ecouter/{id}', [MusicLibraryController::class, 'listen'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/musique/morceaux/{id}/modifier', [MusicLibraryController::class, 'trackUpdate'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/musique/morceaux/{id}/supprimer', [MusicLibraryController::class, 'trackDelete'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/musique/morceaux/{id}/moderer', [MusicLibraryController::class, 'trackModerate'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -1544,23 +2090,10 @@ return function (Router $router) {
     $router->post('/back-office/ma-situation/musique/playlists/{id}/retirer', [MusicLibraryController::class, 'playlistRemove'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/musique/playlists/{id}/deplacer', [MusicLibraryController::class, 'playlistMove'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/appareils/retirer', [MemberSituationController::class, 'revokeAppareil'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/premiere-liaison', [MemberSituationController::class, 'premiereLiaison'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/ma-fiche', [MemberSituationController::class, 'maFiche'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/ma-fiche/modifier', [PersonnelController::class, 'editSelfBackOffice'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/mes-demarches', [MemberSituationController::class, 'mesDemarches'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/unite', [MemberSituationController::class, 'unite'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/evenements', [MemberSituationController::class, 'evenements'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/qualifications', [MemberSituationController::class, 'qualifications'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/avancement', [MemberAdvancementController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/avancement/{campaignId}/volontaire', [MemberAdvancementController::class, 'volunteer'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/avancement/demande', [MemberAdvancementController::class, 'requestAdvancement'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/avancement/affectation', [MemberAdvancementController::class, 'requestAssignment'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ma-situation/qualifications/{awardId}/generer-brevet', [MemberSituationController::class, 'generateBrevet'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/coffre', [MemberSituationController::class, 'coffre'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/qualifications/{awardId}/brevet', [MemberSituationController::class, 'downloadBrevet'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/carriere', [MemberSituationController::class, 'carriere'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/decorations', [MemberSituationController::class, 'decorations'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ma-situation/dotation', [MemberSituationController::class, 'dotation'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/organisation/anciennete', [OrganizationSeniorityAdminController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/organisation/anciennete', [OrganizationSeniorityAdminController::class, 'update'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/organisation/anciennete/initialiser', [OrganizationSeniorityAdminController::class, 'seedDefaults'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -1609,7 +2142,7 @@ return function (Router $router) {
     $router->post('/back-office/organisation/matricules/retablir', [OrganizationMemberNumberController::class, 'restore'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/organisation/matricules/renumeroter', [OrganizationMemberNumberController::class, 'renumber'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     // Ancien « Structure & recrutement » : l’ORBAT unique fait tout (création, invitation, édition en fenêtres).
-    $router->get('/back-office/organisation/structure', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['ouvrir' => (string) $r->query('ouvrir', '')])), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/organisation/structure', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['ouvrir' => (string) $r->query('ouvrir', '')]), 301), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/organisation/unites/{id}', [UnitSheetController::class, 'show'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/organisation/unites/{id}', [UnitSheetController::class, 'update'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/organisation/unites/{id}/activites', [UnitSheetController::class, 'storeActivity'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -1642,12 +2175,13 @@ return function (Router $router) {
     $router->post('/back-office/community/discord/retirer', [\App\Controllers\Admin\Organization\OrganizationDiscordShowcaseController::class, 'withdraw'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/media', [CommunityMediaAdminController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/media', [CommunityMediaAdminController::class, 'storeItem'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/media/{id}', [CommunityMediaAdminController::class, 'show'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->post('/back-office/media/{id}', [CommunityMediaAdminController::class, 'updateItem'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->post('/back-office/media/{id}/delete', [CommunityMediaAdminController::class, 'deleteItem'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    // Les collections avant « {id} » : sinon POST /back-office/media/collections est pris pour la fiche « collections » (updateItem).
     $router->post('/back-office/media/collections', [CommunityMediaAdminController::class, 'storeCollection'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/media/collections/{id}', [CommunityMediaAdminController::class, 'updateCollection'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/media/collections/{id}/delete', [CommunityMediaAdminController::class, 'deleteCollection'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/media/{id}', [CommunityMediaAdminController::class, 'show'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/media/{id}', [CommunityMediaAdminController::class, 'updateItem'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/media/{id}/delete', [CommunityMediaAdminController::class, 'deleteItem'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/onboarding-recovery', [OrganizationCommunityController::class, 'onboardingRecovery'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $mwIntegration = [AuthMiddleware::class, OrganizationAdminMiddleware::class];
     $router->get('/back-office/integration-membres', [MemberIntegrationAdminController::class, 'index'], $mwIntegration);
@@ -1723,7 +2257,14 @@ return function (Router $router) {
     $router->post('/back-office/security-indicators/revoke', [OrganizationSecurityIndicatorsController::class, 'revoke'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/analytics', [OrganizationAnalyticsController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/analytics/conversion', [OrganizationAnalyticsController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/retours-interface', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('admin/system/retours-interface')), [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/back-office/retours-interface', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('admin/system/retours-interface'), 301), [AuthMiddleware::class, SystemAdminMiddleware::class]);
+    $router->get('/back-office/discord-bot', [OrganizationDiscordBotController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/discord-bot/retour', [OrganizationDiscordBotController::class, 'callback'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/discord-bot/reglages', [OrganizationDiscordBotController::class, 'save'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/discord-bot/remontees', [OrganizationDiscordBotController::class, 'saveIntake'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/discord-bot/tester', [OrganizationDiscordBotController::class, 'test'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/discord-bot/delier', [OrganizationDiscordBotController::class, 'unlink'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/discord-bot/rappel/fermer', [OrganizationDiscordBotController::class, 'dismiss'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/integrations', [OrganizationIntegrationsController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/integrations/discord', [OrganizationIntegrationsController::class, 'saveDiscord'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/integrations/discord/essai', [OrganizationIntegrationsController::class, 'testDiscord'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -1793,8 +2334,8 @@ return function (Router $router) {
     $router->post('/back-office/events/{id}/slots', [CommunityEventsAdminController::class, 'storeSlot'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/events/{id}/slots/{slotId}', [CommunityEventsAdminController::class, 'updateSlot'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/events/{id}/slots/{slotId}/supprimer', [CommunityEventsAdminController::class, 'deleteSlot'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/evenements', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/events')), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/evenements/insights', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/events/insights')), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/evenements', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/events'), 301), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/evenements/insights', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/events/insights'), 301), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/missions/{id}', [MissionsPortalController::class, 'show'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/planification', [MissionPlanningController::class, 'store'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/planification/{id}', [MissionPlanningController::class, 'show'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -1809,6 +2350,10 @@ return function (Router $router) {
     $router->post('/back-office/planification/{id}/postes/{slotId}/deplacer', [MissionPlanningController::class, 'moveSlot'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/planification/{id}/postes/{slotId}/rapprocher', [MissionPlanningController::class, 'reconcile'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/courrier/traceabilite', [CourrierDashboardController::class, 'traceability'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/messages-plateforme', [\App\Controllers\Admin\Organization\PlatformMessagesController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/messages-plateforme/{id}/fermer', [\App\Controllers\Admin\Organization\PlatformMessagesController::class, 'dismiss'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/messages-plateforme/{id}/acquitter', [\App\Controllers\Admin\Organization\PlatformMessagesController::class, 'ack'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/messages-plateforme/{id}/lien', [\App\Controllers\Admin\Organization\PlatformMessagesController::class, 'link'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/roles-functions', [RolesFunctionsAdminController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/roles-functions/referentiel', [RolesFunctionsAdminController::class, 'referentiel'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/roles-functions/catalogue', [RolesFunctionsAdminController::class, 'catalogue'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -1847,6 +2392,21 @@ return function (Router $router) {
     $router->post('/back-office/organisation/qualite-donnees/donnees/{key}/telecharger', [OrganizationDataQualityController::class, 'downloadData'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/organisation/qualite-donnees/donnees/{key}/supprimer', [OrganizationDataQualityController::class, 'purgeData'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/organisation/qualite-donnees/postes/{id}/restaurer', [OrganizationDataQualityController::class, 'restoreBillet'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/organisation/qualite-donnees/anciens-noms/reprendre', [\App\Controllers\Admin\Organization\OrganizationLegacyDataController::class, 'importNames'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/organisation/qualite-donnees/anciens-noms/annuler', [\App\Controllers\Admin\Organization\OrganizationLegacyDataController::class, 'revertNames'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/organisation/qualite-donnees/bilans-automatiques', [\App\Controllers\Admin\Organization\OrganizationLegacyDataController::class, 'retroSetting'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    // Fiabilisation des données (campagne annuelle de relecture des fiches) : mêmes droits que la qualité des données.
+    $router->get('/back-office/organisation/fiabilisation', [\App\Controllers\Admin\Organization\DataCampaignAdminController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/organisation/fiabilisation/creer', [\App\Controllers\Admin\Organization\DataCampaignAdminController::class, 'create'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/organisation/fiabilisation/reglages', [\App\Controllers\Admin\Organization\DataCampaignAdminController::class, 'saveSettings'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/organisation/fiabilisation/ouvrir-maintenant', [\App\Controllers\Admin\Organization\DataCampaignAdminController::class, 'openNow'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/organisation/fiabilisation/{id}/modifier', [\App\Controllers\Admin\Organization\DataCampaignAdminController::class, 'update'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/organisation/fiabilisation/{id}', [\App\Controllers\Admin\Organization\DataCampaignAdminController::class, 'show'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/organisation/fiabilisation/{id}/export', [\App\Controllers\Admin\Organization\DataCampaignAdminController::class, 'export'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/organisation/fiabilisation/{id}/ouvrir', [\App\Controllers\Admin\Organization\DataCampaignAdminController::class, 'open'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/organisation/fiabilisation/{id}/cloturer', [\App\Controllers\Admin\Organization\DataCampaignAdminController::class, 'close'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/organisation/fiabilisation/{id}/relancer', [\App\Controllers\Admin\Organization\DataCampaignAdminController::class, 'remind'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/organisation/fiabilisation/{id}/signalements/{flagId}/traiter', [\App\Controllers\Admin\Organization\DataCampaignAdminController::class, 'handleFlag'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/users/{id}/assign-position', [UserAdminController::class, 'assignPosition'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/users/{id}/apply-role-set', [UserAdminController::class, 'applyRoleSet'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/categories', [CategoryAdminController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -1854,8 +2414,6 @@ return function (Router $router) {
     $router->post('/back-office/categories/store', [CategoryAdminController::class, 'store'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/categories/{id}/edit', [CategoryAdminController::class, 'edit'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/categories/{id}/update', [CategoryAdminController::class, 'update'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/referentiels/grades', [GradeReferentielController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/referentiels/grades/catalogue', [RankCatalogAdminController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/referentiels/grades/catalogue/audit', [RankCatalogAdminController::class, 'runAudit'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/referentiels/grades/systeme', [GradeReferentielController::class, 'setSystem'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/referentiels/grades/create', [GradeReferentielController::class, 'create'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -1879,7 +2437,6 @@ return function (Router $router) {
     $router->post('/back-office/referentiels/grades/sur-mesure/grade/{id}/delete', [\App\Controllers\Admin\Organization\CustomGradeSystemController::class, 'deleteGrade'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/referentiels/grades/sur-mesure/grade/{id}/restore', [\App\Controllers\Admin\Organization\CustomGradeSystemController::class, 'restoreGrade'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
 
-    $router->get('/back-office/organisation/grades', [AdvancementAdminController::class, 'grades'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/organisation/grades/create', [AdvancementAdminController::class, 'gradeCreate'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/organisation/grades/store', [AdvancementAdminController::class, 'gradeStore'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/organisation/grades/filieres', [AdvancementAdminController::class, 'filiereStore'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -1949,6 +2506,7 @@ return function (Router $router) {
     $router->post('/back-office/referentiels/qualifications/cursus-pilote/evaluer', [PilotSyllabusController::class, 'evaluate'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/referentiels/qualifications/cursus-pilote/paliers/{ruleId}', [PilotSyllabusController::class, 'updateRule'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/referentiels/qualifications/cursus-pilote/propositions/{awardId}', [PilotSyllabusController::class, 'decide'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/referentiels/qualifications/cursus-pilote/propositions/{awardId}/annuler', [PilotSyllabusController::class, 'reopen'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/referentiels/qualifications/cursus-pilote/appareils', [PilotSyllabusController::class, 'saveAircraft'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/referentiels/qualifications/cursus-pilote/familles', [PilotSyllabusController::class, 'saveGroup'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/referentiels/qualifications/cursus-pilote/paliers-communaute', [PilotSyllabusController::class, 'saveStep'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -1977,6 +2535,7 @@ return function (Router $router) {
     $router->post('/back-office/referentiels/qualifications/matrice/case', [QualificationRulesController::class, 'cell'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/referentiels/qualifications/academy/rattacher', [QualificationRulesController::class, 'importAcademy'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/referentiels/qualifications/propositions/{awardId}', [QualificationRulesController::class, 'decide'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/referentiels/qualifications/propositions/{awardId}/annuler', [QualificationRulesController::class, 'reopen'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     // Prérequis détectés dans le texte des qualifications (aperçu de masse, ajout en un clic) et attestations.
     $router->get('/back-office/referentiels/qualifications/prerequis-detectes', [\App\Controllers\Admin\Organization\QualificationPrerequisiteController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/referentiels/qualifications/prerequis-detectes', [\App\Controllers\Admin\Organization\QualificationPrerequisiteController::class, 'applyMany'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2026,7 +2585,7 @@ return function (Router $router) {
     $router->post('/back-office/personnel-job-roles/categories/save', [PersonnelJobRoleAdminController::class, 'saveCategory'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/personnel-job-roles/categories/{id}/delete', [PersonnelJobRoleAdminController::class, 'deleteCategory'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/groups', [GroupAdminController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/groups/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['ouvrir' => 'groupe'])), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/groups/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['ouvrir' => 'groupe']), 301), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/groups/store', [GroupAdminController::class, 'store'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/groups/{id}', [GroupAdminController::class, 'show'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/groups/{id}/edit', [GroupAdminController::class, 'edit'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2034,10 +2593,10 @@ return function (Router $router) {
     $router->post('/back-office/groups/{id}/delete', [GroupAdminController::class, 'delete'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     // Unités (toutes, pas seulement type « groupe ») — fiche publique / ORBAT
     // Anciennes pages de gestion des unités : tout se fait dans l’ORBAT (URL conservées, redirigées).
-    $router->get('/back-office/units', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url()), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/units/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['ouvrir' => 'unite'])), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/units', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(), 301), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/units/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['ouvrir' => 'unite']), 301), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/units/store', [AdminUnitsController::class, 'store'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/units/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['unit' => (int) ($p['id'] ?? 0), 'modifier' => 1])), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/units/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['unit' => (int) ($p['id'] ?? 0), 'modifier' => 1]), 301), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/units/{id}/update', [AdminUnitsController::class, 'update'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/units/{id}/delete', [AdminUnitsController::class, 'delete'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/communications', [TenantCommunicationsController::class, 'compose'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2057,7 +2616,7 @@ return function (Router $router) {
     $router->post('/back-office/communications/groups/{id}/update', [TenantCommunicationsController::class, 'groupUpdate'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/communications/groups/{id}/delete', [TenantCommunicationsController::class, 'groupDelete'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/teams', [TeamAdminController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/teams/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['ouvrir' => 'equipe'])), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/teams/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['ouvrir' => 'equipe']), 301), [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/teams/store', [TeamAdminController::class, 'store'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/teams/{id}', [TeamAdminController::class, 'show'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/teams/{id}/edit', [TeamAdminController::class, 'edit'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2069,6 +2628,8 @@ return function (Router $router) {
     $router->post('/back-office/roleplay-followup/{id}/tutor', [RoleplayFollowupAdminController::class, 'updateTutor'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/roleplay-followup/{id}/validate', [RoleplayFollowupAdminController::class, 'validateStage'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/roleplay-followup/{id}/bilan', [RoleplayFollowupAdminController::class, 'markBilanReviewed'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/roleplay-followup/bilans', [RoleplayFollowupAdminController::class, 'toggleBilans'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/roleplay-followup/activation', [RoleplayFollowupAdminController::class, 'toggleFollowup'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/roleplay-followup/{id}/deadline', [RoleplayFollowupAdminController::class, 'updateDeadline'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/roleplay/immersion', [RoleplayFollowupAdminController::class, 'immersionSettingsUpdate'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/roleplay/regles-phases', [PersonnelPhaseAdminController::class, 'save'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2081,6 +2642,14 @@ return function (Router $router) {
     $router->post('/back-office/roleplay/sessions/{id}', [RoleplayGameSessionAdminController::class, 'update'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/roleplay/sessions/{id}/etat', [RoleplayGameSessionAdminController::class, 'changeState'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/roleplay/sessions/{id}/membres/{memberId}', [RoleplayGameSessionAdminController::class, 'memberAction'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/roleplay/sessions/{id}/code/regenerer', [RoleplayGameSessionAdminController::class, 'regenerateCode'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/roleplay/sessions/{id}/code/revoquer', [RoleplayGameSessionAdminController::class, 'revokeCode'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/roleplay/sessions/{id}/notifications', [RoleplayGameSessionAdminController::class, 'saveNotifications'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/roleplay/sessions/{id}/notifications/test', [RoleplayGameSessionAdminController::class, 'testNotification'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/roleplay/sessions/{id}/notifications/pointage', [RoleplayGameSessionAdminController::class, 'checkinCall'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/roleplay/sessions/{id}/connectes', [RoleplayGameSessionAdminController::class, 'liveRoster'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/roleplay/sessions/{id}/pointage', [RoleplayGameSessionAdminController::class, 'staffCheckin'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/roleplay/sessions/{id}/enregistrement', [RoleplayGameSessionAdminController::class, 'recording'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/configuration/member-role-display', [AdminConfigurationController::class, 'saveMemberRoleDisplay'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/configuration/roleplay-followup', [RoleplayFollowupAdminController::class, 'immersionSettingsUpdate'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/configuration/debug-recruit-sync', [AdminConfigurationController::class, 'debugRecruitSync'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2109,6 +2678,9 @@ return function (Router $router) {
     $router->post('/back-office/ressources/recrutement/automod/restore-access', [RecruitmentWorkspaceController::class, 'automodRestoreAccess'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/recrutement/automod/escalate', [RecruitmentWorkspaceController::class, 'automodEscalateToPlatform'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs', [EffectifsWorkspaceController::class, 'roster'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    // Bureau des effectifs en vue dédiée plein écran (modèle « mode tableur ») : lecture seule, profils Bureau des effectifs et Complet.
+    $router->get('/back-office/bureau-effectifs', [\App\Controllers\Admin\EffectifsDeskController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/bureau-effectifs/donnees', [\App\Controllers\Admin\EffectifsDeskController::class, 'data'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/nouveau', [EffectifsWorkspaceController::class, 'newMember'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/nouveau', [UserAdminController::class, 'store'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/nouveau/verifier', [\App\Controllers\Admin\EffectifsInvitesController::class, 'checkNewMember'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2116,6 +2688,8 @@ return function (Router $router) {
     // Personnes sans compte (liste, création, correction, rattachement, import) et tableaux de données de tout.
     $router->get('/back-office/ressources/effectifs/sans-comptes', [EffectifsWorkspaceController::class, 'sansComptes'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/sans-comptes/creer', [\App\Controllers\Admin\EffectifsSansComptesController::class, 'create'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/sans-comptes/export.csv', [EffectifsWorkspaceController::class, 'sansComptesExport'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/sans-comptes/relancer', [\App\Controllers\Admin\EffectifsSansComptesController::class, 'remind'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/sans-comptes/importer', [\App\Controllers\Admin\EffectifsSansComptesController::class, 'import'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/sans-comptes/{id}/modifier', [\App\Controllers\Admin\EffectifsSansComptesController::class, 'update'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/sans-comptes/{id}/rattacher', [\App\Controllers\Admin\EffectifsSansComptesController::class, 'attach'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2131,14 +2705,33 @@ return function (Router $router) {
     $router->post('/back-office/ressources/effectifs/importer', [EffectifsWorkspaceController::class, 'importRoster'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/modele-tableur', [EffectifsWorkspaceController::class, 'rosterTemplate'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/doublons', [EffectifsWorkspaceController::class, 'duplicateSettings'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/specialites', [EffectifsWorkspaceController::class, 'specialties'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/specialites', [\App\Controllers\Admin\MilitarySpecialtyController::class, 'save'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/doublons', [EffectifsWorkspaceController::class, 'saveDuplicateSettings'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/roles', [EffectifsWorkspaceController::class, 'roles'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/roles', [EffectifsWorkspaceController::class, 'saveAccessRole'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/roles/apercu', [EffectifsWorkspaceController::class, 'previewAccessRole'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/roles/membres', [EffectifsWorkspaceController::class, 'moveRoleMembers'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/roles/membres/apercu', [EffectifsWorkspaceController::class, 'previewRoleMembers'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/roles/nouveau', [EffectifsWorkspaceController::class, 'createAccessRole'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/roles/retablir', [EffectifsWorkspaceController::class, 'restoreAccessRole'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/roles/supprimer', [EffectifsWorkspaceController::class, 'deleteAccessRole'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/roles/reafficher', [EffectifsWorkspaceController::class, 'showAccessRole'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/roles/fiche', [\App\Controllers\Admin\AccessRoleProfileController::class, 'save'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/roles/archiver', [\App\Controllers\Admin\AccessRoleProfileController::class, 'archive'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/roles/{id}/logo', [\App\Controllers\Admin\AccessRoleProfileController::class, 'logo'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/droits', [EffectifsWorkspaceController::class, 'droits'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/registre-droits', [EffectifsWorkspaceController::class, 'registreDroits'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/registre-droits/export.csv', [\App\Controllers\Admin\AccessRegisterController::class, 'export'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/registre-droits/attribuer', [\App\Controllers\Admin\AccessRegisterController::class, 'grant'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/registre-droits/modifier', [\App\Controllers\Admin\AccessRegisterController::class, 'update'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/registre-droits/retirer', [\App\Controllers\Admin\AccessRegisterController::class, 'revoke'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/registre-droits/revue', [\App\Controllers\Admin\AccessRegisterController::class, 'review'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/circuits', [EffectifsWorkspaceController::class, 'circuits'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/positions', [EffectifsWorkspaceController::class, 'positions'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/positions', [\App\Controllers\Admin\AdministrativePositionsController::class, 'save'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/positions/archiver', [\App\Controllers\Admin\AdministrativePositionsController::class, 'archive'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/circuits', [\App\Controllers\Admin\WorkflowCircuitsController::class, 'save'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/fonctions', [EffectifsWorkspaceController::class, 'fonctions'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/fonctions', [EffectifsWorkspaceController::class, 'saveJobRole'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/fonctions/nouveau', [EffectifsWorkspaceController::class, 'createJobRole'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2152,6 +2745,7 @@ return function (Router $router) {
     $router->post('/back-office/ressources/effectifs/fonctions/attributions/lot', [\App\Controllers\Admin\JobAssignmentBoardController::class, 'bulk'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/fonctions/attributions/export', [\App\Controllers\Admin\JobAssignmentBoardController::class, 'export'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/fonctions/catalogue', [\App\Controllers\Admin\JobCatalogController::class, 'catalogue'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/fonctions/catalogue/detecter', [\App\Controllers\Admin\JobCatalogController::class, 'detect'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/fonctions/catalogue/collections', [\App\Controllers\Admin\JobCatalogController::class, 'saveCollection'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/fonctions/catalogue/collections/supprimer', [\App\Controllers\Admin\JobCatalogController::class, 'deleteCollection'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/fonctions/catalogue/emplois', [\App\Controllers\Admin\JobCatalogController::class, 'saveEntry'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2168,17 +2762,28 @@ return function (Router $router) {
     $router->post('/back-office/ressources/effectifs/chaine', [EffectifsWorkspaceController::class, 'saveCommandChain'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/chaine/adequation', [EffectifsWorkspaceController::class, 'adequacySettings'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/chaine/adequation', [EffectifsWorkspaceController::class, 'saveAdequacySettings'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/chaine/adequation/apercu', [EffectifsWorkspaceController::class, 'previewAdequacySettings'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/qualifications', [EffectifsWorkspaceController::class, 'qualifications'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     // Fiche membre › Identité & papiers (COMSPEC IDENTITY) : identités, papiers, kit de mission.
+    $router->post('/back-office/ressources/effectifs/membres/{id}/qualifications/affichage', [\App\Controllers\Admin\MemberQualificationDisplayController::class, 'toggle'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/qualifications-suggerees', [\App\Controllers\Admin\MemberQualificationSuggestionsController::class, 'dismiss'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/identite-principale', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'savePrimary'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/etat-civil', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'civilAlign'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/etat-civil/volontaire', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'civilOverride'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/identites', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'createAlias'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/identites/{identityId}/photo', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'identityPhoto'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/membres/{id}/papiers/documents/nouveau', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'documentForm'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/membres/{id}/papiers/documents/{docId}/modifier', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'documentForm'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/documents', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'documentStore'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/documents/{docId}/action', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'documentAction'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/documents/{docId}', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'documentUpdate'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/kit', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'kitSave'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/synchro-jeu', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'syncResolve'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/historique/{hid}/restaurer', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'syncRestore'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/envoyer-jeu', [\App\Controllers\Admin\MemberIdentityPapersController::class, 'syncSend'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/papiers/couverture', [\App\Controllers\Admin\MemberCoverExportController::class, 'generateForMember'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/membres/{id}/papiers/couverture/{exportId}/telecharger', [\App\Controllers\Admin\MemberCoverExportController::class, 'downloadForMember'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/membres', [\App\Controllers\Admin\LegacyPersonnelRedirectController::class, 'roster'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/membres/{id}', [EffectifsWorkspaceController::class, 'member'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/membres/{id}/modifier', [EffectifsWorkspaceController::class, 'member'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/statut', [EffectifsWorkspaceController::class, 'quickStatus'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2189,10 +2794,15 @@ return function (Router $router) {
     $router->post('/back-office/ressources/effectifs/membres/{id}/anciennete', [EffectifsWorkspaceController::class, 'updateMemberSeniority'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/roles', [EffectifsWorkspaceController::class, 'updateMemberRoles'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/fonctions', [EffectifsWorkspaceController::class, 'updateMemberJobRoles'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/acces-sse', [\App\Controllers\Admin\MemberSseAccessController::class, 'save'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/acces-sse/habilitation', [\App\Controllers\Admin\MemberSseAccessController::class, 'clearance'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/acces-sse/apercu', [\App\Controllers\Admin\MemberSseAccessController::class, 'preview'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/acces-sse/{ruleId}/retirer', [\App\Controllers\Admin\MemberSseAccessController::class, 'revoke'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/role-unite', [EffectifsWorkspaceController::class, 'updateMemberAssignmentRole'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/etat-civil', [EffectifsWorkspaceController::class, 'updateMemberCivilStatus'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/langues', [EffectifsWorkspaceController::class, 'updateMemberLanguages'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/grade', [EffectifsWorkspaceController::class, 'updateMemberGrade'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/grade/planifier', [EffectifsWorkspaceController::class, 'scheduleMemberGrade'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/affectation', [EffectifsWorkspaceController::class, 'quickAssignment'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/affectation/reparer', [EffectifsWorkspaceController::class, 'repairAssignment'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/elevation', [EffectifsWorkspaceController::class, 'requestElevation'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2200,9 +2810,18 @@ return function (Router $router) {
     $router->post('/back-office/ressources/effectifs/membres/{id}/sanctions', [EffectifsWorkspaceController::class, 'declareSanction'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/membres/{id}/sanctions/{sanctionId}/lever', [EffectifsWorkspaceController::class, 'liftSanction'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/departs', [EffectifsWorkspaceController::class, 'departures'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/suivi', [EffectifsWorkspaceController::class, 'suivi'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/suivi/export', [\App\Controllers\Admin\MemberDossierSuiviController::class, 'exportTeam'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/suivi/relancer', [\App\Controllers\Admin\MemberDossierSuiviController::class, 'bulkRemind'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->get('/back-office/ressources/effectifs/membres/{id}/suivi/export', [\App\Controllers\Admin\MemberDossierSuiviController::class, 'exportMember'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/suivi/{action}', [\App\Controllers\Admin\MemberDossierSuiviController::class, 'act'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    // Vérification de disponibilité guidée (fiche et tableur) : étapes en JSON, enregistrement unitaire ou groupé.
+    $router->get('/back-office/ressources/effectifs/membres/{id}/disponibilite/verification', [\App\Controllers\Admin\MemberAvailabilityCheckController::class, 'run'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/membres/{id}/disponibilite/verification', [\App\Controllers\Admin\MemberAvailabilityCheckController::class, 'save'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/ressources/effectifs/disponibilite/verifications', [\App\Controllers\Admin\MemberAvailabilityCheckController::class, 'saveMany'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/departs/{id}/archiver', [EffectifsWorkspaceController::class, 'archiveDepartureDossier'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/departs/{id}/reintegrer', [EffectifsWorkspaceController::class, 'reinstateDeparture'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ressources/effectifs/elevations', [EffectifsWorkspaceController::class, 'elevationRequests'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    // GET .../effectifs/elevations : onglet « Élévations » de Demandes RH (BackOfficeTabs), l'ancienne adresse répond 301.
     $router->get('/back-office/ressources/effectifs/elevations/criteres', [EffectifsWorkspaceController::class, 'elevationCriteria'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/elevations/criteres', [EffectifsWorkspaceController::class, 'saveElevationCriteria'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/elevations/{id}/statut', [EffectifsWorkspaceController::class, 'updateElevationRequestStatus'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2210,7 +2829,7 @@ return function (Router $router) {
     $router->get('/back-office/ressources/effectifs/documents-rh', [RhDossierWorkspaceController::class, 'documents'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/documents-rh', [RhDossierWorkspaceController::class, 'storeDocument'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/documents-rh/etablir', [RhDossierWorkspaceController::class, 'generateDocument'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    $router->get('/back-office/ressources/effectifs/mobilite', [RhDossierWorkspaceController::class, 'mobility'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    // GET .../effectifs/mobilite : onglet « Mobilité » de Demandes RH (BackOfficeTabs), l'ancienne adresse répond 301.
     $router->post('/back-office/ressources/effectifs/mobilite', [RhDossierWorkspaceController::class, 'storeMobility'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/ressources/effectifs/mobilite/{id}/statut', [RhDossierWorkspaceController::class, 'resolveMobility'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/ressources/effectifs/vivier', [RhDossierWorkspaceController::class, 'succession'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2248,6 +2867,10 @@ return function (Router $router) {
     $router->post('/back-office/recruitments/liens-invitation/{id}/revoquer', [\App\Controllers\Admin\Organization\RecruitmentInviteLinksController::class, 'revoke'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/recruitments/liens-invitation/{id}/supprimer', [\App\Controllers\Admin\Organization\RecruitmentInviteLinksController::class, 'destroy'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/recruitments/liens-invitation/{id}/reactiver', [\App\Controllers\Admin\Organization\RecruitmentInviteLinksController::class, 'reactivate'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    // Paquets d'intégration (ce que reçoit un nouveau membre) : avant « {id} » pour la même raison.
+    $router->get('/back-office/recruitments/paquets-integration', [\App\Controllers\Admin\AdminIntegrationPackagesController::class, 'index'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/recruitments/paquets-integration', [\App\Controllers\Admin\AdminIntegrationPackagesController::class, 'save'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
+    $router->post('/back-office/recruitments/paquets-integration/{id}/supprimer', [\App\Controllers\Admin\AdminIntegrationPackagesController::class, 'delete'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/recruitments/{id}', [AdminRecruitmentsController::class, 'show'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/recruitments/{id}/onboarding', [AdminRecruitmentsController::class, 'onboarding'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/recruitments/{id}/onboarding', [AdminRecruitmentsController::class, 'onboardingSave'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
@@ -2280,13 +2903,12 @@ return function (Router $router) {
     $router->post('/back-office/recruitment/offers/{id}/close', [RecruitmentOffersController::class, 'close'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->get('/back-office/recruitment/reference-format', [RecruitmentOffersController::class, 'referenceFormat'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/back-office/recruitment/reference-format', [RecruitmentOffersController::class, 'referenceFormatSave'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
-    // Alias de robustesse (variantes de saisie / anciens favoris) : évite les 404 sur admin et back-office.
-    $router->get('/admin/', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('admin')), [AuthMiddleware::class]);
-    $router->get('/back-office/', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office')), [AuthMiddleware::class]);
-    $router->get('/backoffice', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office')), [AuthMiddleware::class]);
-    $router->get('/backoffice/', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office')), [AuthMiddleware::class]);
+    // Alias de robustesse (variantes de saisie / anciens favoris). La barre finale (« /admin/ », « /back-office/ ») est déjà
+    // retirée par Request::normalizePathFromServer : pas de route dédiée.
+    $router->get('/backoffice', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office'), 301), [AuthMiddleware::class]);
+    // /backoffice/users : directement Effectifs (/back-office/users redirige à son tour).
+    $router->get('/backoffice/users', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(effectifs_workspace_url(), 301), [AuthMiddleware::class]);
     foreach ([
-        'users',
         'invitations',
         'recruitments',
         'roles',
@@ -2304,20 +2926,20 @@ return function (Router $router) {
         'dashboard-tenues',
         'integrations',
     ] as $boLegacyTop) {
-        $router->get('/backoffice/' . $boLegacyTop, fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/' . $boLegacyTop)), [AuthMiddleware::class]);
+        $router->get('/backoffice/' . $boLegacyTop, fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/' . $boLegacyTop), 301), [AuthMiddleware::class]);
     }
 
     // Anciennes URL — redirections
-    $router->get('/admin/system', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('admin')), [AuthMiddleware::class]);
-    $router->get('/admin/organization', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office')), [AuthMiddleware::class]);
-    $router->get('/admin/configuration', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/configuration')), [AuthMiddleware::class]);
-    $router->get('/admin/recruitments', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/recruitments')), [AuthMiddleware::class]);
+    $router->get('/admin/system', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('admin'), 301), [AuthMiddleware::class]);
+    $router->get('/admin/organization', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office'), 301), [AuthMiddleware::class]);
+    $router->get('/admin/configuration', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/configuration'), 301), [AuthMiddleware::class]);
+    $router->get('/admin/recruitments', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/recruitments'), 301), [AuthMiddleware::class]);
     // Anciennes routes admin — redirections vers le back-office
-    $router->get('/admin/users', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/users')), [AuthMiddleware::class]);
-    $router->get('/admin/users/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/users/create')), [AuthMiddleware::class]);
-    $router->get('/admin/units', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/groups')), [AuthMiddleware::class]);
-    $router->get('/admin/units/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['ouvrir' => 'groupe'])), [AuthMiddleware::class]);
-    $router->get('/admin/units/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/groups/' . ($p['id'] ?? '') . '/edit')), [AuthMiddleware::class]);
+    // GET /admin/users : page des comptes de la plateforme (SystemUsersController), déclarée plus haut.
+    $router->get('/admin/users/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(effectifs_workspace_url('nouveau'), 301), [AuthMiddleware::class]);
+    $router->get('/admin/units', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/groups'), 301), [AuthMiddleware::class]);
+    $router->get('/admin/units/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(orbat_page_url(['ouvrir' => 'groupe']), 301), [AuthMiddleware::class]);
+    $router->get('/admin/units/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/groups/' . ($p['id'] ?? '') . '/edit'), 301), [AuthMiddleware::class]);
     // Outils de la communauté sortis de /admin (réservé à l’administrateur de la plateforme) :
     // les anciennes adresses renvoient vers le back-office, qui applique ses propres contrôles.
     $legacyTenantTools = [
@@ -2329,16 +2951,16 @@ return function (Router $router) {
         '/admin/atak-mod' => 'back-office/ressources/atak-mod',
         '/admin/atak-mod-blocks' => 'back-office/ressources/atak-mod-blocks',
         '/admin/atak-diffusion-rapports' => 'back-office/ressources/atak-diffusion-rapports',
-        '/admin/atak/realism/config' => 'back-office/ressources/atak-realism/config',
+        '/admin/atak/realism/config' => 'back-office/atak/realisme?onglet=reglages',
         '/admin/atak/realism/history' => 'back-office/ressources/atak-realism/history',
         '/admin/atak/realism/verify' => 'back-office/ressources/atak-realism/verify',
         '/admin/content-moderation' => 'back-office/content-moderation',
     ];
     foreach ($legacyTenantTools as $legacyPath => $target) {
-        $router->get($legacyPath, fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url($target)), [AuthMiddleware::class]);
+        $router->get($legacyPath, fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url($target), 301), [AuthMiddleware::class]);
     }
-    $router->get('/admin/modpacks/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/ressources/atak-mod')), [AuthMiddleware::class]);
-    $router->get('/back-office/ressources/modpacks/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/ressources/atak-mod')), [AuthMiddleware::class]);
+    $router->get('/admin/modpacks/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/ressources/atak-mod'), 301), [AuthMiddleware::class]);
+    $router->get('/back-office/ressources/modpacks/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/ressources/atak-mod'), 301), [AuthMiddleware::class]);
     $router->get('/back-office/ressources/atak-diffusion-rapports', [AdminAtakReportRoutingController::class, 'index'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
     $router->post('/back-office/ressources/atak-diffusion-rapports', [AdminAtakReportRoutingController::class, 'store'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
     $router->post('/back-office/ressources/atak-diffusion-rapports/{id}/etat', [AdminAtakReportRoutingController::class, 'toggle'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
@@ -2380,10 +3002,10 @@ return function (Router $router) {
     $router->get('/back-office/atak/roleplay', [\App\Controllers\Admin\AdminAtakRoleplayController::class, 'index'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
     $router->get('/back-office/atak/roleplay/intel-scramble', [\App\Controllers\Admin\AdminAtakRoleplayController::class, 'intelScrambleRedirect'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
     $router->post('/back-office/atak/roleplay', [\App\Controllers\Admin\AdminAtakRoleplayController::class, 'update'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
-    $router->get('/back-office/atak/roleplay/reset', [\App\Controllers\Admin\AdminAtakRoleplayController::class, 'reset'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
+    $router->post('/back-office/atak/roleplay/reset', [\App\Controllers\Admin\AdminAtakRoleplayController::class, 'reset'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
     $router->post('/api/atak/roleplay/server-tests', [\App\Controllers\Admin\AdminAtakRoleplayController::class, 'serverTests'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
-    $router->get('/admin/atak/roleplay', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/atak/roleplay')), [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
-    $router->get('/admin/atak/roleplay/intel-scramble', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/atak/roleplay') . '#intel-scramble'), [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
+    $router->get('/admin/atak/roleplay', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/atak/roleplay'), 301), [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
+    $router->get('/admin/atak/roleplay/intel-scramble', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/atak/roleplay') . '#intel-scramble', 301), [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
     // ARCH-006 : second enregistrement identique relays GET/DELETE + roleplay server-tests retiré.
     $router->post('/back-office/ressources/atak-realism/save', [\App\Controllers\Admin\AdminAtakRealismConfigController::class, 'save'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
     $router->get('/back-office/ressources/atak-realism/history', [\App\Controllers\Admin\AdminAtakRealismConfigController::class, 'history'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
@@ -2405,12 +3027,14 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $router->get('/back-office/partage', [\App\Controllers\Web\FileShareController::class, 'index'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
     $router->get('/back-office/atak/heures', [\App\Controllers\Admin\AdminAtakSquadsController::class, 'hours'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
     $router->get('/back-office/atak/files-envoi', [\App\Controllers\Admin\AdminAtakSendQueueController::class, 'index'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
-    // Remontées : comptes rendus et fiches de renseignement suivis comme des pull requests (contrôle d'accès dans le contrôleur).
+    // Remontées : anciennes adresses, renvoyées vers le bureau SSE (302 en lecture, 307 pour les formulaires) par
+    // AdminIntelIntakeController ; sans entrée au bureau, une page l'explique.
     $router->get('/back-office/remontees', [\App\Controllers\Admin\AdminIntelIntakeController::class, 'index'], [AuthMiddleware::class]);
     // Par joueur : déclaré AVANT {source}/{id}, le routeur prend la première route qui correspond.
     $router->get('/back-office/remontees/joueurs', [\App\Controllers\Admin\AdminIntelIntakeController::class, 'players'], [AuthMiddleware::class]);
     $router->get('/back-office/remontees/joueurs/{key}', [\App\Controllers\Admin\AdminIntelIntakeController::class, 'player'], [AuthMiddleware::class]);
     $router->get('/back-office/remontees/{source}/{id}', [\App\Controllers\Admin\AdminIntelIntakeController::class, 'show'], [AuthMiddleware::class]);
+    $router->get('/back-office/remontees/{source}/{id}/suggestions', [\App\Controllers\Admin\AdminIntelIntakeController::class, 'suggestions'], [AuthMiddleware::class]);
     $router->post('/back-office/remontees/{source}/{id}/{action}', [\App\Controllers\Admin\AdminIntelIntakeController::class, 'action'], [AuthMiddleware::class]);
     $router->get('/back-office/atak/fire-teams/create', [AdminFireTeamsController::class, 'create'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
     $router->post('/back-office/atak/fire-teams/store', [AdminFireTeamsController::class, 'store'], [AuthMiddleware::class, TenantResourceAdminMiddleware::class]);
@@ -2553,16 +3177,16 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $router->get('/admin/training/audit', fn (\App\Core\Request $r, array $p) => training_lms_admin_redirect_from_legacy($r, 'audit'), $lmsAdminMw);
     // Studio LMS : canonique = /formation/studio. Anciennes URL admin → redirection.
     $studioMw = [AuthMiddleware::class, NonDefaultTenantMiddleware::class];
-    $router->get('/admin/training/studio', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url()), $studioMw);
-    $router->get('/admin/training/studio/versions', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url('versions')), $studioMw);
-    $router->get('/admin/training/studio/{id}/preview', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/preview')), $studioMw);
-    $router->get('/admin/training/studio/{id}/fiche', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/fiche')), $studioMw);
-    $router->get('/admin/training/studio/{id}/presentation', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/presentation')), $studioMw);
-    $router->get('/admin/training/studio/{id}/structure', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/structure')), $studioMw);
-    $router->get('/admin/training/studio/echange/importer', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url(training_studio_path() . '/echange/importer')), $studioMw);
-    $router->get('/admin/training/studio/{id}/echange', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/echange')), $studioMw);
-    $router->get('/admin/training/studio/{id}/echange/export', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/echange/export')), $studioMw);
-    $router->get('/admin/training/studio/{id}', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url((string) ($p['id'] ?? ''))), $studioMw);
+    $router->get('/admin/training/studio', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(), 301), $studioMw);
+    $router->get('/admin/training/studio/versions', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url('versions'), 301), $studioMw);
+    $router->get('/admin/training/studio/{id}/preview', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/preview'), 301), $studioMw);
+    $router->get('/admin/training/studio/{id}/fiche', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/fiche'), 301), $studioMw);
+    $router->get('/admin/training/studio/{id}/presentation', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/presentation'), 301), $studioMw);
+    $router->get('/admin/training/studio/{id}/structure', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/structure'), 301), $studioMw);
+    $router->get('/admin/training/studio/echange/importer', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url(training_studio_path() . '/echange/importer'), 301), $studioMw);
+    $router->get('/admin/training/studio/{id}/echange', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/echange'), 301), $studioMw);
+    $router->get('/admin/training/studio/{id}/echange/export', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url(($p['id'] ?? '') . '/echange/export'), 301), $studioMw);
+    $router->get('/admin/training/studio/{id}', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(training_studio_url((string) ($p['id'] ?? '')), 301), $studioMw);
     $interteamMw = [AuthMiddleware::class, NonDefaultTenantMiddleware::class, InterteamMissionsAccessMiddleware::class];
     $router->get('/back-office/cooperation/catalog', [CooperationCatalogWebController::class, 'index'], $interteamMw);
     $router->get('/back-office/cooperation/catalog/create', [CooperationCatalogWebController::class, 'create'], $interteamMw);
@@ -2614,34 +3238,34 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $router->get('/back-office/cooperation/missions/{id}/consent', [InterteamMissionWebController::class, 'consent'], $interteamMw);
     $router->post('/back-office/cooperation/missions/{id}/consent/send-otp', [InterteamMissionWebController::class, 'consentSendOtp'], $interteamMw);
     $router->post('/back-office/cooperation/missions/{id}/consent/verify-otp', [InterteamMissionWebController::class, 'consentVerifyOtp'], $interteamMw);
-    $router->get('/admin/interteam-missions', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_index_url()), $interteamMw);
-    $router->get('/admin/interteam-missions/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_create_url()), $interteamMw);
-    $router->get('/admin/interteam-missions/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_edit_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/admin/interteam-missions/{id}/exchange', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_exchange_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/admin/interteam-missions/{id}/timeline', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_timeline_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/admin/interteam-missions/{id}/meeting', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_meeting_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/admin/interteam-missions/{id}/orbat', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_orbat_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/admin/interteam-missions/{id}/archive', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_archive_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/admin/interteam-missions/{id}/negotiate', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_negotiate_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/admin/interteam-missions/{id}/rex', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_rex_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/admin/interteam-missions/{id}/consent', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_consent_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/admin/interteam-missions/{id}', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_show_url((int) ($p['id'] ?? 0))), $interteamMw);
+    $router->get('/admin/interteam-missions', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_index_url(), 301), $interteamMw);
+    $router->get('/admin/interteam-missions/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_create_url(), 301), $interteamMw);
+    $router->get('/admin/interteam-missions/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_edit_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/admin/interteam-missions/{id}/exchange', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_exchange_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/admin/interteam-missions/{id}/timeline', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_timeline_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/admin/interteam-missions/{id}/meeting', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_meeting_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/admin/interteam-missions/{id}/orbat', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_orbat_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/admin/interteam-missions/{id}/archive', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_archive_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/admin/interteam-missions/{id}/negotiate', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_negotiate_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/admin/interteam-missions/{id}/rex', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_rex_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/admin/interteam-missions/{id}/consent', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_consent_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/admin/interteam-missions/{id}', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_show_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
 
     // Alias canoniques : back-office → modules métier du tenant (mêmes cibles que /admin/…)
     $tenantResMw = [AuthMiddleware::class, TenantResourceAdminMiddleware::class];
     $trainingResMw = [AuthMiddleware::class, TrainingTenantResourceMiddleware::class];
-    $router->get('/back-office/ressources/interteam-missions', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_index_url()), $interteamMw);
-    $router->get('/back-office/ressources/interteam-missions/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_create_url()), $interteamMw);
-    $router->get('/back-office/ressources/interteam-missions/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_edit_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/back-office/ressources/interteam-missions/{id}/exchange', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_exchange_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/back-office/ressources/interteam-missions/{id}/timeline', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_timeline_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/back-office/ressources/interteam-missions/{id}/meeting', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_meeting_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/back-office/ressources/interteam-missions/{id}/orbat', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_orbat_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/back-office/ressources/interteam-missions/{id}/archive', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_archive_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/back-office/ressources/interteam-missions/{id}/negotiate', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_negotiate_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/back-office/ressources/interteam-missions/{id}/rex', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_rex_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/back-office/ressources/interteam-missions/{id}/consent', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_consent_url((int) ($p['id'] ?? 0))), $interteamMw);
-    $router->get('/back-office/ressources/interteam-missions/{id}', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_show_url((int) ($p['id'] ?? 0))), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_index_url(), 301), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions/create', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_create_url(), 301), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions/{id}/edit', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_edit_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions/{id}/exchange', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_exchange_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions/{id}/timeline', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_timeline_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions/{id}/meeting', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_meeting_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions/{id}/orbat', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_orbat_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions/{id}/archive', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_archive_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions/{id}/negotiate', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_negotiate_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions/{id}/rex', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_rex_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions/{id}/consent', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_consent_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
+    $router->get('/back-office/ressources/interteam-missions/{id}', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(cooperation_mission_show_url((int) ($p['id'] ?? 0)), 301), $interteamMw);
     $lmsBoTrainingLegacyRedirect = static fn (\App\Core\Request $r, array $p): \App\Core\Response => training_lms_redirect_legacy_bo_training_to_formation($r);
 
     $router->get('/formation/charte-rh', [HrCharterDocumentAdminController::class, 'edit'], $trainingResMw);
@@ -2825,7 +3449,7 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
         $router->get('/' . $legacyBoPath, static fn (\App\Core\Request $r, array $p): \App\Core\Response => \App\Support\BackOfficeLegacyRedirects::response($legacyBoPath, $r->queryParams()));
     }
     foreach (['/back-office/forum-moderation', '/admin/forum-moderation'] as $legacyModerationPath) {
-        $router->get($legacyModerationPath, fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/signalements')), [AuthMiddleware::class]);
+        $router->get($legacyModerationPath, fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('back-office/signalements'), 301), [AuthMiddleware::class]);
     }
     $router->get('/back-office/content-moderation', [ContentModerationController::class, 'index'], [AuthMiddleware::class, ModerationConsoleMiddleware::class]);
     $router->post('/back-office/content-moderation/{id}/approve', [ContentModerationController::class, 'approve'], [AuthMiddleware::class, ModerationConsoleMiddleware::class]);
@@ -2871,7 +3495,7 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $router->post('/api/training/enroll', [TrainingApiController::class, 'enroll'], $mwTraining);
     $router->get('/api/training/enrollments/{id}/progress', [TrainingApiController::class, 'progress'], $mwTraining);
     /** Évite l’affichage brut de JSON si l’URL est ouverte dans le navigateur (GET). */
-    $router->get('/api/training/progress/lesson', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('formations')), $mwTraining);
+    $router->get('/api/training/progress/lesson', fn (\App\Core\Request $r, array $p) => \App\Core\Response::redirect(url('academy/catalogue')), $mwTraining);
     $router->post('/api/training/progress/lesson', [TrainingApiController::class, 'progressLesson'], $mwTraining);
     $router->post('/api/training/lesson-feedback', [TrainingApiController::class, 'lessonFeedback'], $mwTraining);
     $router->get('/api/training/resource/{id}/download', [TrainingApiController::class, 'lessonResourceDownload'], $mwTraining);
@@ -2962,6 +3586,23 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $gameOps = \App\Controllers\Api\Game\GameOperationsApiController::class;
     $router->get('/api/game/v1/operations', [$gameOps, 'list']);
     $router->get('/api/game/v1/operations/{uuid}/tactical', [$gameOps, 'tactical']);
+    // Catalogue du mod SSE (ICD-SSE-CATALOGUE-001) : listes des modules Zeus, des attributs Eden et des écrans du joueur.
+    $router->get('/api/game/v1/sse/catalogue', [\App\Controllers\Api\Game\GameSseCatalogueApiController::class, 'show']);
+    // Fiches du portail SSE (avis de recherche, fiches émises) lues par le téléphone ATAK (ICD-SSE-FICHES-001) : filtrées par la
+    // classification et l'habilitation du porteur ; une référence qui porte « / » s'écrit %2F (ou ?ref=).
+    $router->get('/api/game/v1/sse/fiches', [\App\Controllers\Api\Game\GameSseFichesApiController::class, 'show']);
+    $router->get('/api/game/v1/sse/fiches/{ref}', [\App\Controllers\Api\Game\GameSseFichesApiController::class, 'detail']);
+    // Alertes SSE (ICD-SSE-ALERTES-001) : avis, notices de couleur et fiches de vigilance lus, émis, renouvelés, levés, accusés et
+    // signalés depuis le jeu. Mêmes gardes que les fiches ; « catalog » avant « {ref} » ; une référence qui porte « / » s'écrit %2F.
+    $router->get('/api/game/v1/sse/alertes/catalog', [\App\Controllers\Api\Game\GameSseAlertesApiController::class, 'catalog']);
+    $router->get('/api/game/v1/sse/alertes', [\App\Controllers\Api\Game\GameSseAlertesApiController::class, 'index']);
+    $router->get('/api/game/v1/sse/alertes/propositions', [\App\Controllers\Api\Game\GameSseAlertesApiController::class, 'proposalStates']);
+    $router->get('/api/game/v1/sse/alertes/{ref}', [\App\Controllers\Api\Game\GameSseAlertesApiController::class, 'detail']);
+    $router->post('/api/game/v1/sse/alertes', [\App\Controllers\Api\Game\GameSseAlertesApiController::class, 'create']);
+    $router->post('/api/game/v1/sse/alertes/{ref}/report', [\App\Controllers\Api\Game\GameSseAlertesApiController::class, 'report']);
+    $router->post('/api/game/v1/sse/alertes/{ref}/renew', [\App\Controllers\Api\Game\GameSseAlertesApiController::class, 'renew']);
+    $router->post('/api/game/v1/sse/alertes/{ref}/lift', [\App\Controllers\Api\Game\GameSseAlertesApiController::class, 'lift']);
+    $router->post('/api/game/v1/sse/alertes/{ref}/ack', [\App\Controllers\Api\Game\GameSseAlertesApiController::class, 'ack']);
 
     $router->get('/api/atak/whoami', [AtakApiController::class, 'whoami']);
     // Auto-test de la liaison (Dépannage liaison en jeu) : contrôles serveur, lecture seule.
@@ -2973,6 +3614,9 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $router->get('/api/atak/academy/courses', [\App\Controllers\Api\AcademyGameApiController::class, 'courses']);
     $router->get('/api/atak/academy/lesson', [\App\Controllers\Api\AcademyGameApiController::class, 'lesson']);
     $router->post('/api/atak/academy/seen', [\App\Controllers\Api\AcademyGameApiController::class, 'seen']);
+    // App Ma couverture du téléphone : couvertures du compte relié (aussi relayées par /api/sse/identity/pack?op=~covers).
+    $router->get('/api/atak/covers', [\App\Controllers\Api\AtakCoverSyncApiController::class, 'index']);
+    $router->get('/api/atak/covers/files', [\App\Controllers\Api\AtakCoverSyncApiController::class, 'files']);
     $router->post('/api/atak/beta-register', [AtakApiController::class, 'betaRegister']);
     $router->post('/api/atak/mod-report', [AtakApiController::class, 'modReport']);
     $router->post('/api/atak/device-logs', [AtakApiController::class, 'deviceLogsStore']);
@@ -3044,6 +3688,18 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $router->patch('/api/markers/{id}', [AtakApiController::class, 'markersUpdate']);
     $router->post('/api/atak/markers/{id}/reached', [AtakApiController::class, 'markersPoReached']);
     $router->delete('/api/markers/{id}', [AtakApiController::class, 'markersDelete']);
+    $router->post('/api/atak/map/clear', [AtakApiController::class, 'mapClear']);
+    $router->post('/api/atak/map/clear/undo', [AtakApiController::class, 'mapClearUndo']);
+    // Cycle de 24 h des marqueurs et missions archivées (poste TOC web, ATAK web, TACMAP) : membre connecté, communauté de la session.
+    $markerCycle = \App\Controllers\Api\AtakMarkerCycleApiController::class;
+    $router->get('/api/atak/cycle/status', [$markerCycle, 'status']);
+    $router->get('/api/atak/cycle/archives', [$markerCycle, 'archives']);
+    $router->get('/api/atak/cycle/archives/{id}', [$markerCycle, 'show']);
+    $router->get('/api/atak/cycle/archives/{id}/export.json', [$markerCycle, 'export']);
+    $router->post('/api/atak/cycle/archives/{id}/restore', [$markerCycle, 'restore']);
+    $router->post('/api/atak/cycle/archives/{id}/delete', [$markerCycle, 'delete']);
+    $router->post('/api/atak/cycle/settings', [$markerCycle, 'settings']);
+    $router->post('/api/atak/cycle/pin', [$markerCycle, 'pin']);
     $router->get('/api/atak/markers', [AtakApiController::class, 'markersIndex']);
     $router->get('/api/atak/marker-detection-rules', [AtakApiController::class, 'markerDetectionRulesIndex']);
     $router->post('/api/atak/marker', [AtakApiController::class, 'markerUpsert']);
@@ -3101,6 +3757,11 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $router->post('/api/atak/game-session/check-in', [AtakApiController::class, 'gameSessionCheckIn']);
     $router->post('/api/atak/game-session/check-out', [AtakApiController::class, 'gameSessionCheckOut']);
     $router->post('/api/atak/game-session/leave', [AtakApiController::class, 'gameSessionLeave']);
+    // App Session du téléphone (docs/technical/ICD-SESSION-JEU.md) : code de session, session en cours, pointage, départ.
+    $router->get('/api/atak/session/current', [\App\Controllers\Api\RoleplaySessionGameApiController::class, 'current']);
+    $router->post('/api/atak/session/join', [\App\Controllers\Api\RoleplaySessionGameApiController::class, 'join']);
+    $router->post('/api/atak/session/checkin', [\App\Controllers\Api\RoleplaySessionGameApiController::class, 'checkin']);
+    $router->post('/api/atak/session/leave', [\App\Controllers\Api\RoleplaySessionGameApiController::class, 'leave']);
     $router->get('/api/chat', [AtakApiController::class, 'chatIndex']);
     $router->post('/api/chat', [AtakApiController::class, 'chatStore']);
     $router->get('/api/chat/channels', [AtakApiController::class, 'chatChannelsIndex']);
@@ -3176,6 +3837,9 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $router->post('/api/cas/{id}/ack', [AtakApiController::class, 'casAck']);
     $router->post('/api/cas/{id}/check-line', [AtakApiController::class, 'casCheckLine']);
     $router->post('/api/cas/{id}/status', [AtakApiController::class, 'casStatus']);
+    // Brief air : accusé de lecture du pilote (idempotent) et état de livraison (envoyé, livré, lu, acquitté, expiré).
+    $router->post('/api/cas/{id}/read', [AtakApiController::class, 'casRead']);
+    $router->get('/api/cas/{id}/delivery', [AtakApiController::class, 'casDelivery']);
     // Notes de reconnaissance + photos (Cams)
     $router->get('/api/recon/notes', [AtakApiController::class, 'reconNotesIndex']);
     $router->post('/api/recon/notes', [AtakApiController::class, 'reconNotesStore']);
@@ -3259,12 +3923,15 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     // SSE — Sensitive Site Exploitation (renseignement interpersonnel)
     $router->get('/api/sse/persons', [SseApiController::class, 'personsIndex']);
     $router->post('/api/sse/persons', [SseApiController::class, 'personsStore']);
+    // Calques SSE des cartes (contrôles d'identité, lieux, pistes de téléphones) : GeoJSON, lecture seule, porte SSE (docs/sse-calques-api.md)
+    $router->get('/api/sse/v1/calques', [\App\Controllers\Api\SseMapLayersApiController::class, 'index']);
     // LOT 1 — Intelligence Workspace API v1
     $router->get('/api/sse/v1/workspace/summary', [SseIntelApiController::class, 'workspaceSummary']);
     $router->get('/api/sse/v1/inbox', [SseIntelApiController::class, 'inboxIndex']);
     $router->post('/api/sse/v1/inbox/decide', [SseIntelApiController::class, 'inboxDecide']);
     $router->get('/api/sse/v1/graph', [SseIntelApiController::class, 'graphIndex']);
     $router->get('/api/sse/v1/search', [SseIntelApiController::class, 'searchIndex']);
+    $router->get('/api/sse/v1/dse/{dse}', [\App\Controllers\Api\SseDseApiController::class, 'resolve']);
     $router->get('/api/sse/v1/entities', [SseIntelApiController::class, 'entitiesIndex']);
     $router->get('/api/sse/v1/entities/{uuid}', [SseIntelApiController::class, 'entitiesShow']);
     $router->get('/api/sse/v1/events', [SseIntelApiController::class, 'eventsIndex']);
@@ -3306,6 +3973,7 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $router->post('/api/sse/notes/{id}/pieces', [SseFieldNoteApiController::class, 'attachmentStore']);
     // Avis de recherche (téléphone en jeu).
     $router->get('/api/sse/wanted', [SseApiController::class, 'wanted']);
+    $router->get('/api/sse/wanted/notices', [SseApiController::class, 'wantedNotices']);
     $router->get('/api/sse/campaigns', [\App\Controllers\Api\SseCampaignApiController::class, 'index']);
     $router->post('/api/sse/campaigns/sync', [\App\Controllers\Api\SseCampaignApiController::class, 'sync']);
     $router->get('/api/sse/campaigns/{key}/text', [\App\Controllers\Api\SseCampaignApiController::class, 'text']);
@@ -3320,6 +3988,8 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $router->get('/api/sse/identity/pack', [\App\Controllers\Api\SseIdentityApiController::class, 'pack']);
     $router->get('/api/sse/identity/documents/lookup', [\App\Controllers\Api\SseIdentityApiController::class, 'lookup']);
     $router->post('/api/sse/identity/checks', [\App\Controllers\Api\SseIdentityApiController::class, 'checksStore']);
+    // Photo du papier d'un contrôle déjà reçu (COMSPEC Link 2.0.127, UploadIdCheckPhoto) : multipart « image ».
+    $router->post('/api/sse/identity/checks/image', [\App\Controllers\Api\SseIdentityApiController::class, 'checkImageStore']);
 
     // Exploitation de site sensible
     $router->get('/api/sse/sites', [SseApiController::class, 'sitesIndex']);
@@ -3480,6 +4150,10 @@ $router->post('/back-office/atak/briefing-slides/{id}/toggle-publish', [AdminBri
     $router->post('/api/back-office/runtime-settings', [\App\Controllers\Admin\Organization\AdminRuntimeSettingsApiController::class, 'save'], [AuthMiddleware::class, OrganizationAdminMiddleware::class]);
     $router->post('/api/alerts/dismiss', [AlertDismissController::class, 'handle'], [AuthMiddleware::class]);
     $router->post('/api/ui-tours/dismiss', [UiTourController::class, 'dismiss'], [AuthMiddleware::class]);
+    // Extranet JNET : guide des membres, et mémoire par membre de l'annonce (fenêtre « JNET arrive », bandeau du tableau de bord).
+    $router->get('/jnet/guide', [JnetPortalController::class, 'guide'], [AuthMiddleware::class]);
+    $router->post('/api/jnet/annonce/{item}/vu', [\App\Controllers\Api\JnetNoticeController::class, 'dismiss'], [AuthMiddleware::class]);
+    $router->post('/api/jnet/annonce/{item}/rappel', [\App\Controllers\Api\JnetNoticeController::class, 'restore'], [AuthMiddleware::class]);
     // App Discord du téléphone ATAK : message court publié dans le salon relié sur Athena (lien jamais envoyé au jeu).
     $router->post('/api/atak/discord/send', [\App\Controllers\Api\AtakDiscordApiController::class, 'send']);
     // Parc de terminaux · téléphones des opérateurs : type de numéro, numéro, IMEI, MAC gardés dans Athena.

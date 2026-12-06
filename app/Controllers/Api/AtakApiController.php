@@ -677,6 +677,13 @@ class AtakApiController
         } catch (\Throwable) {
             return [];
         }
+        // Qualifications que le membre (ou son responsable) a choisi de ne pas montrer sur Arma : absentes de la réponse,
+        // dont le format ne change pas. Lecture directe à chaque appel : aucun cache serveur à vider après une bascule.
+        try {
+            $awards = (new \App\Services\Personnel\QualificationDisplayService())
+                ->visibleOn($awards, \App\Services\Personnel\QualificationDisplayService::GAME);
+        } catch (\Throwable) {
+        }
         $temporal = new \App\Services\Personnel\QualificationTemporalStatusService();
         // Qualifications masquées de la fiche opérateur par la communauté (réglage de la qualification).
         $hidden = [];
@@ -1042,7 +1049,7 @@ class AtakApiController
         }
 
         $status = strtolower(trim((string) ($user['status'] ?? 'active')));
-        if (in_array($status, ['banned', 'disabled', 'suspended', 'deleted'], true)) {
+        if (\App\Support\AccountAccessStatus::deniesGame($status)) {
             $this->activityLog?->recordAuthAttempt($tenantId, false, 'Liaison en jeu refusée — compte non autorisé', [
                 'reason' => 'account_disabled',
                 'method' => 'steam',
@@ -1275,7 +1282,60 @@ class AtakApiController
             }
         }
 
+        $this->applyPartyScope($request, $id);
+
         return $id;
+    }
+
+    /**
+     * Portée de la requête (AtakPartyScope::forRequest), connue après requireTenant : compte, clé de partie, carte
+     * réservée (communauté par défaut seulement).
+     *
+     * @var array{tenant: int, owner: string, key: string, from_request: bool, map_id: ?int}
+     */
+    private array $partyScope = ['tenant' => 0, 'owner' => '', 'key' => '', 'from_request' => false, 'map_id' => null];
+
+    /** Carte réservée à la partie ou au compte (communauté par défaut seulement), null ailleurs. */
+    private ?int $partyMapId = null;
+
+    private bool $partyScopeDone = false;
+
+    /**
+     * Communauté par défaut : tous les comptes sans communauté y écrivent. La carte demandée par le client est
+     * remplacée par une carte réservée à sa partie (clé de partie du serveur de jeu), sinon à son compte : pistes,
+     * marqueurs, tracés, messages, ordres, photos et relais d'une partie ne sont plus servis aux autres.
+     * Fait ici, au seul point de passage de toutes les routes ATAK, avant toute lecture de mapId.
+     */
+    private function applyPartyScope(Request $request, int $tenantId): void
+    {
+        if ($this->partyScopeDone) {
+            return;
+        }
+        $this->partyScopeDone = true;
+        try {
+            $body = $this->jsonBody($request);
+            $scope = \App\Support\AtakPartyScope::forRequest($tenantId, $body, (string) $request->ip());
+            $this->partyScope = $scope;
+            if ($scope['map_id'] === null) {
+                return;
+            }
+            $mapId = $scope['map_id'];
+            $this->partyMapId = $mapId;
+            $request->overrideQuery('mapId', $mapId);
+            $request->overrideQuery('map_id', $mapId);
+            $_GET['mapId'] = $mapId;
+            $_GET['map_id'] = $mapId;
+            if (HttpJsonBody::isMultipart()) {
+                $_POST['mapId'] = (string) $mapId;
+                unset($_POST['map_id']);
+            } else {
+                $body['mapId'] = $mapId;
+                unset($body['map_id']);
+                $this->jsonBodyCache = $body;
+            }
+        } catch (\Throwable) {
+            // Base indisponible : la requête échouera d'elle-même à sa première lecture.
+        }
     }
 
     /**
@@ -1820,7 +1880,8 @@ class AtakApiController
     {
         $modMapId = self::DEFAULT_MAP_ID;
         $units = $this->atak->getUnits($tenantId, $mapId);
-        if ($mapId === $modMapId) {
+        // Carte réservée d'une partie (communauté par défaut) : jamais complétée par la carte commune.
+        if ($mapId === $modMapId || $this->partyMapId !== null) {
             return $units;
         }
         $modUnits = $this->atak->getUnits($tenantId, $modMapId);
@@ -2668,6 +2729,9 @@ class AtakApiController
                 'mod_version' => $modVersion !== '' ? $modVersion : null,
                 'extension_version' => $extVersion !== '' ? $extVersion : null,
                 'arma_build' => $armaBuild !== '' ? $armaBuild : null,
+                // Preuve du module officiel (en-têtes X-Comspec-Client-* de la DLL), affichée dans le ticket Discord.
+                'client_attest' => \App\Support\OfficialClientAttestation::secretState() === 'off'
+                    ? 'off' : \App\Support\OfficialClientAttestation::presentedStatus(),
             ]);
         } catch (\InvalidArgumentException $e) {
             return Response::json([
@@ -4195,7 +4259,7 @@ class AtakApiController
                 ], 403);
             }
             $status = strtolower(trim((string) ($user['status'] ?? 'active')));
-            if (in_array($status, ['banned', 'disabled', 'suspended', 'deleted'], true)) {
+            if (\App\Support\AccountAccessStatus::deniesGame($status)) {
                 $this->activityLog?->recordAuthAttempt($tenantId, false, 'Initialisation jeu refusée — compte non autorisé', [
                     'reason' => 'account_disabled',
                 ]);
@@ -4227,7 +4291,7 @@ class AtakApiController
         } elseif ($identifiedViaGameSession) {
             $user = $userFromGameSession;
             $status = strtolower(trim((string) ($user['status'] ?? 'active')));
-            if (in_array($status, ['banned', 'disabled', 'suspended', 'deleted'], true)) {
+            if (\App\Support\AccountAccessStatus::deniesGame($status)) {
                 $this->activityLog?->recordAuthAttempt($tenantId, false, 'Initialisation jeu refusée — compte non autorisé', [
                     'reason' => 'account_disabled',
                 ]);
@@ -4523,7 +4587,12 @@ class AtakApiController
         }
         $out = array_map(fn ($r) => ['id' => $r['id'], 'layerId' => $r['layerId'], 'markerData' => $r['markerData'], 'updated_at' => $r['updated_at']], $rows);
         try {
-            $detectRules = $this->markerDetectionService()->enabledRules($tenantId);
+            // Règles de la communauté (réglage rare) : lues une fois toutes les 10 s, pas à chaque sondage des marqueurs.
+            $detectRules = ShortCache::remember(
+                'markerrules:' . $tenantId,
+                10,
+                fn (): array => $this->markerDetectionService()->enabledRules($tenantId)
+            );
             if ($detectRules !== []) {
                 $out = array_map(
                     fn (array $row): array => $this->markerDetectionService()->decorateRow($row, $detectRules),
@@ -4537,7 +4606,12 @@ class AtakApiController
         $world = preg_replace('/[^A-Za-z0-9_.-]/', '', (string) $request->query('world_name', ''));
         if ($world !== '') {
             try {
-                $authoritative = (new \App\Repositories\AthenaTacticalRepository())->markers($tenantId, $world, false);
+                // Repères publiés d'Athena : même lecture pour tous les joueurs du théâtre, 2 s comme la liste des marqueurs.
+                $authoritative = ShortCache::remember(
+                    'athena_markers:' . $tenantId . ':' . sha1($world) . ':' . ShortCache::gen('markers:' . $tenantId),
+                    2,
+                    static fn (): array => (new \App\Repositories\AthenaTacticalRepository())->markers($tenantId, $world, false)
+                );
                 foreach ($authoritative as $marker) {
                     if (($marker['geometry_type'] ?? '') !== 'POINT') {
                         continue;
@@ -4564,6 +4638,15 @@ class AtakApiController
         // être coupée à 8 Ko), pour que le relais les retire aussi en jeu. Colonne « text » : nom Arma ; « source » : game_del.
         if ($world !== '') {
             try {
+                // Pierres tombales (additif) : `deleted_since=<instant>:<id>` demande, plus anciennes d'abord, les suppressions
+                // faites depuis ce curseur (48 h au plus), 40 par réponse ; sans lui, comportement d'avant (15 dernières minutes).
+                $cursor = \App\Services\AtakToc\Purge\TocElementStore::parseCursor((string) $request->query('deleted_since', ''));
+                if ($cursor !== null) {
+                    $tombs = (new \App\Services\AtakToc\Purge\TocElementStore(\App\Core\Database::getPdo()))
+                        ->gameTombstones($tenantId, $mapId, $cursor[0], $cursor[1], time(), 40);
+
+                    return Response::json(array_merge(\App\Services\AtakToc\Purge\TocElementStore::tombstoneRows($tombs), $out));
+                }
                 $gone = array_map(static fn (array $g): array => [
                     'id' => 'del:' . $g['id'],
                     'layerId' => 1,
@@ -4571,7 +4654,12 @@ class AtakApiController
                         'pos' => $g['pos'], 'type' => 'comspec_del', 'text' => $g['arma_name'], 'color' => '', 'source' => 'game_del',
                     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                     'updated_at' => null,
-                ], $this->atak->recentlySuppressedGameMarkers($tenantId, $mapId));
+                ], ShortCache::remember(
+                    // Balayage LIKE des marqueurs retirés : 2 s par carte ; la fenêtre de 15 s entre dans la clé.
+                    'suppressed_markers:' . $tenantId . ':' . $mapId . ':' . intdiv(time(), 15) . ':' . ShortCache::gen('markers:' . $tenantId),
+                    2,
+                    fn (): array => $this->atak->recentlySuppressedGameMarkers($tenantId, $mapId)
+                ));
                 $out = array_merge($gone, $out);
             } catch (\Throwable) {
                 // La liste des marqueurs reste servie sans ce complément.
@@ -4630,6 +4718,11 @@ class AtakApiController
         }
         if (empty($decoded['source'])) {
             $decoded['source'] = 'web';
+        }
+        // Auteur prouvé par la session : base de « seulement mes marqueurs » (effacer la carte).
+        unset($decoded['owner_user_id']);
+        if ((int) (Session::get('user_id') ?? 0) > 0) {
+            $decoded['owner_user_id'] = (int) Session::get('user_id');
         }
         if (empty($decoded['type']) || $decoded['type'] === 'manual') {
             $decoded['type'] = 'mil_dot';
@@ -4813,6 +4906,96 @@ class AtakApiController
         }
 
         return Response::json(['ok' => true]);
+    }
+
+    /**
+     * Effacer la carte (Overwatch) : POST {mapId, mode: preview|clear, scope: all|mine, types[], confirm}.
+     * Membre connecté de la communauté, jeton CSRF ; « all » exige la gestion de la carte.
+     */
+    public function mapClear(Request $request, array $params = []): Response
+    {
+        $guard = $this->mapClearGuard($request);
+        if ($guard instanceof Response) {
+            return $guard;
+        }
+        [$tenantId, $mapId, $actor, $body] = $guard;
+        $service = $this->mapClearService();
+        if (($body['mode'] ?? 'preview') !== 'clear') {
+            return Response::json(['ok' => true] + $service->preview($tenantId, $mapId, $actor));
+        }
+        $types = is_array($body['types'] ?? null) ? $body['types'] : [];
+        $result = $service->clear($tenantId, $mapId, $actor, (string) ($body['scope'] ?? ''), $types, (string) ($body['confirm'] ?? ''));
+        if (!$result['ok']) {
+            $err = (string) ($result['error'] ?? 'invalid');
+
+            return Response::json(['ok' => false, 'error' => $err], $err === 'forbidden' ? 403 : 422);
+        }
+
+        return Response::json($result);
+    }
+
+    public function mapClearUndo(Request $request, array $params = []): Response
+    {
+        $guard = $this->mapClearGuard($request);
+        if ($guard instanceof Response) {
+            return $guard;
+        }
+        [$tenantId, $mapId, $actor, $body] = $guard;
+        $result = $this->mapClearService()->undo($tenantId, $mapId, $actor, (string) ($body['batch'] ?? ''));
+        if (!$result['ok']) {
+            $err = (string) ($result['error'] ?? 'invalid');
+
+            return Response::json(['ok' => false, 'error' => $err], $err === 'forbidden' ? 403 : 410);
+        }
+
+        return Response::json($result);
+    }
+
+    private function mapClearService(): \App\Services\Atak\AtakMapClearService
+    {
+        return new \App\Services\Atak\AtakMapClearService($this->atak, $this->mapShapeRepo, $this->activityLog);
+    }
+
+    /** @return array{0:int, 1:int, 2:array{userId:int, aliases:list<string>, canManage:bool}, 3:array<string,mixed>}|Response */
+    private function mapClearGuard(Request $request): array|Response
+    {
+        $r = $this->requireTenant($request);
+        if ($r instanceof Response) {
+            return $r;
+        }
+        $tenantId = $r;
+        if (ComspecApiKeyAuth::extractPresentedKey() !== '') {
+            return Response::json(['error' => 'web_session_required'], 403);
+        }
+        if ($resp = $this->requireReconOperatorSession($tenantId)) {
+            return $resp;
+        }
+        if (!\App\Core\Csrf::verify($request)) {
+            return Response::json(['ok' => false, 'error' => 'csrf'], 419);
+        }
+        $body = $this->jsonBody($request);
+        $mapId = (int) ($body['mapId'] ?? $body['map_id'] ?? self::DEFAULT_MAP_ID);
+        if ($mapId < 1) {
+            $mapId = self::DEFAULT_MAP_ID;
+        }
+        $brief = $this->sessionUserBrief() ?? ['displayName' => '', 'callsign' => '', 'userId' => 0];
+        $aliases = array_values(array_filter([(string) $brief['callsign'], (string) $brief['displayName']], static fn (string $a): bool => trim($a) !== ''));
+        // can() lit la porte (Gate) que seul AuthMiddleware remplit : sur /api/… elle est vide, donc toujours fausse.
+        // Même règle que le parc ATAK du jeu : admin plateforme ou gestion de la communauté, relue en base.
+        $canManage = false;
+        if ((int) $brief['userId'] > 0) {
+            try {
+                $admin = new \App\Services\Atak\AtakGameAdminService();
+                $canManage = \App\Services\Atak\AtakMapClearService::managerFromRole(
+                    $admin->role($tenantId, (int) $brief['userId']),
+                    $admin->can($tenantId, (int) $brief['userId'], ['atak.mission_cycle.manage'])
+                );
+            } catch (\Throwable) {
+                $canManage = false;
+            }
+        }
+
+        return [$tenantId, $mapId, ['userId' => (int) $brief['userId'], 'aliases' => $aliases, 'canManage' => $canManage], $body];
     }
 
     public function markerUpsert(Request $request, array $params = []): Response
@@ -5193,6 +5376,19 @@ class AtakApiController
             return Response::json([]);
         }
 
+        // Pistes qui ne doivent plus être servies : muettes depuis plus d'un quart d'heure dans la communauté par
+        // défaut, contacts relayés (IA alliée, balise, téléphone) muets depuis plus de 12 h partout, et pistes d'un
+        // autre terrain que celui du demandeur (world_name envoyé, sinon terrain de sa propre piste pour le jeu).
+        try {
+            $rows = \App\Support\AtakPartyScope::servedUnits(
+                $rows,
+                $this->partyScope,
+                $request->query('world_name', ''),
+                \App\Support\GameFeatureGate::isGameClient()
+            );
+        } catch (\Throwable) {
+        }
+
         // Filtre opt-in : ne pas casser Tacmap (qui n’envoie pas ce paramètre).
         $onlineOnly = $request->query('online_only') === '1'
             || $request->query('onlineOnly') === '1'
@@ -5219,6 +5415,10 @@ class AtakApiController
             $rows = $this->applyIntelScramble($request, $tenantId, $mapId, 'unit', $rows);
         } catch (\Throwable) {
         }
+        // Poste TOC web (opt-in) : une ligne par joueur ou nœud, genre du symbole et âge (après le brouillage).
+        if ($request->query('toc') === '1') {
+            $rows = \App\Services\AtakToc\TocTracks::units(array_values(array_filter($rows, 'is_array')));
+        }
 
         return Response::json($rows);
     }
@@ -5230,7 +5430,7 @@ class AtakApiController
      */
     private function sharedUnitsList(int $tenantId, int $mapId): array
     {
-        $rows = $this->unitsForTransmission($tenantId, $mapId);
+        $rows = \App\Services\Atak\AtakUnitRowDedupe::byCallSign($this->unitsForTransmission($tenantId, $mapId));
         $this->logStaleUnitDisconnects($tenantId, $mapId);
         try {
             $opIds = $this->operatorIdRepository ?? new AtakOperatorIdRepository();
@@ -6456,7 +6656,17 @@ class AtakApiController
 
         $http = 200;
         if (($result['accepted'] ?? 0) === 0 && ($result['rejected'] ?? 0) > 0) {
-            $http = 422;
+            // Position hors carte ou pas encore disponible (menu, spectateur, caméra Zeus, téléportation) :
+            // écartée sans erreur HTTP, sinon le jeu ouvre un ticket « ÉCHEC HTTP POST 422 » pour un point ignoré.
+            $benign = ['coords_out_of_bounds', 'invalid_coords'];
+            $onlyBenign = true;
+            foreach (is_array($result['results'] ?? null) ? $result['results'] : [] as $r) {
+                if (is_array($r) && empty($r['ok']) && !in_array((string) ($r['error'] ?? ''), $benign, true)) {
+                    $onlyBenign = false;
+                    break;
+                }
+            }
+            $http = $onlyBenign && is_array($result['results'] ?? null) && $result['results'] !== [] ? 200 : 422;
         }
         (new \App\Repositories\AtakIngestPlayerStatsRepository())->recordBatchOutcome(
             $tenantId,
@@ -6657,6 +6867,10 @@ class AtakApiController
     private function ingestPositionPayload(int $tenantId, array $actor, array $body): Response
     {
         $mapId = (int) ($body['mapId'] ?? $body['map_id'] ?? self::DEFAULT_MAP_ID);
+        // Communauté par défaut : carte réservée à la partie, même si un événement du lot porte sa propre carte.
+        if ($this->partyMapId !== null) {
+            $mapId = $this->partyMapId;
+        }
         $callSign = trim((string) ($body['call_sign'] ?? $body['callsign'] ?? ''));
         $this->recordGameIngest($tenantId, $mapId, false, is_string($actor['steam_uid'] ?? null) ? $actor['steam_uid'] : null, $callSign);
         $steamNorm = $actor['steam_uid'] ?? null;
@@ -6807,6 +7021,7 @@ class AtakApiController
             ]);
         } catch (\Throwable) {
         }
+        $extra = \App\Support\AtakPartyScope::stampForScope($this->partyScope, $extra, $body, $isProxyTerrain);
         $upsert = $this->atak->upsertUnitPosition($tenantId, $mapId, $callSign, $posX, $posY, $heading, $role, json_encode($extra));
         if (!$isProxyTerrain) {
             // Marqueurs lus une seule fois pour les deux contrôles (PO puis points suivis : ensembles disjoints).
@@ -7128,6 +7343,21 @@ class AtakApiController
             return $actor;
         }
         $body = $this->jsonBody($request);
+        // Même appel COMSPEC Link (« BriefingPlan.Push ») pour la salle TOC du camp (fn_tocWeb du mod) : pas de
+        // nouvelle commande dans la DLL. Canal « toc_room » : instantané de la salle (docs/TOC-WEB.md).
+        if (($body['channel'] ?? '') === 'toc_room') {
+            try {
+                $res = (new \App\Services\AtakToc\TocRoomService())->ingestFromGame(
+                    $tenantId,
+                    (int) ($body['mapId'] ?? $body['map_id'] ?? self::DEFAULT_MAP_ID),
+                    $body
+                );
+            } catch (\Throwable) {
+                return Response::json(['ok' => false, 'error' => 'schema_not_ready'], 503);
+            }
+
+            return Response::json(['ok' => $res['ok'], 'reason' => $res['reason']], $res['reason'] === 'invalid' ? 400 : 200);
+        }
         $side = strtoupper(trim((string) ($body['side'] ?? '')));
         if (!in_array($side, \App\Repositories\AtakBriefingPlanRepository::SIDES, true)) {
             return Response::json(['ok' => false, 'error' => 'invalid_side'], 400);
@@ -8159,7 +8389,49 @@ class AtakApiController
         $mapId = $this->mapId($request);
         $limit = (int) ($request->query('limit') ?: 40);
         $this->logStaleUnitDisconnects($tenantId, $mapId);
-        $alerts = $this->atak->getMedicalAlertsFromChat($tenantId, $mapId, min($limit, 100));
+        // Partie commune à tous les joueurs de la carte (chat, télémétrie, triage, unités, réconciliation) : calculée
+        // une fois toutes les 3 s au plus, par communauté et carte (une quinzaine de requêtes SQL, sondée toutes les
+        // 8 s par chaque joueur). Brouillage, droits de triage et vue renseignement restent propres à l'appelant.
+        $limit = max(1, min($limit, 100));
+        [$alerts, $criticalUnits, $emergencyCount] = ShortCache::remember(
+            'medalerts:' . $tenantId . ':' . $mapId . ':' . $limit . ':' . ShortCache::gen('medalerts:' . $tenantId),
+            3,
+            fn (): array => $this->computeMedicalAlerts($tenantId, $mapId, $limit)
+        );
+
+        $alerts = $this->applyIntelScramble($request, $tenantId, $mapId, 'alert', $alerts);
+        $criticalUnits = $this->applyIntelScramble($request, $tenantId, $mapId, 'unit', $criticalUnits);
+
+        return Response::json([
+            'mapId' => $mapId,
+            'alerts' => $alerts,
+            'criticalUnits' => $criticalUnits,
+            'counts' => [
+                'alerts' => count($alerts),
+                'criticalUnits' => count($criticalUnits),
+                'emergency' => $emergencyCount,
+            ],
+            'active_window_seconds' => MedicalAlertParser::ACTIVE_WINDOW_SECONDS,
+            'can_triage' => $this->canTriageMedicalAlerts(),
+            'triage_statuses' => array_map(
+                static fn (string $s): array => [
+                    'value' => $s,
+                    'label' => MedicalAlertParser::triageLabelFr($s),
+                ],
+                MedicalAlertParser::TRIAGE_STATUSES
+            ),
+            'intel_view' => $this->resolveIntelView($request, $tenantId, $mapId),
+        ]);
+    }
+
+    /**
+     * Alertes médicales d'une carte, avant brouillage : [alertes, unités critiques, urgences].
+     *
+     * @return array{0: array<array-key, mixed>, 1: array<array-key, mixed>, 2: int}
+     */
+    private function computeMedicalAlerts(int $tenantId, int $mapId, int $limit): array
+    {
+        $alerts = $this->atak->getMedicalAlertsFromChat($tenantId, $mapId, $limit);
         try {
             $structured = (new \App\Services\Tactical\AtakTelemetryMedicalStore())->listActive($tenantId, $mapId, min($limit, 100));
             if ($structured !== []) {
@@ -8201,29 +8473,7 @@ class AtakApiController
             }
         }
 
-        $alerts = $this->applyIntelScramble($request, $tenantId, $mapId, 'alert', $alerts);
-        $criticalUnits = $this->applyIntelScramble($request, $tenantId, $mapId, 'unit', $criticalUnits);
-
-        return Response::json([
-            'mapId' => $mapId,
-            'alerts' => $alerts,
-            'criticalUnits' => $criticalUnits,
-            'counts' => [
-                'alerts' => count($alerts),
-                'criticalUnits' => count($criticalUnits),
-                'emergency' => $emergencyCount,
-            ],
-            'active_window_seconds' => MedicalAlertParser::ACTIVE_WINDOW_SECONDS,
-            'can_triage' => $this->canTriageMedicalAlerts(),
-            'triage_statuses' => array_map(
-                static fn (string $s): array => [
-                    'value' => $s,
-                    'label' => MedicalAlertParser::triageLabelFr($s),
-                ],
-                MedicalAlertParser::TRIAGE_STATUSES
-            ),
-            'intel_view' => $this->resolveIntelView($request, $tenantId, $mapId),
-        ]);
+        return [$alerts, $criticalUnits, $emergencyCount];
     }
 
     /**
@@ -8237,8 +8487,13 @@ class AtakApiController
         }
         $tenantId = $r;
         $mapId = $this->mapId($request);
-        $limit = (int) ($request->query('limit') ?: 40);
-        $alerts = $this->atak->getTacticalAlertsFromChat($tenantId, $mapId, min($limit, 100));
+        $limit = min((int) ($request->query('limit') ?: 40), 100);
+        // Lecture du chat (jusqu'à 1 000 lignes quand il n'y a aucune alerte) commune à la carte : 3 s au plus.
+        $alerts = ShortCache::remember(
+            'tacalerts:' . $tenantId . ':' . $mapId . ':' . $limit,
+            3,
+            fn (): array => $this->atak->getTacticalAlertsFromChat($tenantId, $mapId, $limit)
+        );
         $alerts = $this->applyIntelScramble($request, $tenantId, $mapId, 'alert', $alerts);
 
         return Response::json([
@@ -8712,6 +8967,8 @@ class AtakApiController
         }
 
         $triage = $this->medicalTriageRepository->upsert($tenantId, $mapId, $chatId, $status, $by, $note);
+        // Liste des alertes médicales gardée 3 s (medicalAlertsIndex) : le triage se voit au sondage suivant.
+        ShortCache::bump('medalerts:' . $tenantId);
         if ($triage === null) {
             return Response::json([
                 'error' => 'save_failed',
@@ -12717,12 +12974,36 @@ class AtakApiController
         $mapId = $this->mapId($request);
         $assignedTo = $request->query('assignedTo') ?? $request->query('assigned_to');
         $status = $request->query('status');
-        // Boîte du pilote (espace BRIEFS AIR du téléphone) : assignedTo=~air|nom1|nom2 (GetCASForCallsign de la DLL).
-        if (is_string($assignedTo) && str_starts_with($assignedTo, \App\Services\Tactical\AirBriefService::INBOX_PREFIX)) {
-            $names = array_slice(explode('|', substr($assignedTo, strlen(\App\Services\Tactical\AirBriefService::INBOX_PREFIX))), 0, 8);
+        // Recherche par nom libre ou référence automatique (« Pont nord », « CAS-23-04 », « cas 23 4 ») : GET /api/cas?q=…
+        // Un seul brief de la communauté, en tableau (vide si inconnu) : c'est ce que le pilote et le JTAC s'annoncent à la radio.
+        $lookup = $request->query('q') ?? $request->query('ref') ?? $request->query('name');
+        if (is_string($lookup) && trim($lookup) !== '') {
             try {
-                $briefs = new \App\Services\Tactical\AirBriefService();
-                $body = \App\Services\Tactical\AirBriefService::inboxSqf($briefs->inbox($tenantId, $names));
+                $found = (new \App\Services\Tactical\AirBriefService())->findByBriefLabel($tenantId, trim($lookup))
+                    ?? (new \App\Services\Tactical\AirBriefService())->resolveLine($tenantId, trim($lookup));
+                $one = $found !== null ? $this->casRepo->getCas($tenantId, (int) $found['id']) : null;
+
+                return Response::json($one !== null ? [$one] : []);
+            } catch (\Throwable) {
+                return Response::json([]);
+            }
+        }
+        // Boîte du pilote (espace BRIEFS AIR du téléphone) : assignedTo=~air|nom1|nom2 (GetCASForCallsign de la DLL).
+        // Réponse en tableau SQF ; chaque brief renvoyé passe « livré » (AirBriefService::inboxResponse).
+        if (is_string($assignedTo) && str_starts_with($assignedTo, \App\Services\Tactical\AirBriefService::INBOX_PREFIX)) {
+            $body = (new \App\Services\Tactical\AirBriefService())->inboxResponse($tenantId, $assignedTo);
+
+            return (new Response())
+                ->setStatusCode(200)
+                ->header('Content-Type', 'text/plain; charset=UTF-8')
+                ->header('Cache-Control', 'no-store')
+                ->setBody($body);
+        }
+        // Briefs rédigés par le JTAC (TOC web, version mobile, jeu) : assignedTo=~jtac|nom1|nom2, repris dans l'app JTAC du téléphone.
+        if (is_string($assignedTo) && str_starts_with($assignedTo, \App\Services\Tactical\AirBriefService::AUTHORED_PREFIX)) {
+            $names = array_slice(explode('|', substr($assignedTo, strlen(\App\Services\Tactical\AirBriefService::AUTHORED_PREFIX))), 0, 8);
+            try {
+                $body = \App\Services\Tactical\AirBriefService::inboxSqf((new \App\Services\Tactical\AirBriefService())->authored($tenantId, (int) $mapId, $names));
             } catch (\Throwable) {
                 $body = '[]';
             }
@@ -12783,12 +13064,28 @@ class AtakApiController
             return $r;
         }
         $tenantId = $r;
-        $id = (int) ($params['id'] ?? 0);
+        $id = $this->casIdOf($tenantId, (string) ($params['id'] ?? ''));
         $row = $this->casRepo->getCas($tenantId, $id);
         if ($row === null) {
             return Response::json(['error' => 'Not found'], 404);
         }
         return Response::json($row);
+    }
+
+    /** Identifiant Athena d'un brief désigné par son numéro, sa référence (CAS-23-04) ou son nom ; 0 si inconnu. */
+    private function casIdOf(int $tenantId, string $raw): int
+    {
+        $raw = trim(rawurldecode($raw));
+        if (ctype_digit($raw)) {
+            return (int) $raw;
+        }
+        try {
+            $line = $raw === '' ? null : (new \App\Services\Tactical\AirBriefService())->resolveLine($tenantId, $raw);
+        } catch (\Throwable) {
+            $line = null;
+        }
+
+        return (int) ($line['id'] ?? 0);
     }
 
     public function casUpdate(Request $request, array $params = []): Response
@@ -12798,8 +13095,29 @@ class AtakApiController
             return $r;
         }
         $tenantId = $r;
-        $id = (int) ($params['id'] ?? 0);
+        $id = $this->casIdOf($tenantId, (string) ($params['id'] ?? ''));
         $body = $this->jsonBody($request);
+        // Nom du brief (« name » ou « brief_name », vide pour le retirer) : par son auteur seulement, tant que le brief n'est pas clos.
+        if (array_key_exists('name', $body) || array_key_exists('brief_name', $body)) {
+            $cur = $this->casRepo->getCas($tenantId, $id);
+            if ($cur === null) {
+                return Response::json(['error' => 'Not found'], 404);
+            }
+            $by = \App\Services\Tactical\AirBriefService::callsignKey($body['by'] ?? $body['author'] ?? '');
+            if ($by === '' || $by !== \App\Services\Tactical\AirBriefService::callsignKey($cur['author'] ?? '')) {
+                return Response::json(['error' => 'author_only'], 403);
+            }
+            $res = $this->casRepo->renameCas($tenantId, $id, $body['name'] ?? $body['brief_name']);
+            if ($res['result'] !== 'ok') {
+                $code = ['closed' => 409, 'invalid' => 422, 'unavailable' => 503][$res['result']] ?? 404;
+
+                return Response::json(['error' => $res['result'], 'message' => $res['error'] ?? null], $code);
+            }
+            unset($body['name'], $body['brief_name']);
+            if ($body === []) {
+                return Response::json($res['row']);
+            }
+        }
         $row = $this->casRepo->patchCas($tenantId, $id, $body);
         if ($row === null) {
             return Response::json(['error' => 'Not found'], 404);
@@ -12844,6 +13162,58 @@ class AtakApiController
         return Response::json($row);
     }
 
+    /**
+     * Accusé de lecture d'un brief air (POST /api/cas/{id}/read {"callsign":"HOG 21"}) : idempotent, jamais en arrière
+     * (un brief déjà WILCO reste WILCO). {id} = mission_id du jeu ou identifiant Athena. Le téléphone passe aujourd'hui
+     * par POST /api/cas/{id}/status {"status":"READ:HOG 21"} (SendCASState de la DLL) : même effet.
+     */
+    public function casRead(Request $request, array $params = []): Response
+    {
+        $r = $this->requireTenant($request);
+        if ($r instanceof Response) {
+            return $r;
+        }
+        $ref = \App\Services\Tactical\AirBriefService::normalizeLookup((string) ($params['id'] ?? ''));
+        if ($ref === null) {
+            return Response::json(['error' => 'cas_not_found'], 404);
+        }
+        $body = $this->jsonBody($request);
+        $by = (string) ($body['callsign'] ?? $body['by'] ?? '');
+        try {
+            $res = (new \App\Services\Tactical\AirBriefService())->acknowledge($r, $ref, 'read', $by);
+        } catch (\Throwable) {
+            $res = ['result' => 'unavailable', 'recipient' => null];
+        }
+        if ($res['result'] === 'not_found') {
+            return Response::json(['error' => 'cas_not_found'], 404);
+        }
+        if ($res['result'] === 'unavailable') {
+            return Response::json(['error' => 'unavailable'], 503);
+        }
+
+        return Response::json(['ok' => true, 'recipient' => $res['recipient']]);
+    }
+
+    /** Livraison d'un brief air (GET /api/cas/{id}/delivery) : état de la demande et de chaque destinataire. */
+    public function casDelivery(Request $request, array $params = []): Response
+    {
+        $r = $this->requireTenant($request);
+        if ($r instanceof Response) {
+            return $r;
+        }
+        $ref = \App\Services\Tactical\AirBriefService::normalizeLookup((string) ($params['id'] ?? ''));
+        try {
+            $out = $ref === null ? null : (new \App\Services\Tactical\AirBriefService())->lineDelivery($r, $ref);
+        } catch (\Throwable) {
+            return Response::json(['error' => 'unavailable'], 503);
+        }
+        if ($out === null) {
+            return Response::json(['error' => 'cas_not_found'], 404);
+        }
+
+        return Response::json($out);
+    }
+
     public function casStatus(Request $request, array $params = []): Response
     {
         $r = $this->requireTenant($request);
@@ -12859,13 +13229,19 @@ class AtakApiController
         // Accusé du pilote (« WILCO:HOG 21 », SendCASState de la DLL) : ref = mission_id du jeu ou identifiant Athena.
         $ack = \App\Services\Tactical\AirBriefService::parseAck($status);
         if ($ack !== null) {
+            // Le routeur ne décode pas le segment : « %2B » (le « + » d'un ancien id) est remis en clair ici ; un id
+            // illisible (hors [A-Za-z0-9._+-]) donne un 404 propre, sans requête.
+            $ref = \App\Services\Tactical\AirBriefService::normalizeLookup((string) ($params['id'] ?? ''));
+            if ($ref === null) {
+                return Response::json(['error' => 'cas_not_found'], 404);
+            }
             try {
-                $res = (new \App\Services\Tactical\AirBriefService())->acknowledge($tenantId, (string) ($params['id'] ?? ''), $ack[0], $ack[1]);
+                $res = (new \App\Services\Tactical\AirBriefService())->acknowledge($tenantId, $ref, $ack[0], $ack[1]);
             } catch (\Throwable) {
                 $res = ['result' => 'unavailable', 'recipient' => null];
             }
             if ($res['result'] === 'not_found') {
-                return Response::json(['error' => 'Not found'], 404);
+                return Response::json(['error' => 'cas_not_found'], 404);
             }
             if ($res['result'] === 'unavailable') {
                 return Response::json(['error' => 'unavailable'], 503);
@@ -12876,7 +13252,7 @@ class AtakApiController
         $id = (int) ($params['id'] ?? 0);
         $row = $this->casRepo->updateCasStatus($tenantId, $id, $status);
         if ($row === null) {
-            return Response::json(['error' => 'Not found or invalid status'], 404);
+            return Response::json(['error' => 'cas_not_found'], 404);
         }
         return Response::json($row);
     }
@@ -13386,6 +13762,7 @@ class AtakApiController
                 'altitude' => isset($_POST['altitude']) && is_numeric($_POST['altitude']) ? (float) $_POST['altitude'] : null,
                 'device_type' => $deviceNorm !== '' ? $deviceNorm : 'CTAB',
                 'captured_at' => ReconCapturedAt::unixFromPosted($_POST['capturedAt'] ?? $_POST['captured_at'] ?? null),
+                'author_user_id' => $feedId === '' || str_starts_with(strtolower($feedId), 'drone:') ? $gameUserId : null,
             ] + $photoMeta;
             // Visages floutés par le mode photo du téléphone (cadres envoyés par le jeu), avant tout le reste :
             // l'original gardé par la correction de couleur ne doit pas montrer les visages.
@@ -13895,6 +14272,12 @@ class AtakApiController
         $tenantId = $r;
         $body = $this->jsonBody($request);
         $mapId = (int) ($body['mapId'] ?? $body['map_id'] ?? self::DEFAULT_MAP_ID);
+        if ((int) (Session::get('user_id') ?? 0) > 0) {
+            $meta = $body['meta'] ?? [];
+            $meta = is_string($meta) ? (json_decode($meta, true) ?: []) : (is_array($meta) ? $meta : []);
+            $meta['owner_user_id'] = (int) Session::get('user_id');
+            $body['meta'] = $meta;
+        }
         $row = $this->mapShapeRepo->create($tenantId, $mapId, $body);
         return Response::json($row, 201);
     }
@@ -14041,6 +14424,10 @@ class AtakApiController
             $out = $this->motionService()->attachToAir($tenantId, $mapId, $out);
         } catch (\Throwable) {
         }
+        if ($request->query('toc') === '1') {
+            $out = \App\Services\AtakToc\TocTracks::air(array_values(array_filter($out, 'is_array')));
+        }
+
         return Response::json($out);
     }
 
@@ -14244,6 +14631,17 @@ class AtakApiController
             $built = \App\Support\AtakIcemanReportCatalog::summaryFromFields($rawType, $data['structured_data']);
             if ($built !== '') {
                 $data['summary'] = $built;
+            }
+        }
+
+        // Renvoi d'un compte rendu ou d'un BDA après un échec d'envoi : même identifiant client, même fiche, aucun doublon.
+        $clientId = is_array($data['structured_data'] ?? null) ? (string) ($data['structured_data']['client_id'] ?? '') : '';
+        if ($clientId !== '') {
+            $already = $repo->findByClientId($tenantId, $mapId, (string) ($data['submitter_steam_id'] ?? ''), $clientId);
+            if (is_array($already)) {
+                $already['duplicate'] = true;
+
+                return Response::json($already, 200);
             }
         }
 
@@ -15342,6 +15740,9 @@ class AtakApiController
         } catch (\Throwable) {
             $vehicles = [];
         }
+        if ($request->get('toc') === '1') {
+            $vehicles = \App\Services\AtakToc\TocTracks::vehicles(array_values(array_filter($vehicles, 'is_array')));
+        }
 
         return Response::json([
             'vehicles' => $vehicles,
@@ -15583,6 +15984,24 @@ class AtakApiController
                 $match !== null ? (int) $match['id'] : null,
                 $serverPort
             );
+            // Session de jeu : le signe de vie d'un joueur sur un serveur déclaré de sa communauté prolonge sa session
+            // (PlayerSessionRepository fusionne les signes de vie espacés de moins de la coupure tolérée).
+            if ($match !== null) {
+                try {
+                    $rules = \App\Services\Personnel\RoleplayGameSessionSettings::playerSessionRules($tenantId);
+                    $member = $this->userRepository->findBySteamIdForTenant($tenantId, $steam);
+                    \App\Core\Container::get(\App\Repositories\PlayerSessionRepository::class)->recordHeartbeat(
+                        $tenantId,
+                        $steam,
+                        time(),
+                        $rules['gap_minutes'] * 60,
+                        $member !== null ? (int) $member['id'] : null,
+                        (int) $match['id']
+                    );
+                } catch (\Throwable) {
+                    // Table des sessions absente ou base indisponible : la réponse au joueur ne change pas.
+                }
+            }
         }
 
         if ($servers === []) {

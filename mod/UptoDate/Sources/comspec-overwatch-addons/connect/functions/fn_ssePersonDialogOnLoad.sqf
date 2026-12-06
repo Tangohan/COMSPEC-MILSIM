@@ -7,33 +7,11 @@ private _disp = uiNamespace getVariable ["COMSPEC_SsePerson_Display", displayNul
 if (isNull _disp) then { _disp = findDisplay 9991; };
 if (isNull _disp) exitWith {};
 
+// Statuts et contextes d'acquisition : listes du site de la communauté (fn_sseCatalogue), listes du mod en repli.
+// Le remplissage est refait quand le site répond (événement comspec_sse_catalogueUpdated, XEH_postInitClient).
+["ensure"] call comspec_overwatch_connect_fnc_sseCatalogue;
+[true] call comspec_overwatch_connect_fnc_sseCatalogueSeek;
 private _status = _disp displayCtrl 9505;
-lbClear _status;
-{
-    _x params ["_code", "_label"];
-    private _i = _status lbAdd ((_label) call comspec_overwatch_connect_fnc_tr);
-    _status lbSetData [_i, _code];
-} forEach [
-    ["civil", "Civil"],
-    ["combattant", "Combattant"],
-    ["detenu", "Détenu"],
-    ["prioritaire", "Personne prioritaire"]
-];
-_status lbSetCurSel 0;
-
-private _circ = _disp displayCtrl 9506;
-lbClear _circ;
-{
-    _x params ["_code", "_label"];
-    private _i = _circ lbAdd ((_label) call comspec_overwatch_connect_fnc_tr);
-    _circ lbSetData [_i, _code];
-} forEach [
-    ["controle", "Contrôle"],
-    ["perquisition", "Perquisition"],
-    ["reddition", "Reddition"],
-    ["autre", "Autre"]
-];
-_circ lbSetCurSel 0;
 
 private _target = uiNamespace getVariable ["COMSPEC_SsePerson_Target", objNull];
 private _weaponsLines = [];
@@ -101,6 +79,17 @@ if (!isNull _target) then {
 
     (_disp displayCtrl 9507) ctrlSetText ((_nat) call comspec_overwatch_connect_fnc_tr);
     (_disp displayCtrl 9508) ctrlSetText ((_lang) call comspec_overwatch_connect_fnc_tr);
+
+    // Document présenté au vérification d'identité en cours : c'est ce que l'opérateur a sous les yeux,
+    // il fait foi pour le préremplissage (toujours modifiable). Repris aussi pour la reprise après relevé.
+    private _doc = ["doc", [_target]] call comspec_overwatch_connect_fnc_seekState;
+    if ((count _doc) > 0 && {!(uiNamespace getVariable ["COMSPEC_SsePerson_ResumeCollect", false])}) then {
+        { _x params ["_idc", "_k"]; private _v = _doc getOrDefault [_k, ""]; if (_v isEqualType "" && {_v isNotEqualTo ""}) then { (_disp displayCtrl _idc) ctrlSetText _v; }; } forEach [[9501, "last"], [9502, "first"], [9507, "country"]];
+        private _dob = _doc getOrDefault ["dob", ""];
+        if (_dob isEqualType "" && {_dob isNotEqualTo ""}) then { uiNamespace setVariable ["COMSPEC_SeekDob", _dob]; };
+        _edenFirst = _doc getOrDefault ["first", _edenFirst];
+        _edenLast = _doc getOrDefault ["last", _edenLast];
+    };
 
     private _primary = primaryWeapon _target;
     private _handgun = handgunWeapon _target;
@@ -256,6 +245,12 @@ if (_resume && {_idCache isEqualType []} && {(count _idCache) >= 6}) then {
         trim (ctrlText (_disp displayCtrl 9508))
     ]];
 };
+
+// Pad de signature : accroche la souris du dialogue.
+["init"] call comspec_overwatch_connect_fnc_seekSignPad;
+// Interactions du lecteur (souris, clavier) puis taille et place enregistrées du terminal.
+["hook"] call comspec_overwatch_connect_fnc_seekFx;
+["apply"] call comspec_overwatch_connect_fnc_seekScale;
 
 // Le terminal s'ouvre sur son accueil ; après un relevé, on revient à la biométrie.
 if (_resume) then {

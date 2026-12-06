@@ -1,0 +1,672 @@
+/**
+ * Recrutement par Discord : page candidat (formulaire, fiche du portail) et bouton « Continuer avec Discord ».
+ * Jetons --ds-* du site avec valeurs de repli (la page d'enrôlement n'est pas toujours dans le gabarit DSFR).
+ */
+
+.dc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 2.9rem;
+  padding: 0.65rem 1.1rem;
+  border: 1px solid #4752c4;
+  border-radius: 0.65rem;
+  background: #5865f2;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.95rem;
+  text-decoration: none;
+  transition: background-color 0.15s ease;
+}
+.dc-btn:hover,
+.dc-btn:focus-visible {
+  background: #4752c4;
+  color: #fff;
+}
+.dc-btn:focus-visible {
+  outline: 3px solid rgba(88, 101, 242, 0.45);
+  outline-offset: 2px;
+}
+.dc-btn svg {
+  flex: none;
+}
+.dc-wrap {
+  margin: 1rem 0 0;
+}
+
+.ed-page {
+  --ed-primary: var(--ds-primary, #1d6f64);
+  --ed-text: var(--ds-text, #1b2320);
+  --ed-muted: var(--ds-text-alt, #55625d);
+  --ed-border: var(--ds-border, #dde3e0);
+  --ed-surface: var(--ds-surface, #fff);
+  --ed-soft: #eef0ff;
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 2.5rem 1rem 3.5rem;
+  color: var(--ed-text);
+}
+.ed-title {
+  margin: 0 0 0.5rem;
+  font-size: clamp(1.6rem, 4.5vw, 2.15rem);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.ed-lead {
+  margin: 0 0 1.75rem;
+  max-width: 38rem;
+  color: var(--ed-muted);
+  line-height: 1.6;
+}
+.ed-flash {
+  margin: 0 0 1.25rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #f1b5bd;
+  border-radius: 0.75rem;
+  background: #fdecee;
+  color: #6e1a24;
+  font-size: 0.925rem;
+}
+
+.ed-steps {
+  display: grid;
+  gap: 1rem;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+.ed-step {
+  display: grid;
+  grid-template-columns: 2.25rem 1fr;
+  gap: 0.9rem;
+  padding: 1.1rem 1.15rem;
+  border: 1px solid var(--ed-border);
+  border-radius: 1rem;
+  background: var(--ed-surface);
+  box-shadow: 0 1px 2px rgba(16, 24, 22, 0.04);
+}
+.ed-step--join {
+  border-color: #c9ceff;
+  background: var(--ed-soft);
+}
+.ed-step__n {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: #5865f2;
+  color: #fff;
+  font-weight: 800;
+}
+.ed-step__title {
+  margin: 0 0 0.25rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+.ed-step__text {
+  margin: 0 0 0.75rem;
+  color: var(--ed-muted);
+  font-size: 0.925rem;
+  line-height: 1.55;
+}
+.ed-step__text:last-child {
+  margin-bottom: 0;
+}
+
+.ed-card {
+  display: grid;
+  gap: 1.15rem;
+  padding: 1.35rem 1.25rem;
+  border: 1px solid var(--ed-border);
+  border-radius: 1rem;
+  background: var(--ed-surface);
+  box-shadow: 0 1px 2px rgba(16, 24, 22, 0.04), 0 12px 32px -20px rgba(11, 61, 56, 0.3);
+}
+.ed-field label,
+.ed-field .ed-label {
+  display: block;
+  margin: 0 0 0.35rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.ed-hint {
+  margin: 0 0 0.4rem;
+  color: var(--ed-muted);
+  font-size: 0.85rem;
+}
+.ed-req {
+  color: #b42318;
+}
+.ed-input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid #b9c4bf;
+  border-radius: 0.65rem;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+.ed-input:focus {
+  border-color: var(--ed-primary);
+  outline: 3px solid rgba(29, 111, 100, 0.22);
+}
+textarea.ed-input {
+  min-height: 6rem;
+  resize: vertical;
+}
+.ed-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-transform: uppercase;
+}
+.ed-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+.ed-choices label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-weight: 400;
+}
+.ed-submit {
+  width: 100%;
+  min-height: 3rem;
+  border: 0;
+  border-radius: 0.7rem;
+  background: var(--ed-primary);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ed-submit:hover {
+  filter: brightness(1.08);
+}
+.ed-submit:focus-visible {
+  outline: 3px solid rgba(29, 111, 100, 0.4);
+  outline-offset: 2px;
+}
+.ed-link-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.6rem;
+  padding: 0.5rem 1rem;
+  border-radius: 0.65rem;
+  background: #5865f2;
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+}
+.ed-link-btn:hover {
+  background: #4752c4;
+  color: #fff;
+}
+.ed-notice {
+  margin: 0 0 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid #f0d58a;
+  border-radius: 0.75rem;
+  background: #fff8e1;
+  color: #5b4300;
+  font-size: 0.925rem;
+  line-height: 1.5;
+}
+
+.ed-gate {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1.35rem 1.25rem;
+  border: 1px solid var(--ed-border);
+  border-radius: 1rem;
+  background: var(--ed-surface);
+}
+.ed-gate__title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+.ed-gate__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+}
+.ed-gate__actions .ed-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.9rem;
+  padding: 0.6rem 1rem;
+  border: 1px solid var(--ed-border);
+  border-radius: 0.65rem;
+  background: #fff;
+  color: var(--ed-text);
+  font-weight: 700;
+  text-decoration: none;
+}
+.ed-gate__actions .ed-btn--primary {
+  border-color: var(--ed-primary);
+  background: var(--ed-primary);
+  color: #fff;
+}
+
+/* Fiche du portail candidat */
+.ed-fiche {
+  overflow: hidden;
+  border: 1px solid #c9ceff;
+  border-radius: 1rem;
+  background: var(--ds-surface, #fff);
+  box-shadow: 0 1px 2px rgba(16, 24, 22, 0.04);
+}
+.ed-fiche__head {
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid #dfe2ff;
+  background: #eef0ff;
+}
+.ed-fiche__title {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: #232a6b;
+}
+.ed-fiche__body {
+  display: grid;
+  gap: 1.1rem;
+  padding: 1.15rem 1.25rem;
+}
+.ed-slot {
+  padding: 0.85rem 1rem;
+  border: 1px solid #c9ceff;
+  border-radius: 0.75rem;
+  background: #f6f7ff;
+}
+.ed-slot p {
+  margin: 0;
+}
+.ed-slot__when {
+  margin-top: 0.15rem !important;
+  font-weight: 700;
+  color: #232a6b;
+}
+.ed-answers {
+  display: grid;
+  gap: 0.85rem;
+  margin: 0;
+}
+.ed-answers dt {
+  font-weight: 600;
+}
+.ed-answers dd {
+  margin: 0.15rem 0 0;
+  color: var(--ds-text-alt, #3d4945);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ed-callout {
+  padding: 1.15rem 1.25rem;
+  border: 1px solid #c9ceff;
+  border-radius: 0.9rem;
+  background: #f6f7ff;
+}
+.ed-callout h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+.ed-callout p {
+  margin: 0 0 0.9rem;
+  color: #2c3270;
+  line-height: 1.55;
+}
+.ed-callout button {
+  min-height: 2.75rem;
+  padding: 0.5rem 1.25rem;
+  border: 0;
+  border-radius: 0.65rem;
+  background: #5865f2;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ed-callout button:hover {
+  background: #4752c4;
+}
+
+@media (max-width: 480px) {
+  .ed-gate__actions {
+    grid-template-columns: 1fr;
+  }
+  .ed-step {
+    grid-template-columns: 1fr;
+  }
+}
+html[data-bo-theme="dark"] .ed-page {
+  --ed-soft: #1f2447;
+  --ed-surface: #17201e;
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * Page candidat du recrutement par Discord (views/enlistment/discord.php) : même habillage sombre que la page
+ * publique de la communauté (community-public-dark.css fournit .cp, .cp__title, .cp__btn, .cp__card, .cp__chip).
+ * Ici : la mise en page en deux colonnes, les trois étapes, le panneau de droite et les champs sombres.
+ * ------------------------------------------------------------------------------------------------------------- */
+.ed-cp {
+  align-items: stretch;
+}
+.ed-cp__grid {
+  align-items: start;
+  padding: clamp(2rem, 6vw, 4.5rem) 0;
+}
+.ed-cp__brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+.ed-cp .cp__lead {
+  display: block;
+  overflow: visible;
+}
+.edc-steps {
+  margin: 2rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0;
+}
+.edc-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  gap: 1rem;
+  padding-bottom: 1.6rem;
+}
+/* Fil entre les étapes. */
+.edc-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 1.25rem;
+  top: 2.5rem;
+  bottom: 0;
+  width: 1px;
+  background: var(--cp-line);
+}
+.edc-step__n {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid color-mix(in srgb, var(--cp-primary) 60%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cp-primary) 14%, #020617);
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--cp-accent-text);
+}
+.edc-step__title {
+  margin: 0.35rem 0 0;
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  color: #fff;
+}
+.edc-step__text {
+  margin: 0.4rem 0 0;
+  max-width: 34rem;
+  font-size: 0.98rem;
+  line-height: 1.55;
+  color: var(--cp-muted);
+}
+.edc-discord {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  margin-top: 0.9rem;
+  padding: 0.6rem 1.4rem;
+  border-radius: 999px;
+  background: #5865f2;
+  color: #fff;
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: background-color 0.15s ease;
+}
+.edc-discord:hover {
+  background: #4752c4;
+  color: #fff;
+}
+.edc-back {
+  display: inline-block;
+  margin-top: 0.4rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--cp-dim);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.edc-back:hover {
+  color: #fff;
+}
+
+.edc-panel {
+  padding: clamp(1.25rem, 3vw, 1.9rem);
+  border-radius: 1.25rem;
+}
+@media (min-width: 960px) {
+  .ed-cp__side {
+    position: sticky;
+    top: 1.5rem;
+  }
+}
+.edc-panel__title {
+  margin: 0;
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.05;
+  color: #fff;
+}
+.edc-panel__text {
+  margin: 0.7rem 0 0;
+  font-size: 0.97rem;
+  line-height: 1.6;
+  color: var(--cp-muted);
+}
+.edc-panel__text strong {
+  color: #fff;
+}
+.edc-panel .dc-wrap {
+  margin: 1.3rem 0 0;
+}
+.edc-panel .dc-btn {
+  min-height: 3rem;
+  border-radius: 999px;
+  border-color: transparent;
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.edc-panel__actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.7rem;
+  margin-top: 0.7rem;
+}
+.edc-panel__actions .cp__btn {
+  text-decoration: none;
+}
+
+.edc-form {
+  display: grid;
+  gap: 1.15rem;
+}
+.edc-label,
+.ed-cp .ce-label {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--cp-ink);
+}
+.edc-req {
+  color: #fca5a5;
+}
+.edc-hint,
+.ed-cp .ce-help {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--cp-dim);
+}
+.edc-input,
+.ed-cp .input-field {
+  display: block;
+  width: 100%;
+  min-height: 2.9rem;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid #475569;
+  border-radius: 0.75rem;
+  background: #060d1c;
+  color: var(--cp-ink);
+  font: inherit;
+  font-size: 1rem;
+  color-scheme: dark;
+}
+.edc-input:focus,
+.ed-cp .input-field:focus {
+  border-color: var(--cp-accent-text);
+  outline: 3px solid color-mix(in srgb, var(--cp-primary) 35%, transparent);
+  outline-offset: 1px;
+}
+textarea.edc-input {
+  min-height: 6rem;
+  resize: vertical;
+}
+.edc-code {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.edc-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.edc-choices label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.6rem;
+  padding: 0.4rem 1rem;
+  border: 1px solid #475569;
+  border-radius: 999px;
+  background: #060d1c;
+  font-weight: 600;
+  color: var(--cp-ink);
+  cursor: pointer;
+}
+.edc-choices label:has(input:checked) {
+  border-color: var(--cp-primary);
+  background: color-mix(in srgb, var(--cp-primary) 18%, #060d1c);
+}
+.edc-submit {
+  width: 100%;
+  cursor: pointer;
+}
+
+/* Blocs communs en version sombre (identité, consentement, invitation), stylés ici : leur feuille d'origine n'est pas chargée. */
+.ed-cp .ce-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.9rem;
+  border: 1px solid var(--cp-line);
+  border-radius: 0.9rem;
+  background: rgba(255, 255, 255, 0.04);
+}
+.ed-cp .ce-identity__photo {
+  width: 3.75rem;
+  height: 3.75rem;
+  flex: none;
+  border-radius: 0.75rem;
+  object-fit: cover;
+  background: #0b1220;
+}
+.ed-cp .ce-identity__kicker {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--cp-dim);
+}
+.ed-cp .ce-identity__name {
+  margin: 0.1rem 0 0;
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 1.4rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #fff;
+}
+.ed-cp .ce-identity__help {
+  margin: 0.25rem 0 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--cp-dim);
+}
+.ed-cp .ce-identity__help a {
+  color: var(--cp-accent-text);
+}
+.ed-cp .ce-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.9rem;
+}
+.ed-cp .ce-label-optional {
+  font-weight: 400;
+  color: var(--cp-dim);
+}
+.ed-cp .ce-consent {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--cp-line);
+  border-radius: 0.9rem;
+  background: rgba(255, 255, 255, 0.04);
+}
+.ed-cp .ce-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--cp-ink);
+  cursor: pointer;
+}
+.ed-cp .ce-check input {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-top: 0.15rem;
+  flex: none;
+  accent-color: var(--cp-primary);
+}
+.ed-cp .ce-banner {
+  margin: 0;
+  border-color: color-mix(in srgb, var(--cp-primary) 50%, transparent);
+  background: color-mix(in srgb, var(--cp-primary) 14%, transparent);
+  color: var(--cp-ink);
+}
+.ed-cp .ce-banner__text {
+  color: var(--cp-muted);
+}

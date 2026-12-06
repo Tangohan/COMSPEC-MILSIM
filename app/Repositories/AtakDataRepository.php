@@ -48,6 +48,13 @@ class AtakDataRepository
         $this->injectedPdo = $pdo !== null;
     }
 
+    private ?bool $isMysql = null;
+
+    private function isMysql(): bool
+    {
+        return $this->isMysql ??= $this->pdo()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    }
+
     private function hasPosColumns(): bool
     {
         if ($this->hasPosColumns !== null) {
@@ -342,6 +349,12 @@ class AtakDataRepository
                 $params[] = $since;
                 $params[] = $since;
             }
+            // Cycle de 24 h : seuls les marqueurs du cycle en cours et les marqueurs épinglés sont servis.
+            $cycleStart = \App\Services\Atak\MarkerCycle\AtakMarkerCycleFilter::cutoff($tenantId);
+            if ($cycleStart !== null) {
+                $sql .= \App\Services\Atak\MarkerCycle\AtakMarkerCycleFilter::MARKER_SQL;
+                $params[] = $cycleStart;
+            }
             $sql .= ' ORDER BY id';
             $stmt = $this->pdo()->prepare($sql);
             $stmt->execute($params);
@@ -537,21 +550,89 @@ class AtakDataRepository
      */
     public function recentlySuppressedGameMarkers(int $tenantId, int $mapId, int $minutes = 15, int $limit = 20): array
     {
+        $limit = max(1, min(50, $limit));
         $stmt = $this->pdo()->prepare(
             "SELECT id, arma_name, marker_data FROM atak_markers
              WHERE tenant_id = ? AND map_id = ? AND arma_name IS NOT NULL AND arma_name <> ''
                AND marker_data LIKE '%\"suppressed\":true%' AND updated_at >= DATE_SUB(NOW(), INTERVAL ? MINUTE)
-             ORDER BY updated_at DESC LIMIT " . max(1, min(50, $limit))
+             ORDER BY updated_at DESC, id DESC LIMIT 300"
         );
         $stmt->execute([$tenantId, $mapId, max(1, $minutes)]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        // Effacement en masse : plus de lignes que la réponse n'en porte (8 Ko côté jeu). Fenêtre glissante, une par
+        // relevé de 15 s : le relais (qui note les noms déjà traités) finit par les voir toutes.
+        if (count($rows) > $limit) {
+            $offset = (intdiv(time(), 15) * $limit) % count($rows);
+            $rows = array_merge(array_slice($rows, $offset), array_slice($rows, 0, $offset));
+            $rows = array_slice($rows, 0, $limit);
+        }
         $out = [];
-        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        foreach ($rows as $row) {
             $decoded = json_decode((string) ($row['marker_data'] ?? ''), true);
             $pos = is_array($decoded) ? $this->markerPosPair($decoded) : null;
             $out[] = ['id' => (int) $row['id'], 'arma_name' => (string) $row['arma_name'], 'pos' => $pos ?? [1.0, 1.0]];
         }
 
         return $out;
+    }
+
+    /**
+     * Marqueurs vivants d'une carte (retirés du site ou non marqués « suppressed » exclus), pour l'effacement en masse.
+     *
+     * @return list<array{id:int, layer_id:int, marker_data:string, arma_name:?string}>
+     */
+    public function listLiveMarkerRows(int $tenantId, int $mapId): array
+    {
+        $stmt = $this->pdo()->prepare('SELECT id, layer_id, marker_data, arma_name FROM atak_markers WHERE tenant_id = ? AND map_id = ? ORDER BY id');
+        $stmt->execute([$tenantId, $mapId]);
+        $out = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $data = (string) ($row['marker_data'] ?? '');
+            if ($this->markerDataIsSuppressed($data)) {
+                continue;
+            }
+            $out[] = [
+                'id' => (int) $row['id'],
+                'layer_id' => (int) $row['layer_id'],
+                'marker_data' => $data,
+                'arma_name' => isset($row['arma_name']) ? (string) $row['arma_name'] : null,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Remet un marqueur effacé en masse (annulation) : la ligne retirée est recréée sous son numéro, la ligne seulement
+     * masquée (marqueur du jeu) retrouve sa donnée d'origine. Toujours dans la communauté et la carte d'origine.
+     *
+     * @param array{id:int, layer_id:int, marker_data:string, arma_name:?string} $row
+     */
+    public function restoreMarkerRow(int $tenantId, int $mapId, array $row): bool
+    {
+        $id = (int) $row['id'];
+        $pdo = $this->pdo();
+        $upd = $pdo->prepare('UPDATE atak_markers SET marker_data = ?, layer_id = ?, updated_at = NOW() WHERE tenant_id = ? AND map_id = ? AND id = ?');
+        $upd->execute([$row['marker_data'], (int) $row['layer_id'], $tenantId, $mapId, $id]);
+        if ($upd->rowCount() > 0) {
+            ShortCache::bump('markers:' . $tenantId);
+
+            return true;
+        }
+        $exists = $pdo->prepare('SELECT 1 FROM atak_markers WHERE id = ?');
+        $exists->execute([$id]);
+        if ($exists->fetchColumn() !== false) {
+            // Ligne existante inchangée (même contenu) ou d'une autre communauté : jamais écrasée.
+            $own = $pdo->prepare('SELECT 1 FROM atak_markers WHERE id = ? AND tenant_id = ? AND map_id = ?');
+            $own->execute([$id, $tenantId, $mapId]);
+
+            return $own->fetchColumn() !== false;
+        }
+        $ins = $pdo->prepare('INSERT INTO atak_markers (id, tenant_id, map_id, layer_id, marker_data, arma_name) VALUES (?, ?, ?, ?, ?, ?)');
+        $ins->execute([$id, $tenantId, $mapId, (int) $row['layer_id'], $row['marker_data'], $row['arma_name']]);
+        ShortCache::bump('markers:' . $tenantId);
+
+        return true;
     }
 
     /**
@@ -565,6 +646,11 @@ class AtakDataRepository
         $encoded = json_encode($decoded, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $upd = $this->pdo()->prepare('UPDATE atak_markers SET marker_data = ?, updated_at = NOW() WHERE tenant_id = ? AND id = ?');
         $upd->execute([is_string($encoded) ? $encoded : '{"suppressed":true,"suppressed_by":"web"}', $tenantId, $id]);
+        // Pierre tombale pour le jeu (poste TOC) : la suppression reste lisible par curseur pendant 48 h (lot « legacy » : sans annulation).
+        if (\App\Services\AtakToc\Purge\TocSoftDelete::available($this->pdo())) {
+            $this->pdo()->prepare("UPDATE atak_markers SET deleted_at = ?, delete_batch = 'legacy' WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL")
+                ->execute([gmdate('Y-m-d H:i:s'), $tenantId, $id]);
+        }
         ShortCache::bump('markers:' . $tenantId);
 
         return true;
@@ -651,9 +737,12 @@ class AtakDataRepository
                 );
             }
             // age_seconds sur l’horloge MySQL (même référence que updated_at / markStale).
+            // Autre moteur (SQLite des tests) : sans age_seconds, l'âge est alors déduit de updated_at.
             $stmt = $this->pdo()->prepare(
-                'SELECT *, TIMESTAMPDIFF(SECOND, updated_at, NOW()) AS age_seconds
+                $this->isMysql()
+                    ? 'SELECT *, TIMESTAMPDIFF(SECOND, updated_at, NOW()) AS age_seconds
                  FROM atak_units WHERE tenant_id = ? AND map_id = ? ORDER BY call_sign'
+                    : 'SELECT * FROM atak_units WHERE tenant_id = ? AND map_id = ? ORDER BY call_sign'
             );
             $stmt->execute([$tenantId, $mapId]);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -1044,11 +1133,15 @@ class AtakDataRepository
     public function markStaleUnitsOffline(int $tenantId, int $mapId): array
     {
         $ttl = self::UNIT_LIVE_TTL_SECONDS;
+        // MySQL : borne sur l'horloge de la base. Autre moteur (SQLite des tests) : borne calculée ici.
+        $stale = $this->isMysql()
+            ? '(updated_at IS NULL OR updated_at < (NOW() - INTERVAL ' . (int) $ttl . ' SECOND))'
+            : '(updated_at IS NULL OR updated_at < ' . $this->pdo()->quote(date('Y-m-d H:i:s', time() - $ttl)) . ')';
         $select = $this->pdo()->prepare(
             'SELECT id, call_sign FROM atak_units
              WHERE tenant_id = ? AND map_id = ?
                AND status IN (?, ?)
-               AND (updated_at IS NULL OR updated_at < (NOW() - INTERVAL ' . (int) $ttl . ' SECOND))'
+               AND ' . $stale
         );
         $select->execute([$tenantId, $mapId, 'linked', 'delayed']);
         $rows = $select->fetchAll(PDO::FETCH_ASSOC);
@@ -1059,7 +1152,7 @@ class AtakDataRepository
             'UPDATE atak_units SET status = ?
              WHERE tenant_id = ? AND map_id = ?
                AND status IN (?, ?)
-               AND (updated_at IS NULL OR updated_at < (NOW() - INTERVAL ' . (int) $ttl . ' SECOND))'
+               AND ' . $stale
         );
         $stmt->execute(['offline', $tenantId, $mapId, 'linked', 'delayed']);
         $out = [];
@@ -2018,6 +2111,16 @@ class AtakDataRepository
         if (isset($seeded[$cacheKey])) {
             return;
         }
+        // Entre les requêtes aussi : chaque sondage de /api/chat/channels refaisait une écriture INSERT IGNORE par canal
+        // système. Les canaux système ne se suppriment pas ; la liste des clés entre dans la clé (nouveau canal livré :
+        // semé au sondage suivant).
+        $sharedKey = 'chatsys:' . $tenantId . ':' . $mapId . ':'
+            . substr(sha1(implode(',', array_column(\App\Support\AtakChatChannel::systemRows(), 'channel_key'))), 0, 12);
+        if (ShortCache::get($sharedKey) === true) {
+            $seeded[$cacheKey] = true;
+
+            return;
+        }
         try {
             $ins = $this->pdo()->prepare(
                 'INSERT IGNORE INTO atak_chat_channels
@@ -2034,6 +2137,7 @@ class AtakDataRepository
                 ]);
             }
             $seeded[$cacheKey] = true;
+            ShortCache::put($sharedKey, true, 3600);
         } catch (\Throwable) {
             // Table absente avant migration : ignorer.
         }
@@ -3044,6 +3148,17 @@ class AtakDataRepository
 
     public function setLastActivity(int $tenantId, int $mapId): void
     {
+        if (!$this->isMysql()) {
+            // Autre moteur (SQLite des tests) : même effet sans ON DUPLICATE KEY.
+            $upd = $this->pdo()->prepare('UPDATE atak_last_activity SET last_activity_at = NOW() WHERE tenant_id = ? AND map_id = ?');
+            $upd->execute([$tenantId, $mapId]);
+            if ($upd->rowCount() === 0) {
+                $this->pdo()->prepare('INSERT INTO atak_last_activity (tenant_id, map_id, last_activity_at) VALUES (?, ?, NOW())')
+                    ->execute([$tenantId, $mapId]);
+            }
+
+            return;
+        }
         $stmt = $this->pdo()->prepare('INSERT INTO atak_last_activity (tenant_id, map_id, last_activity_at) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE last_activity_at = NOW()');
         $stmt->execute([$tenantId, $mapId]);
     }
@@ -3103,10 +3218,14 @@ class AtakDataRepository
         $keepCallsign = $callsign;
         if ($existing && $occupancy) {
             $prevCs = trim((string) ($existing['callsign'] ?? ''));
-            $prevSource = strtolower(trim((string) ($existing['source'] ?? '')));
-            if ($prevCs !== '' && ($prevSource === 'manifest' || $prevCs !== $callsign)) {
+            if ($prevCs !== '' && $prevCs !== $callsign && !self::occupancyMayRename($existing, $data)) {
                 $keepCallsign = $prevCs;
             }
+        }
+        if ($existing && $keepCallsign !== trim((string) ($existing['callsign'] ?? ''))
+            && !$this->freeAirCallsign($tenantId, $mapId, $keepCallsign, (int) $existing['id'])) {
+            // Indicatif déjà porté par un autre appareil encore actif : on garde l'ancien plutôt que d'échouer.
+            $keepCallsign = trim((string) ($existing['callsign'] ?? ''));
         }
         $fields = [
             'mission_id' => $data['mission_id'] ?? $data['missionId'] ?? null,
@@ -3159,8 +3278,8 @@ class AtakDataRepository
             $fields['vehicle_id'] = null;
         }
         if ($existing) {
-            // En mode occupation : ne pas écraser l’indicatif déjà connu du manifeste.
-            if (!$occupancy && $keepCallsign !== trim((string) ($existing['callsign'] ?? ''))) {
+            // Occupation : l'indicatif du manifeste n'est remplacé que par celui choisi par le pilote (occupancyMayRename).
+            if ($keepCallsign !== trim((string) ($existing['callsign'] ?? ''))) {
                 $fields['callsign'] = $keepCallsign;
             }
             $set = implode(', ', array_map(fn ($k) => "`$k` = ?", array_keys($fields)));
@@ -3198,6 +3317,51 @@ class AtakDataRepository
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
         return is_array($row) ? self::presentAirAssetRow($row) : $row;
+    }
+
+    /**
+     * Une remontée d'occupation peut-elle renommer l'appareil déjà connu ? Oui pour le même appareil (même vehicle_id)
+     * quand l'indicatif vient du pilote (callsign_explicit : choisi dans l'ATAK natif) ou que l'indicatif connu venait
+     * lui-même de l'occupation (groupe Arma renommé). Jamais sur un rapprochement par la seule position : deux appareils
+     * proches ne doivent pas échanger leurs indicatifs. Avant ce correctif, l'indicatif de la première remontée
+     * (souvent le groupe Arma par défaut « Alpha 1-3 ») restait figé pour toute la session.
+     *
+     * @param array<string, mixed> $existing
+     * @param array<string, mixed> $data
+     */
+    public static function occupancyMayRename(array $existing, array $data): bool
+    {
+        $vehicleId = trim((string) ($data['vehicle_id'] ?? $data['vehicleId'] ?? ''));
+        if ($vehicleId === '' || $vehicleId !== trim((string) ($existing['vehicle_id'] ?? ''))) {
+            return false;
+        }
+        $flag = $data['callsign_explicit'] ?? false;
+        if ($flag === true || $flag === 1 || $flag === '1' || $flag === 'true') {
+            return true;
+        }
+
+        return strtolower(trim((string) ($existing['source'] ?? ''))) !== \App\Services\Tactical\AtakAirAssetMergeService::SOURCE_MANIFEST;
+    }
+
+    /**
+     * L'indicatif est-il libre pour cet appareil (clé unique tenant, carte, indicatif) ? Une ligne périmée qui le porte
+     * (appareil disparu depuis plus de AIR_ASSET_TTL_SECONDS) est supprimée ; une ligne encore active le garde.
+     */
+    private function freeAirCallsign(int $tenantId, int $mapId, string $callsign, int $selfId): bool
+    {
+        $stmt = $this->pdo()->prepare('SELECT id, updated_at FROM atak_air_assets WHERE tenant_id = ? AND map_id = ? AND callsign = ? AND id <> ?');
+        $stmt->execute([$tenantId, $mapId, $callsign, $selfId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return true;
+        }
+        $updated = strtotime((string) ($row['updated_at'] ?? '')) ?: 0;
+        if ($updated >= time() - self::AIR_ASSET_TTL_SECONDS) {
+            return false;
+        }
+        $this->pdo()->prepare('DELETE FROM atak_air_assets WHERE id = ?')->execute([(int) $row['id']]);
+
+        return true;
     }
 
     /**

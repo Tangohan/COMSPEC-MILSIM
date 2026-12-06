@@ -64,7 +64,7 @@ return [
     'sse_mod_graph_t' => 'Graphe d’intelligence',
     'sse_mod_graph_b' => 'Nœuds et relations pour visualiser pivots et associations sur le terrain.',
     'sse_mod_evidence_t' => 'Preuves & chaîne',
-    'sse_mod_evidence_b' => 'Scellés, preuves et suivi de possession pour garder la trace des objets.',
+    'sse_mod_evidence_b' => 'Pièces, preuves et suivi de possession pour garder la trace des objets.',
     'sse_mod_mission_t' => 'Intel de mission',
     'sse_mod_mission_b' => 'Fusion des niveaux observé / rapporté / évalué / confirmé pour le briefing.',
     'sse_mod_zeus_t' => 'Contrôle Zeus',
@@ -283,6 +283,7 @@ return [
     'contact_flash_subject' => 'Indiquez un objet clair.',
     'contact_flash_message' => 'Le message doit faire entre 20 et 5 000 caractères.',
     'contact_flash_send_failed' => 'L’envoi a échoué. Réessayez dans quelques minutes.',
+    'contact_flash_rate' => 'Trop de messages envoyés depuis votre connexion. Réessayez dans une heure.',
 
     'changelog_meta_title' => 'Nouveautés Athena — Journal produit, ATAK, SSE et C2',
     'changelog_meta_description' => 'Journal des évolutions Athena : renseignement SSE, liaison ATAK, commandement, effectifs, formation et administration multi-communautés.',

@@ -11,6 +11,7 @@ use App\Core\Session;
 use App\Repositories\AtakMapRepository;
 use App\Repositories\SseAuditLogRepository;
 use App\Repositories\SseCaseRepository;
+use App\Repositories\SseFileRepository;
 use App\Repositories\SseIdCheckRepository;
 use App\Repositories\SseIdCountryRepository;
 use App\Repositories\SseIdDocumentRepository;
@@ -21,12 +22,17 @@ use App\Services\Sse\SseAccessCodeService;
 use App\Services\Sse\MemberIdentityPapersService;
 use App\Services\Sse\SseClearanceService;
 use App\Services\Sse\SseIdCheckInsightService;
+use App\Services\Sse\SseIdentityDossierService;
+use App\Services\Sse\SseWantedAccess;
 use App\Services\Sse\SseIdSubjectMatchService;
 use App\Services\Sse\SseIdentityGeneratorService;
 use App\Services\Sse\SseMrzService;
+use App\Services\Sse\SseSeekPhotoService;
 use App\Support\SseIdCountryCatalog;
 use App\Support\SseIdRealCountryCatalog;
 use App\Support\SseIdentityCatalog;
+use App\Services\Sse\SseAccessPolicy;
+use App\Support\SseAccessCatalog;
 
 /**
  * Portail SSE — RENS › Identités & documents (COMSPEC IDENTITY, Lot 1).
@@ -36,7 +42,7 @@ use App\Support\SseIdentityCatalog;
  *
  * Lecture : accès au portail SSE. Création, statuts et cycle : gestion des dossiers SSE (atak.sse.case.manage,
  * atak.sse.grant ou admin.access), jamais en invité. Vérité de jeu (nature de l'identité, faux, couverture) :
- * habilitation Confidentiel ou plus ; en dessous elle est masquée.
+ * habilitation Secret (S) ou plus ; en dessous elle est masquée.
  */
 final class SseIdentityRegistryController
 {
@@ -51,6 +57,8 @@ final class SseIdentityRegistryController
         private ?SseIdCountryRepository $countries = null,
         private ?SsePersonRepository $persons = null,
         private ?SseIdentityGeneratorService $generator = null,
+        private ?\App\Services\Sse\SseCheckPaperImageService $paperImages = null,
+        private ?\App\Services\Sse\SsePaperDownloadService $paperDownloads = null,
     ) {
         $this->access ??= new SseAccessCodeService();
         $this->clearance ??= new SseClearanceService($this->access);
@@ -77,12 +85,15 @@ final class SseIdentityRegistryController
         ];
 
         return $this->view('atak.sse.papers.documents', [
-            'title' => 'Identités & documents',
-            'documents' => $this->documents->list($tenantId, $filters),
+            'title' => 'Papiers d’identité',
+            'documents' => (new \App\Services\Sse\SseIdentityHolderService())->annotate($tenantId, $this->documents->list($tenantId, $filters), $truth),
             'filters' => $filters,
             'counts' => $this->documents->counts($tenantId),
             'countries' => $this->countries->listForTenant($tenantId),
             'papersTab' => 'documents',
+            // « Aligner sur l'état civil » : proposé aux responsables qui gèrent les papiers des membres (revérifié à l'envoi).
+            'civilManage' => !empty(($this->memberPapersRights() ?? [])['manage']),
+            'civilCsrf' => Csrf::token(),
         ]);
     }
 
@@ -97,6 +108,9 @@ final class SseIdentityRegistryController
             Session::flash('error', 'Choisissez d’abord l’identité qui portera ce papier.');
 
             return Response::redirect(url(self::BASE . '/identites'));
+        }
+        if (\App\Services\Sse\SseIdentityHolderService::isObservedOnly($identity)) {
+            return $this->noIssue($identity);
         }
         $countries = $this->countries->listForTenant($tenantId);
         $countryCode = strtoupper($request->queryString('country', (string) ($identity['nationality'] ?? '')));
@@ -134,6 +148,9 @@ final class SseIdentityRegistryController
         }
         $tenantId = $this->tenantId();
         $identity = $this->identities->find((int) $request->input('identity_id', 0), $tenantId);
+        if ($identity !== null && \App\Services\Sse\SseIdentityHolderService::isObservedOnly($identity)) {
+            return $this->noIssue($identity);
+        }
         $country = $this->countries->findByCode($tenantId, $request->inputString('country_code'));
         if ($identity === null || $country === null || !$country['active']) {
             Session::flash('error', 'Identité ou pays introuvable.');
@@ -190,6 +207,157 @@ final class SseIdentityRegistryController
         return Response::redirect(url(self::BASE . '/documents/' . $id));
     }
 
+    /**
+     * POST …/identites/{id}/constates : consigne un papier constaté au contrôle sur un sujet (ce qui a été vu : type, pays, numéro,
+     * dates, authenticité, source, date et lieu). Aucun rendu officiel, aucune émission, jamais envoyé en jeu. Réservé aux sujets.
+     */
+    public function documentObserve(Request $request, array $params = []): Response
+    {
+        $iid = (int) ($params['id'] ?? 0);
+        $back = url(self::BASE . '/identites/' . $iid) . '#papiers';
+        if (!Csrf::verify($request)) {
+            Session::flash('error', 'Votre page est restée ouverte trop longtemps ou la session a changé : rechargez la page puis recommencez.');
+
+            return Response::redirect($back);
+        }
+        if (!$this->canManage()) {
+            Session::flash('error', 'Droit manquant : écrire dans « Papiers et couvertures » (gestion des dossiers SSE). Demandez-le à un gestionnaire des accès SSE.');
+
+            return Response::redirect($back);
+        }
+        $tenantId = $this->tenantId();
+        $identity = $this->identities->find($iid, $tenantId);
+        if ($identity === null) {
+            Session::flash('error', 'Identité introuvable.');
+
+            return Response::redirect(url(self::BASE . '/identites'));
+        }
+        if (!\App\Services\Sse\SseIdentityHolderService::isObservedOnly($identity)) {
+            Session::flash('error', 'Les papiers constatés se consignent sur un sujet contrôlé ; pour cette identité, préparez un papier.');
+
+            return Response::redirect($back);
+        }
+        $country = strtoupper(substr(preg_replace('/[^A-Za-z]/', '', $request->inputString('country_code')) ?? '', 0, 3));
+        $number = SseIdDocumentRepository::normalizeNumber($request->inputString('doc_number'));
+        if ($country === '' || $number === '') {
+            Session::flash('error', 'Indiquez le pays et le numéro lus sur le papier.');
+
+            return Response::redirect($back);
+        }
+        $type = SseIdentityCatalog::pick(SseIdentityCatalog::DOC_TYPES, $request->inputString('doc_type'), 'id_card');
+        if ($this->documents->numberExists($tenantId, $country, $type, $number)) {
+            Session::flash('error', 'Ce numéro est déjà enregistré pour ce pays et ce type de papier : ouvrez le papier existant.');
+
+            return Response::redirect($back);
+        }
+        $auth = SseIdentityCatalog::pick(SseIdentityCatalog::AUTHENTICITY, $request->inputString('authenticity'), 'authentic');
+        $source = SseIdentityCatalog::pick(SseIdentityCatalog::OBSERVED_SOURCES, $request->inputString('source'), 'check');
+        $seenOn = preg_match('/^\d{4}-\d{2}-\d{2}$/', $request->inputString('seen_on')) === 1 ? $request->inputString('seen_on') : gmdate('Y-m-d');
+        $place = trim($request->inputString('place'));
+        $remark = trim($request->inputString('remark'));
+        $notes = 'Constaté le ' . $seenOn . ($place !== '' ? ' · ' . mb_substr($place, 0, 120) : '') . ' · source : ' . SseIdentityCatalog::OBSERVED_SOURCES[$source]
+            . ($remark !== '' ? "\n" . mb_substr($remark, 0, 1500) : '');
+        $id = $this->documents->create($tenantId, [
+            'identity_id' => (int) $identity['id'],
+            'holder_person_id' => $identity['person_id'],
+            'workflow' => 'observed',
+            'doc_type' => $type,
+            'country_code' => $country,
+            'doc_number' => $number,
+            'issued_on' => $request->inputString('issued_on'),
+            'expires_on' => $request->inputString('expires_on'),
+            'authority' => $request->inputString('authority'),
+            'st_origin' => $auth === 'fake' ? 'forged' : 'official',
+            'st_integrity' => match ($auth) {
+                'fake' => 'counterfeit',
+                'doubtful' => 'altered',
+                default => 'intact',
+            },
+            'notes' => $notes,
+        ], $this->userId());
+        Session::flash('success', 'Papier constaté consigné. Il ne part pas en jeu : c’est ce qui a été vu au contrôle.');
+
+        return Response::redirect(url(self::BASE . '/documents/' . $id));
+    }
+
+    /**
+     * POST …/identites/{id}/constates/remontees : consigne en une fois les papiers choisis parmi ce que l'ATAK a remonté aux contrôles
+     * (champs préremplis, modifiables avant validation). Même droit, mêmes garde-fous et même résultat que « Consigner un papier constaté » ;
+     * le contrôle d'origine est rattaché au papier, et un papier déjà consigné ou déjà au registre n'est jamais recréé.
+     */
+    public function documentObserveFromChecks(Request $request, array $params = []): Response
+    {
+        $iid = (int) ($params['id'] ?? 0);
+        $back = url(self::BASE . '/identites/' . $iid) . '#papiers';
+        if (!Csrf::verify($request)) {
+            Session::flash('error', 'Votre page est restée ouverte trop longtemps ou la session a changé : rechargez la page puis recommencez.');
+
+            return Response::redirect($back);
+        }
+        if (!$this->canManage()) {
+            Session::flash('error', 'Droit manquant : écrire dans « Papiers et couvertures » (gestion des dossiers SSE). Demandez-le à un gestionnaire des accès SSE.');
+
+            return Response::redirect($back);
+        }
+        $tenantId = $this->tenantId();
+        $identity = $this->identities->find($iid, $tenantId);
+        if ($identity === null) {
+            Session::flash('error', 'Identité introuvable.');
+
+            return Response::redirect(url(self::BASE . '/identites'));
+        }
+        if (!\App\Services\Sse\SseIdentityHolderService::isObservedOnly($identity)) {
+            Session::flash('error', 'Les papiers constatés se consignent sur un sujet contrôlé ; pour cette identité, préparez un papier.');
+
+            return Response::redirect($back);
+        }
+        $picked = $request->input('pick', []);
+        $rows = $request->input('row', []);
+        $selection = [];
+        foreach (is_array($picked) ? array_slice(array_keys($picked), 0, 100) : [] as $checkId) {
+            $selection[(int) $checkId] = is_array($rows) && is_array($rows[$checkId] ?? null) ? $rows[$checkId] : [];
+        }
+        if ($selection === []) {
+            Session::flash('error', 'Cochez au moins un papier remonté par un contrôle.');
+
+            return Response::redirect($back);
+        }
+        $res = (new \App\Services\Sse\SseCheckPaperSelectionService())->consign($tenantId, $identity, $selection, $this->userId());
+        $made = count($res['created']);
+        $reasons = array_count_values(array_column($res['skipped'], 'reason'));
+        $notes = [];
+        if (($reasons['consigne'] ?? 0) > 0) {
+            $notes[] = $reasons['consigne'] . ' déjà consigné(s)';
+        }
+        if (($reasons['registre'] ?? 0) > 0) {
+            $notes[] = $reasons['registre'] . ' déjà au registre (ouvrez le papier existant)';
+        }
+        if (($reasons['incomplet'] ?? 0) > 0) {
+            $notes[] = $reasons['incomplet'] . ' sans pays ou numéro';
+        }
+        if (($reasons['introuvable'] ?? 0) > 0) {
+            $notes[] = $reasons['introuvable'] . ' introuvable(s)';
+        }
+        if ($made > 0) {
+            Session::flash('success', $made . ' papier(s) consigné(s) depuis les contrôles. Ils ne partent pas en jeu : c’est ce qui a été vu.');
+            if ($notes !== []) {
+                Session::flash('error', 'Non repris : ' . implode(' · ', $notes));
+            }
+        } else {
+            Session::flash('error', $notes !== [] ? 'Aucun papier consigné : ' . implode(' · ', $notes) : 'Aucun papier consigné.');
+        }
+
+        return Response::redirect($back);
+    }
+
+    /** @param array<string, mixed> $identity */
+    private function noIssue(array $identity): Response
+    {
+        Session::flash('error', \App\Services\Sse\SseIdentityHolderService::NO_ISSUE);
+
+        return Response::redirect(url(self::BASE . '/identites/' . (int) $identity['id']) . '#papiers');
+    }
+
     public function documentShow(Request $request, array $params = []): Response
     {
         $tenantId = $this->tenantId();
@@ -200,10 +368,22 @@ final class SseIdentityRegistryController
             return Response::redirect(url(self::BASE));
         }
         $identity = $this->identities->find((int) $doc['identity_id'], $tenantId) ?? [];
+        // Photo et signature d'un membre : TRÈS SECRET (TS) (affichage seulement).
+        if (($identity['id'] ?? 0) > 0) {
+            $identity = \App\Services\Sse\SseMemberImageGate::forSession()->maskIdentity($tenantId, $identity);
+        }
         $country = $this->countries->findByCode($tenantId, (string) $doc['country_code']);
         $holder = ($pid = (int) ($doc['holder_person_id'] ?? 0)) > 0 ? $this->persons->findById($pid, $tenantId) : null;
+        // Pièce complète : faces, tailles et remplacements annoncés ; null si le lecteur n'a pas l'habilitation de ce papier.
+        $dl = null;
+        if (\App\Services\Sse\SsePaperDownloadService::available()) {
+            $toRender = $this->paperToRender((int) $doc['id'], false);
+            $dl = $toRender === null ? null : $toRender['plan'] + ['base' => self::BASE . '/documents/' . (int) $doc['id']];
+        }
 
         return $this->view('atak.sse.papers.document_show', [
+            'tenantId' => $tenantId,
+            'dl' => $dl,
             'title' => $doc['ref'] . ' — ' . $doc['doc_type_label'],
             'doc' => $doc,
             'identity' => $identity,
@@ -211,11 +391,202 @@ final class SseIdentityRegistryController
             'holder' => $holder,
             'mrz' => SseMrzService::forDocument($doc, $identity, (string) ($country['mrz_code'] ?? '')),
             'checks' => $this->checks->list($tenantId, ['document_id' => (int) $doc['id'], 'limit' => 50]),
+            'paperImages' => $this->paperImage(fn (\App\Services\Sse\SseCheckPaperImageService $s): array => $s->forDocument($tenantId, (int) $doc['id'])) ?? [],
             'instances' => $this->documents->instances((int) $doc['id'], $tenantId),
             'transitions' => SseIdentityCatalog::TRANSITIONS[$doc['workflow']] ?? [],
             'papersTab' => 'documents',
             'personPhotos' => \App\Services\Sse\SseIdWorkshopService::personPhotos($tenantId, $identity['person_id'] ?? null),
         ]);
+    }
+
+    // ------------------------------------------------------- Pièce complète (téléchargement)
+
+    /** Plafond de débit des téléchargements et des aperçus de faces, par communauté et par compte. */
+    private const DL_RATE_MAX = 40;
+    private const DL_RATE_WINDOW = 600;
+    private const FACE_RATE_MAX = 240;
+
+    /**
+     * Papier prêt à rendre pour le lecteur de la session, ou null : papier introuvable, d'une autre communauté, section
+     * « papiers » non lisible, papier secret sans l'habilitation Confidentiel (réponse identique pour l'appelant : 404).
+     * Photo et signature d'une identité de MEMBRE : seulement si SseMemberImageGate l'autorise (la consultation est alors
+     * journalisée) ; sinon silhouette et signature imprimée, avec un avertissement.
+     *
+     * @return array{tenant: int, doc: array<string, mixed>, identity: array<string, mixed>, country: ?array<string, mixed>, images: bool, model: array<string, mixed>, plan: array<string, mixed>, holder: string}|null
+     */
+    private function paperToRender(int $docId, bool $recordConsultation): ?array
+    {
+        $tenantId = $this->tenantId();
+        if ($tenantId < 1 || $docId < 1 || !SseAccessPolicy::sessionAllows('papiers', SseAccessCatalog::LEVEL_READ, ['guest' => $this->access->isGuest(), 'tenant_id' => $tenantId])) {
+            return null;
+        }
+        $doc = $this->documents->find($docId, $tenantId);
+        if ($doc === null) {
+            return null;
+        }
+        $identity = $this->identities->find((int) $doc['identity_id'], $tenantId) ?? [];
+        $secret = in_array($identity['kind'] ?? '', MemberIdentityPapersService::SECRET, true) || in_array($doc['st_origin'], MemberIdentityPapersService::SECRET, true);
+        if ($secret && !$this->canSeeTruth()) {
+            return null;
+        }
+        $country = $this->countries->findByCode($tenantId, (string) $doc['country_code']);
+        $images = true;
+        if (($identity['id'] ?? 0) > 0) {
+            try {
+                $gate = \App\Services\Sse\SseMemberImageGate::forSession();
+                $access = $gate->forIdentity($tenantId, $identity);
+                $images = (bool) $access['allowed'];
+                if ($images && $access['confidential'] && $recordConsultation && ($identity['photo_path'] ?? '') . ($identity['signature_path'] ?? '') !== '') {
+                    $gate->recordConsultation($tenantId, (int) $gate->viewerId(), 'paper_download', (int) $doc['id'], $access['owner'], $access['reason']);
+                }
+            } catch (\Throwable $e) {
+                error_log('Pièce complète : droit sur les images indécidable ou consultation non journalisée, images retirées : ' . $e->getMessage());
+                $images = false;
+            }
+        }
+        $plan = $this->paperDownloads()->plan($doc, $identity, $country, $images);
+        $marking = 'discreet';
+        try {
+            $marking = (string) (new \App\Repositories\SseFileRecordRepository())->settings($tenantId)['papers_marking'];
+        } catch (\Throwable) {
+        }
+        $shown = $images ? $identity : array_merge($identity, ['photo_path' => null, 'signature_path' => null]);
+        $model = \App\Services\Sse\SseIdWorkshopService::previewModel($doc, $shown, $country, $marking);
+        $model['mrz'] = SseMrzService::forDocument($doc, $identity, (string) ($country['mrz_code'] ?? ''));
+
+        return [
+            'tenant' => $tenantId, 'doc' => $doc, 'identity' => $identity, 'country' => $country, 'images' => $images, 'model' => $model, 'plan' => $plan,
+            'holder' => trim(mb_strtoupper((string) ($identity['last_name'] ?? '')) . ' ' . (string) ($identity['first_name'] ?? '')),
+        ];
+    }
+
+    private function paperDownloads(): \App\Services\Sse\SsePaperDownloadService
+    {
+        return $this->paperDownloads ??= new \App\Services\Sse\SsePaperDownloadService();
+    }
+
+    private function notFound(): Response
+    {
+        return (new Response())
+            ->setStatusCode(404)
+            ->header('Content-Type', 'text/plain; charset=utf-8')
+            ->header('Cache-Control', 'no-store')
+            ->setBody('Not found');
+    }
+
+    private function downloadRateKey(string $kind, int $tenantId): string
+    {
+        return 'sse_paper_' . $kind . '|' . $tenantId . '|' . (int) $this->userId() . '|' . ($this->userId() === null ? (string) ($_SERVER['REMOTE_ADDR'] ?? '') : '');
+    }
+
+    /**
+     * GET /atak/sse/papiers/documents/{id}/face/{face} : une face du papier en PNG (aperçu de la page, 240 dpi). Même image que le
+     * téléchargement. Papier ou face inconnus, autre communauté, droits ou habilitation insuffisants : 404 identique.
+     */
+    public function documentFace(Request $request, array $params = []): Response
+    {
+        if (!\App\Services\Sse\SsePaperDownloadService::available()) {
+            return $this->notFound();
+        }
+        $tenantId = $this->tenantId();
+        if ($tenantId > 0 && (new \App\Services\Security\FileRateLimiter())->tooManyAttempts($this->downloadRateKey('face', $tenantId), self::FACE_RATE_MAX, self::DL_RATE_WINDOW)) {
+            return (new Response())->setStatusCode(429)->header('Content-Type', 'text/plain; charset=utf-8')->header('Retry-After', '60')->setBody('Too many requests');
+        }
+        $p = $this->paperToRender((int) ($params['id'] ?? 0), true);
+        $face = (string) ($params['face'] ?? '');
+        if ($p === null || !isset($p['plan']['faces'][$face])) {
+            return $this->notFound();
+        }
+        try {
+            $png = $this->paperDownloads()->png($p['model'], $this->paperDownloads()->assets($p['doc'], $p['identity'], $p['country'], $p['images']), $face, \App\Services\Sse\SsePaperRenderer::DPI_PREVIEW);
+        } catch (\Throwable $e) {
+            error_log('Pièce complète : face illisible : ' . $e->getMessage());
+
+            return $this->notFound();
+        }
+
+        return (new Response())
+            ->header('Content-Type', 'image/png')
+            ->header('Content-Length', (string) strlen($png))
+            ->header('Content-Disposition', 'inline; filename="' . \App\Services\Sse\SsePaperDownloadService::filename($p['doc'], $face, 'png') . '"')
+            ->header('Cache-Control', 'private, no-store')
+            ->header('X-Content-Type-Options', 'nosniff')
+            ->header('Referrer-Policy', 'no-referrer')
+            ->setBody($png);
+    }
+
+    /**
+     * GET /atak/sse/papiers/documents/{id}/telecharger/{format}(?face=…) : pdf (pièce complète, A4), zip (un PNG par face) ou png
+     * (une face, ?face=recto). Chaque téléchargement est journalisé (qui, quel papier, format, faces). Débit borné.
+     */
+    public function documentDownload(Request $request, array $params = []): Response
+    {
+        $format = (string) ($params['format'] ?? '');
+        if (!in_array($format, \App\Services\Sse\SsePaperDownloadService::FORMATS, true) || !\App\Services\Sse\SsePaperDownloadService::available()) {
+            return $this->notFound();
+        }
+        $tenantId = $this->tenantId();
+        $p = $this->paperToRender((int) ($params['id'] ?? 0), false);
+        if ($p === null) {
+            return $this->notFound();
+        }
+        $faces = array_keys($p['plan']['faces']);
+        $one = null;
+        if ($format === 'png') {
+            $one = $request->queryString('face');
+            if (!in_array($one, $faces, true)) {
+                return $this->notFound();
+            }
+            $faces = [$one];
+        }
+        if ((new \App\Services\Security\FileRateLimiter())->tooManyAttempts($this->downloadRateKey('download', $tenantId), self::DL_RATE_MAX, self::DL_RATE_WINDOW)) {
+            return (new Response())->setStatusCode(429)->header('Content-Type', 'text/plain; charset=utf-8')->header('Retry-After', '60')->setBody('Too many requests');
+        }
+        // Seconde passe : la consultation d'une photo de membre est journalisée avant de produire quoi que ce soit.
+        $p = $this->paperToRender((int) $p['doc']['id'], true);
+        if ($p === null) {
+            return $this->notFound();
+        }
+        $svc = $this->paperDownloads();
+        $assets = $svc->assets($p['doc'], $p['identity'], $p['country'], $p['images']);
+        $warnings = $p['plan']['warnings'];
+        try {
+            if ($format === 'pdf') {
+                $body = $svc->pdf($p['doc'], $p['model'], $assets, $warnings, $p['holder']);
+                if ($body === null) {
+                    return $this->notFound();
+                }
+                $name = \App\Services\Sse\SsePaperDownloadService::filename($p['doc'], 'complet', 'pdf');
+                $mime = 'application/pdf';
+            } elseif ($format === 'zip') {
+                $body = $svc->zip($p['doc'], $p['model'], $assets, $warnings);
+                $name = \App\Services\Sse\SsePaperDownloadService::filename($p['doc'], 'faces', 'zip');
+                $mime = 'application/zip';
+            } else {
+                $body = $svc->png($p['model'], $assets, (string) $one);
+                $name = \App\Services\Sse\SsePaperDownloadService::filename($p['doc'], (string) $one, 'png');
+                $mime = 'image/png';
+            }
+        } catch (\Throwable $e) {
+            error_log('Pièce complète : génération impossible : ' . $e->getMessage());
+
+            return $this->notFound();
+        }
+        $this->audit($tenantId, 'id_document.download', (int) $p['doc']['id'], [
+            'format' => $format, 'faces' => $faces, 'file' => $name, 'bytes' => strlen($body), 'images_included' => $p['images'],
+            'real_country' => $p['plan']['real'], 'warnings' => count($warnings),
+        ], 'sse_id_document');
+
+        return (new Response())
+            ->header('Content-Type', $mime)
+            ->header('Content-Length', (string) strlen($body))
+            ->header('Content-Disposition', 'attachment; filename="' . $name . '"')
+            ->header('Cache-Control', 'private, no-store')
+            ->header('X-Content-Type-Options', 'nosniff')
+            ->header('Referrer-Policy', 'no-referrer')
+            ->header('X-Paper-Faces', implode(',', $faces))
+            ->header('X-Paper-Warnings', (string) count($warnings))
+            ->setBody($body);
     }
 
     public function documentStatuses(Request $request, array $params = []): Response
@@ -267,6 +638,12 @@ final class SseIdentityRegistryController
         $to = SseIdentityCatalog::pick(SseIdentityCatalog::WORKFLOWS, $request->inputString('to'), '');
         if ($to === 'revoked' && trim($request->inputString('reason')) === '') {
             Session::flash('error', 'Indiquez le motif de la révocation.');
+
+            return Response::redirect($back);
+        }
+        $current = $this->documents->find($id, $this->tenantId());
+        if ($current !== null && \App\Services\Sse\SseIdentityHolderService::isObservedOnly($current['identity'] ?? []) && $to !== 'revoked') {
+            Session::flash('error', \App\Services\Sse\SseIdentityHolderService::NO_ISSUE);
 
             return Response::redirect($back);
         }
@@ -642,7 +1019,7 @@ final class SseIdentityRegistryController
     }
 
     /** @param array<string, mixed> $after */
-    private function audit(int $tenantId, string $action, int $objectId, array $after): void
+    private function audit(int $tenantId, string $action, int $objectId, array $after, string $objectType = 'sse_id_country'): void
     {
         try {
             (new SseAuditLogRepository())->write([
@@ -650,7 +1027,7 @@ final class SseIdentityRegistryController
                 'actor_user_id' => $this->userId(),
                 'actor_label' => 'Registre des papiers',
                 'action' => $action,
-                'object_type' => 'sse_id_country',
+                'object_type' => $objectType,
                 'object_id' => $objectId,
                 'after' => $after,
             ]);
@@ -672,7 +1049,7 @@ final class SseIdentityRegistryController
         ];
 
         return $this->view('atak.sse.papers.identities', [
-            'title' => 'Identités',
+            'title' => 'Identités fictives',
             'identities' => $this->identities->list($tenantId, $filters),
             'filters' => $filters,
             'countries' => $this->countries->listForTenant($tenantId),
@@ -768,17 +1145,109 @@ final class SseIdentityRegistryController
 
             return Response::redirect(url(self::BASE . '/identites'));
         }
-        $person = ($identity['person_id'] ?? 0) > 0 ? $this->persons->findById((int) $identity['person_id'], $tenantId) : null;
+        $person = null;
+        $relatedDossiers = [];
+        $personId = (int) ($identity['person_id'] ?? 0);
+        if ($this->canSeeTruth() || !in_array($identity['kind'], ['cover', 'forged'], true)) {
+            if ($personId > 0) {
+                try {
+                    $detail = (new \App\Services\Sse\SsePersonWorkService())->detail(
+                        \App\Services\Sse\SsePersonViewer::fromSession($this->access, $this->clearance), $personId
+                    );
+                    $person = $detail['person'] ?? null;
+                } catch (\Throwable $e) {
+                    error_log('Fiche identité : personne liée indisponible : ' . $e->getMessage());
+                }
+            }
+            try {
+                $graph = new \App\Services\Sse\Links\SseLinkGraph(
+                    new \App\Services\Sse\Links\SseLinkSessionViewer($this->access, $this->clearance)
+                );
+                $roots = [['identity', (int) $identity['id']]];
+                if ($person !== null) {
+                    $roots[] = ['person', $personId];
+                }
+                foreach ($roots as [$type, $rootId]) {
+                    foreach ($graph->resolve($type, (string) $rootId, 1)['nodes'] as $node) {
+                        if (empty($node['restricted']) && in_array($node['type'], ['case', 'interest'], true)) {
+                            $relatedDossiers[$node['key']] = $node;
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                error_log('Fiche identité : dossiers liés indisponibles : ' . $e->getMessage());
+            }
+        }
+        // Photo et signature d'un membre : TRÈS SECRET (TS) (photo_path vidé si refusé, route protégée si autorisé ; affichage seulement).
+        $identity = \App\Services\Sse\SseMemberImageGate::forSession()->maskIdentity($tenantId, $identity);
+
+        // Fiche en dossier : avis de recherche, détections, chronologie, signalement (jamais bloquant : une source qui
+        // manque donne une section vide).
+        $wantedRights = SseWantedAccess::fromSession($this->access, $this->clearance);
+        $dossier = [];
+        try {
+            $lang = !function_exists('site_lang') || site_lang() === 'fr' ? 'fr' : 'en';
+            $dossier = (new SseIdentityDossierService())->build($tenantId, $identity, $wantedRights, $lang, $request->queryString('historique'));
+        } catch (\Throwable $e) {
+            error_log('Fiche identité : dossier incomplet : ' . $e->getMessage());
+        }
+
+        // Images des fiches SEEK II de cette identité (cliché du visage pris au terminal) et mentions aux fichiers : jamais
+        // pour une identité couverture ou fausse sans l'habilitation Secret (S) (même règle que le reste de la fiche).
+        $seekImages = [];
+        $fileMentions = [];
+        if ($this->canSeeTruth() || !in_array($identity['kind'], ['cover', 'forged'], true)) {
+            $seekImages = (new SseSeekPhotoService())->forIdentity($tenantId, (int) $identity['id'], $identity['bio_key'] ?? null);
+            try {
+                $fileMentions = (new SseFileRepository())->activeMentionsFor($tenantId, [(int) $identity['id']], []);
+            } catch (\Throwable) {
+                $fileMentions = [];
+            }
+        }
+
+        // Bloc « Émettre un document » : mêmes modèles et mêmes droits que sur la fiche personne.
+        $sheetMenu = [];
+        try {
+            $sheetAccess = \App\Services\Sse\SseSheetAccess::fromSession($this->access, $this->clearance);
+            $sheetSubject = (new \App\Services\Sse\SseSheetFactsService())->subject($tenantId, 'identity', (int) $identity['id'], $sheetAccess);
+            if ($sheetSubject !== null) {
+                $sheetMenu = \App\Services\Sse\SseSheetMenu::build($tenantId, $sheetSubject, 'identite', $sheetAccess, $this->access->isGuest(), !function_exists('site_lang') || site_lang() === 'fr' ? 'fr' : 'en');
+            }
+        } catch (\Throwable $e) {
+            error_log('Fiche identité : documents à émettre indisponibles : ' . $e->getMessage());
+        }
+
+        // Remontées des contrôles ATAK à consigner (sujet contrôlé, droit d'écriture seulement ; jamais bloquant).
+        $remontees = [];
+        if ($this->canManage() && \App\Services\Sse\SseIdentityHolderService::isObservedOnly($identity)) {
+            try {
+                $remontees = (new \App\Services\Sse\SseCheckPaperSelectionService())->candidates($tenantId, $identity);
+                // Photo du papier prise au contrôle (aperçu) : seulement celles que ce lecteur peut voir.
+                $withImage = array_values(array_filter($remontees, static fn (array $r): bool => !empty($r['has_paper_image'])));
+                $remImages = $withImage !== [] ? ($this->paperImage(fn (\App\Services\Sse\SseCheckPaperImageService $s): array => $s->views($tenantId, $withImage)) ?? []) : [];
+                foreach ($remontees as $i => $r) {
+                    $remontees[$i]['paper_image'] = $remImages[(int) $r['id']] ?? null;
+                }
+            } catch (\Throwable $e) {
+                error_log('Fiche identité : remontées des contrôles indisponibles : ' . $e->getMessage());
+            }
+        }
 
         return $this->view('atak.sse.papers.identity_show', [
+            'remontees' => $remontees,
+            'sheetMenu' => $sheetMenu,
             'title' => $identity['ref'] . ' — ' . $identity['display_name'],
             'identity' => $identity,
             'person' => $person,
+            'relatedDossiers' => array_values($relatedDossiers),
             'documents' => $this->documents->list($tenantId, ['identity_id' => (int) $identity['id']]),
             'countries' => $this->countries->listForTenant($tenantId),
             'papersTab' => 'identites',
             'personPhotos' => \App\Services\Sse\SseIdWorkshopService::personPhotos($tenantId, $identity['person_id']),
-        ]);
+            'wantedRights' => $wantedRights,
+            'seekImages' => $seekImages,
+            'fileMentions' => $fileMentions,
+        ] + $dossier);
     }
 
     // ------------------------------------------------------- Papiers des membres
@@ -908,11 +1377,22 @@ final class SseIdentityRegistryController
             'verdict' => $request->queryString('verdict'),
             'q' => $request->queryString('q'),
         ];
+        // Périmètre venu du tableau de bord (carte, opération) : mêmes paramètres d'adresse.
+        $scope = SseIdCheckInsightService::parseScope($request->queryString('map'), $request->queryString('op'));
+        $query = $filters + ['map' => (int) $scope['map']] + ($scope['op'] !== null ? ['op' => $scope['op']] : []);
+        $checkRows = $this->checks->list($this->tenantId(), $query);
+        // État « consigné » de chaque remontée (papier du registre rattaché) : jamais bloquant.
+        try {
+            $registry = (new \App\Services\Sse\SseCheckPaperSelectionService())->registryStates($this->tenantId(), $checkRows);
+        } catch (\Throwable $e) {
+            $registry = [];
+        }
 
         return $this->view('atak.sse.papers.checks', [
-            'title' => 'Contrôles d’identité',
-            'checks' => $this->checks->list($this->tenantId(), $filters),
-            'filters' => $filters,
+            'title' => 'Vérifications d’identité sur le terrain',
+            'checks' => $checkRows,
+            'registry' => $registry,
+            'filters' => $filters + ['map' => (int) $scope['map'], 'op' => $scope['opRaw']],
             'papersTab' => 'controles',
             'autoTransmit' => (new SseIdSettingsRepository())->autoTransmit($this->tenantId()),
             'canManageSettings' => $this->canManage(),
@@ -937,16 +1417,17 @@ final class SseIdentityRegistryController
 
     /**
      * Tableau de bord identité d'une opération (COMSPEC IDENTITY, Lot 2) : contrôles, détections, faux détectés (et
-     * faux réellement présentés, habilitation Confidentiel), recherchés interpellés, contrôleurs, dernières alertes et
+     * faux réellement présentés, habilitation Secret), recherchés interpellés, contrôleurs, dernières alertes et
      * brouillons FRM nés des contrôles, à valider. Filtres : carte (map) et opération (op ; « - » = sans opération).
      */
     public function dashboard(Request $request, array $params = []): Response
     {
         $tenantId = $this->tenantId();
         $insights = new SseIdCheckInsightService(null, $this->checks);
-        $mapId = max(0, (int) $request->queryString('map'));
-        $opRaw = trim($request->queryString('op'));
-        $opKey = $opRaw === '' ? null : ($opRaw === '-' ? '' : mb_substr($opRaw, 0, 64));
+        $scope = SseIdCheckInsightService::parseScope($request->queryString('map'), $request->queryString('op'));
+        $mapId = (int) $scope['map'];
+        $opRaw = $scope['opRaw'];
+        $opKey = $scope['op'];
         $truth = $this->canSeeTruth();
 
         return $this->view('atak.sse.papers.dashboard', [
@@ -980,9 +1461,79 @@ final class SseIdentityRegistryController
             'title' => $check['ref'],
             'check' => $check,
             'doc' => $check['document_id'] !== null ? $this->documents->find((int) $check['document_id'], $tenantId) : null,
+            'canConsign' => $this->canManage() && ($check['identity_id'] ?? null) !== null && $this->isSubject((int) $check['identity_id'], $tenantId),
+            'paperImage' => $this->paperImage(fn (\App\Services\Sse\SseCheckPaperImageService $s): ?array => $s->view($tenantId, $check)),
             'person' => $check['person_id'] !== null ? $this->persons->findById((int) $check['person_id'], $tenantId) : null,
             'papersTab' => 'controles',
         ]);
+    }
+
+    /**
+     * GET /atak/sse/papiers/controles/{id}/photo-papier(?v=mini) : photo du papier d'un contrôle, servie seulement au
+     * lecteur qui a le droit de lire les papiers ; contrôle d'une autre communauté, photo d'une identité de membre sans
+     * autorisation hiérarchique, papier secret sans habilitation : introuvable, aucun octet ne part.
+     */
+    public function checkPaperImage(Request $request, array $params = []): Response
+    {
+        $notFound = static fn (): Response => (new Response())
+            ->setStatusCode(404)
+            ->header('Content-Type', 'text/plain; charset=utf-8')
+            ->header('Cache-Control', 'no-store')
+            ->setBody('Not found');
+        $tenantId = $this->tenantId();
+        if ($tenantId < 1 || !SseAccessPolicy::sessionAllows('papiers', SseAccessCatalog::LEVEL_READ, ['guest' => $this->access->isGuest(), 'tenant_id' => $tenantId])) {
+            return $notFound();
+        }
+        $checkId = (int) ($params['id'] ?? 0);
+        $res = $this->paperImage(fn (\App\Services\Sse\SseCheckPaperImageService $s): ?array => $s->resolve($tenantId, $checkId, $request->queryString('v') === 'mini'));
+        if ($res === null) {
+            return $notFound();
+        }
+        if ($res['confidential']) {
+            try {
+                $gate = \App\Services\Sse\SseMemberImageGate::forSession();
+                $gate->recordConsultation($tenantId, (int) $gate->viewerId(), 'check_paper_image', $checkId, $res['owner'], $res['reason']);
+            } catch (\Throwable $e) {
+                error_log('Contrôle d’identité : consultation d’une image confidentielle non journalisée, image refusée : ' . $e->getMessage());
+
+                return $notFound();
+            }
+        }
+        $abs = $res['file'];
+        $ext = ['image/png' => 'png', 'image/webp' => 'webp', 'image/jpeg' => 'jpg'][$res['mime']] ?? 'bin';
+
+        return (new Response())
+            ->header('Content-Type', $res['mime'])
+            ->header('Content-Length', (string) filesize($abs))
+            ->header('Content-Disposition', 'inline; filename="controle-' . $checkId . '-papier.' . $ext . '"')
+            ->header('Cache-Control', 'private, no-store')
+            ->header('X-Content-Type-Options', 'nosniff')
+            ->header('Referrer-Policy', 'no-referrer')
+            ->setBodyStream(static function () use ($abs): void {
+                $h = fopen($abs, 'rb');
+                if ($h !== false) {
+                    fpassthru($h);
+                    fclose($h);
+                }
+            });
+    }
+
+    /**
+     * Lecture des photos de papier sans jamais casser l'écran : base indisponible ou erreur de calcul, rien n'est montré.
+     *
+     * @template T
+     * @param \Closure(\App\Services\Sse\SseCheckPaperImageService): T $read
+     * @return T|null
+     */
+    private function paperImage(\Closure $read): mixed
+    {
+        try {
+            return $read($this->paperImages ??= new \App\Services\Sse\SseCheckPaperImageService());
+        } catch (\Throwable $e) {
+            error_log('Photo du papier d’un contrôle indisponible : ' . $e->getMessage());
+
+            return null;
+        }
     }
 
     /**
@@ -1000,7 +1551,7 @@ final class SseIdentityRegistryController
             $truth = (new SseClearanceService())->allows(SseCaseRepository::CLASS_CONFIDENTIAL);
             $identities = (new SseIdentityRepository())->listForPerson($tenantId, $personId);
             if (!$truth) {
-                // Alias, couvertures et faux rattachés à la personne : vérité de jeu, réservée à l'habilitation Confidentiel.
+                // Alias, couvertures et faux rattachés à la personne : vérité de jeu, réservée à l'habilitation Secret (S).
                 $identities = array_values(array_filter($identities, static fn (array $i): bool => !in_array($i['kind'], MemberIdentityPapersService::SECRET, true)));
             }
             $documents = (new SseIdDocumentRepository())->list($tenantId, ['holder_person_id' => $personId, 'limit' => 50]);
@@ -1098,7 +1649,7 @@ final class SseIdentityRegistryController
         $data['canManage'] = $this->canManage();
         $data['canGrant'] = !$this->access->isGuest() && function_exists('can') && (can('atak.sse.grant') || can('admin.access'));
         $data['canSeeTruth'] = $this->canSeeTruth();
-        $data['activeNav'] = 'papiers';
+        $data['activeNav'] = (string) ($data['activeNav'] ?? 'papiers');
         try {
             $data['canMemberPapers'] = $this->memberPapersRights() !== null;
         } catch (\Throwable) {
@@ -1139,13 +1690,17 @@ final class SseIdentityRegistryController
         return $id > 0 ? $id : null;
     }
 
+    /** L'identité est un sujet contrôlé (celle où l'on consigne les papiers constatés). */
+    private function isSubject(int $identityId, int $tenantId): bool
+    {
+        $identity = $this->identities->find($identityId, $tenantId);
+
+        return $identity !== null && \App\Services\Sse\SseIdentityHolderService::isObservedOnly($identity);
+    }
+
     private function canManage(): bool
     {
-        if ($this->access->isGuest()) {
-            return false;
-        }
-
-        return function_exists('can') && (can('atak.sse.case.manage') || can('atak.sse.grant') || can('admin.access'));
+        return SseAccessPolicy::sessionAllows('papiers', SseAccessCatalog::LEVEL_WRITE, ['guest' => $this->access->isGuest(), 'tenant_id' => $this->tenantId()]);
     }
 
     private function canSeeTruth(): bool

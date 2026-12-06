@@ -83,7 +83,7 @@ return [
                         ['label' => 'Situation tactique (ATAK)', 'path' => 'atak', 'description' => 'Vue opérationnelle'],
                         ['label' => 'Poste ATAK', 'path' => 'back-office/atak', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Dossiers SSE identifiés et localisation téléphone'],
                         ['label' => 'Effectifs en liaison', 'path' => 'back-office/atak/operateurs', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Tableur des opérateurs connectés'],
-                        ['label' => 'Remontées', 'path' => 'back-office/remontees', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access', 'atak.sse.case.manage', 'atak.sse.grant'], 'description' => 'Comptes rendus et fiches FRS : suivi, attribution, exploitation, caviardage'],
+                        ['label' => 'Remontées (ouvre le bureau SSE)', 'path' => 'atak/sse/remontees', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access', 'atak.sse.case.manage', 'atak.sse.grant'], 'description' => 'Comptes rendus et fiches FRS : suivi, attribution, exploitation, caviardage, au bureau SSE'],
                         ['label' => 'Escouades en jeu', 'path' => 'back-office/atak/escouades', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Escouades, équipes de feu et rôles envoyés par les téléphones ATAK'],
                         ['label' => 'Métriques joueurs', 'path' => 'back-office/metriques-joueurs', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Temps de jeu et d’écran, distances, heures de vol et montre Garmin par membre'],
                         ['label' => 'Temps d’écran et rôles', 'path' => 'back-office/atak/temps-ecran', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Temps du téléphone allumé et temps de jeu par rôle'],
@@ -120,6 +120,49 @@ return [
                     'enabled' => true,
                     'title' => 'Mission active',
                     'empty_message' => 'Aucune mission en cours signalée.',
+                ],
+            ],
+        ],
+        [
+            // « Opérateur » : les outils de chaque membre sur le terrain (pas ceux de l'encadrement ni de l'administration).
+            // Affiché à tout membre connecté qui a au moins un lien accessible ; les liens du Bureau SSE suivent ses droits.
+            'label' => 'Opérateur',
+            'type' => 'mega',
+            'auth_only' => true,
+            'icon' => 'crosshair',
+            'accent' => 'emerald',
+            'variant' => 'operations',
+            'sections' => [
+                [
+                    'title' => 'Terrain',
+                    'slot' => 'primary',
+                    'links' => [
+                        ['label' => 'Tous mes outils', 'path' => 'operateur', 'active_match' => 'exact', 'description' => 'La page des outils opérateur : identités, papiers, fichiers, matériel'],
+                        ['label' => 'Situation tactique (ATAK web)', 'path' => 'atak', 'active_match' => 'exact', 'description' => 'Carte, positions et comptes rendus de la mission, comme sur le téléphone'],
+                        ['label' => 'Poste TOC', 'path' => 'atak/toc', 'active_match' => 'exact', 'any_permissions' => ['atak.toc.use', 'atak.toc.manage', 'admin.organization'], 'description' => 'La console du poste de commandement, comme le PC du poste en jeu'],
+                        ['label' => 'Plans d’opération', 'path' => 'atak/toc/plans', 'any_permissions' => ['atak.toc.use', 'atak.toc.manage', 'admin.organization'], 'description' => 'Préparer un plan sur la carte, le briefer par phases, l’envoyer en jeu'],
+                        ['label' => 'Lier mon ATAK', 'path' => 'lier', 'description' => 'Relier le téléphone du jeu à votre compte Athena'],
+                        ['label' => 'Mon matériel', 'path' => 'equipment?espace=materiel', 'description' => 'Vos tenues, kits et fiches matériel'],
+                    ],
+                ],
+                [
+                    'title' => 'Fichiers et renseignement',
+                    'slot' => 'center',
+                    'links' => [
+                        ['label' => 'Passage aux fichiers', 'path' => 'atak/sse/fichiers', 'active_match' => 'exact', 'any_permissions' => ['atak.sse.access', 'atak.sse.grant', 'atak.sse.case.manage', 'admin.access', 'admin.organization'], 'description' => 'Interroger les fichiers : nom, alias, plaque, papier, téléphone'],
+                        ['label' => 'Photothèque', 'path' => 'atak/sse/fichiers/photos', 'any_permissions' => ['atak.sse.access', 'atak.sse.grant', 'atak.sse.case.manage', 'admin.access', 'admin.organization'], 'description' => 'Photos signalétiques filtrées par signalement'],
+                        ['label' => 'Téléphones du jeu', 'path' => 'atak/sse/fichiers/telephones', 'any_permissions' => ['atak.sse.access', 'atak.sse.grant', 'atak.sse.case.manage', 'admin.access', 'admin.organization'], 'description' => 'Extractions des téléphones synchronisés, les vôtres et celles de l’équipe'],
+                        ['label' => 'Fiches SEEK II', 'path' => 'atak/sse/fichiers/seek', 'any_permissions' => ['atak.sse.access', 'atak.sse.grant', 'atak.sse.case.manage', 'admin.access', 'admin.organization'], 'description' => 'Relevés biométriques faits en jeu'],
+                        ['label' => 'Rédiger une fiche de renseignement', 'path' => 'atak/sse/fiches/nouvelle', 'any_permissions' => ['atak.sse.access', 'atak.sse.grant', 'atak.sse.case.manage', 'admin.access', 'admin.organization'], 'description' => 'Ce que vous avez vu ou appris sur le terrain'],
+                    ],
+                ],
+                [
+                    'title' => 'Aide',
+                    'slot' => 'secondary',
+                    'links' => [
+                        ['label' => 'Guides', 'path' => 'documentation', 'description' => 'Mode d’emploi du portail, de l’ATAK et des fichiers'],
+                        ['label' => 'Guide du Bureau SSE', 'path' => 'atak/sse/guide', 'any_permissions' => ['atak.sse.access', 'atak.sse.grant', 'atak.sse.case.manage', 'admin.access', 'admin.organization'], 'description' => 'Fichiers, vérifications d’identité, SEEK II et téléphones'],
+                    ],
                 ],
             ],
         ],
@@ -218,8 +261,8 @@ return [
                     'links' => [
                         ['label' => 'Ma fiche personnelle', 'path' => 'personnel/me'],
                         ['label' => 'Mes démarches', 'path' => 'personnel/mon-espace-rh', 'description' => 'Absences, élévation, souhait d’évolution et documents'],
-                        ['label' => 'Mon coffre', 'path' => 'back-office/ma-situation/coffre', 'description' => 'Pièces RH, brevets et attestations qui vous concernent'],
-                        ['label' => 'Musique', 'path' => 'back-office/ma-situation/musique', 'description' => 'Bibliothèque musicale, playlists et playlist globale, écoutées en jeu sur l’ATAK'],
+                        ['label' => 'Mon coffre', 'path' => 'jnet/moi/coffre', 'description' => 'Pièces RH, brevets et attestations qui vous concernent'],
+                        ['label' => 'Musique', 'path' => 'jnet/moi/musique', 'description' => 'Bibliothèque musicale, playlists et playlist globale, écoutées en jeu sur l’ATAK'],
                         ['label' => 'Patch Studio', 'path' => 'patch-studio', 'description' => 'Atelier graphique et exports COMSPEC ATAK — formule Pro+ minimum'],
                         ['label' => 'Distinctions', 'path' => 'distinctions', 'description' => 'Reconnaissances et parcours valorisés'],
                         ['label' => 'Paramètres du compte', 'path' => 'account', 'description' => 'Connexion, photo et préférences'],
@@ -356,6 +399,7 @@ return [
                         ['label' => 'Configuration ATAK', 'path' => 'back-office/ressources/atak-config', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access']],
                         ['label' => 'Consignes et kit ATAK', 'path' => 'back-office/ressources/atak-consignes', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Consignes, ordres, tips et kit obligatoire de l’app Communauté du téléphone'],
                         ['label' => 'Renseignement — codes d’accès', 'path' => 'back-office/renseignement/codes', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access', 'atak.sse.grant'], 'description' => 'Délivrer des codes temporaires au portail de renseignement classifié'],
+                        ['label' => 'Fichiers SSE', 'path' => 'back-office/renseignement/fichiers', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access', 'atak.sse.files.admin'], 'description' => 'Fiches, fusion des doublons, extractions de téléphones, journal et réglages des fichiers'],
                         ['label' => 'Cycle de mission', 'path' => 'back-office/atak/cycle-mission', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Créer, ouvrir et clôturer une mission (briefing → carte → après-action)'],
                         ['label' => 'Comptes rendus (AAR)', 'path' => 'back-office/atak/comptes-rendus', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Rapports post-opération, points relevés et actions de suivi'],
                         ['label' => 'Suivi des CR de fin d’op', 'path' => 'back-office/atak/suivi-cr', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Imposer le CR de fin d’opération sur les ATAK et suivre les réponses'],
@@ -364,7 +408,7 @@ return [
                         ['label' => 'Mode roleplay ATAK', 'path' => 'back-office/atak/roleplay', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Liaison dégradée, zones et données chiffrées'],
                         ['label' => 'Poste ATAK', 'path' => 'back-office/atak', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Dossiers SSE identifiés et localisation téléphone'],
                         ['label' => 'Effectifs en liaison', 'path' => 'back-office/atak/operateurs', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Tableur des opérateurs connectés'],
-                        ['label' => 'Remontées', 'path' => 'back-office/remontees', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access', 'atak.sse.case.manage', 'atak.sse.grant'], 'description' => 'Comptes rendus et fiches FRS : suivi, attribution, exploitation, caviardage'],
+                        ['label' => 'Remontées (ouvre le bureau SSE)', 'path' => 'atak/sse/remontees', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access', 'atak.sse.case.manage', 'atak.sse.grant'], 'description' => 'Comptes rendus et fiches FRS : suivi, attribution, exploitation, caviardage, au bureau SSE'],
                         ['label' => 'Escouades en jeu', 'path' => 'back-office/atak/escouades', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Escouades, équipes de feu et rôles envoyés par les téléphones ATAK'],
                         ['label' => 'Métriques joueurs', 'path' => 'back-office/metriques-joueurs', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Temps de jeu et d’écran, distances, heures de vol et montre Garmin par membre'],
                         ['label' => 'Temps d’écran et rôles', 'path' => 'back-office/atak/temps-ecran', 'any_permissions' => ['admin.system', 'admin.organization', 'admin.access'], 'description' => 'Temps du téléphone allumé et temps de jeu par rôle'],
@@ -391,7 +435,7 @@ return [
                     'links' => [
                         // La racine est aussi l'espace personnel en lecture seule des opérateurs.
                         // Les pages de gestion placées dessous conservent leurs propres permissions.
-                        ['label' => 'Mon back-office', 'path' => 'back-office', 'auth_only' => true],
+                        ['label' => 'Mon back-office', 'path' => 'back-office', 'auth_only' => true, 'plain_member_home' => true],
                         ['label' => 'Mur opérationnel', 'path' => 'tableau-operationnel', 'permission' => 'operational.board.view', 'description' => 'Permanences et consignes publiées'],
                         ['label' => 'Pilotage du mur opérationnel', 'path' => 'back-office/tableau-operationnel', 'any_permissions' => ['operational.board.edit', 'admin.organization', 'admin.access', 'admin.system'], 'description' => 'Événements, articles, ATAK et mur de consignes'],
                         ['label' => 'E-mails aux membres', 'path' => 'back-office/communications', 'any_permissions' => ['comms.email.send.orbat', 'comms.email.send.mission', 'comms.email.send.activity', 'comms.email.send.custom', 'comms.email.broadcast', 'comms.email_templates.manage', 'comms.notifications.history.view'], 'description' => 'Diffusions, modèles et groupes de destinataires'],
@@ -401,7 +445,7 @@ return [
                         ['label' => 'Médias de la communauté', 'path' => 'back-office/media', 'any_permissions' => ['media.view', 'media.upload', 'media.collections.manage', 'media.publish', 'media.manage', 'admin.organization', 'admin.access'], 'description' => 'Images, vidéos et collections pour la page publique'],
                         ['label' => 'Agenda et sessions de jeu', 'path' => 'back-office/events', 'any_permissions' => ['admin.organization', 'admin.access'], 'description' => 'Calendrier, réponses, pointage et sessions Arma liées'], ['label' => 'Sessions de jeu', 'path' => 'back-office/roleplay/sessions', 'any_permissions' => ['admin.organization', 'admin.access'], 'description' => 'Pointage et temps retenu des soirées de jeu'],
                         ['label' => 'Planification de mission', 'path' => 'back-office/planification', 'any_permissions' => ['admin.organization', 'admin.access'], 'description' => 'Organisation de combat, affectations et documents d’ordre'],
-                        ['label' => 'Insights présence événements', 'path' => 'back-office/events/insights', 'any_permissions' => ['admin.organization', 'admin.access'], 'description' => 'KPIs présence, no-show et créneaux recommandés'],
+                        ['label' => 'Bilan de participation', 'path' => 'back-office/events/insights', 'any_permissions' => ['admin.organization', 'admin.access'], 'description' => 'KPIs présence, no-show et créneaux recommandés'],
                         ['label' => 'Dossiers de recrutement', 'path' => 'back-office/recruitments', 'any_permissions' => ['admin.organization', 'admin.access']],
                         ['label' => 'Intégration des nouveaux membres', 'path' => 'back-office/integration-membres', 'any_permissions' => ['member_integration.view', 'member_integration.manage', 'member_integration.assign', 'admin.organization', 'admin.access'], 'description' => 'Parcours d’arrivée, référents, rendez-vous et dossier personnel'],
                         ['label' => 'Catégories', 'path' => 'back-office/categories', 'any_permissions' => ['admin.organization', 'admin.access'], 'description' => 'Catégories de la communauté et leur ordre'],
@@ -490,6 +534,7 @@ return [
                         ['label' => 'Édition avancée de fiche', 'path' => 'admin/system/advanced-fiche-edit', 'permission' => 'admin.system', 'description' => 'Autoriser une modification exceptionnelle d’une fiche'],
                         ['label' => 'Paramètres système', 'path' => 'admin/settings', 'permission' => 'admin.system'],
                         ['label' => 'Alertes plateforme', 'path' => 'admin/system/alerts', 'permission' => 'admin.system'],
+                        ['label' => 'Messages aux communautés', 'path' => 'admin/system/messages-communautes', 'permission' => 'admin.system', 'description' => 'Écrire aux back-offices des communautés : invitation Discord, consigne, annonce'],
                         ['label' => 'Maintenance des données', 'path' => 'admin/maintenance', 'permission' => 'admin.system'],
                         ['label' => 'Tâches automatiques', 'path' => 'admin/system/cron', 'permission' => 'admin.system', 'description' => 'Planification et historique des travaux récurrents'],
                         ['label' => 'Charge et surcharge', 'path' => 'admin/system/surcharge', 'permission' => 'admin.system', 'description' => 'Requêtes par route et par communauté, erreurs, seuils d’alerte, priorité des formules payantes sous charge'],

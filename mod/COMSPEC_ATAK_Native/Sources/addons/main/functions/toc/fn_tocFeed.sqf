@@ -9,12 +9,20 @@
                  "armor" | "air" | "boat", IA, groupe, occupants (équipage d'un véhicule regroupé en un nœud)]
         flux  : 30 derniers [heure, sorte, priorité, auteur, grille, texte, [x, y] ou [], serverTime, partie précédente]
                 (comptes rendus, alertes, SALUTE, MEDEVAC, BDA, ordres, messages du poste TOC)
-        état  : [brouilleurs actifs, relais, joueurs, IA]
+        état  : [brouilleurs actifs, relais, joueurs du camp, IA du camp, [joueurs sur le réseau ATAK, IA sur le réseau
+                 ATAK, pistes affichées, pistes en tout, réglage "MIX" | "GAME" | "ATAK", plafond]]
+    4.11.0, « le TOC sans téléphone » : les nœuds ne sont plus réservés aux porteurs d'ATAK. Le serveur lit aussi le jeu
+    (fn_tocTracks : unités, véhicules, aéronefs, drones du camp) et fusionne les deux selon le réglage « Source des
+    positions du TOC » ; chaque nœud porte sa source, sa santé, ses munitions (champs 9 à 15, décrits dans fn_tocTracks)
+    et son état vient de la meilleure source vivante (fn_tocNodeStatus). ORBAT du jeu et ordres du camp : publiés aux
+    mêmes lecteurs, sur changement (fn_tocTracks « publish », COMSPEC_ATAK_TocOrbat_<camp>).
     Modes : ["init"] (serveur) | ["tick"] | ["push", [camp, entrée]] | ["events"] -> HashMap camp -> flux (fn_tocPersist)
             ["setEvents", HashMap] (fn_tocPersist : flux de la partie précédente)
 */
 params [["_mode", "tick"], ["_a", []]];
 if (!isServer) exitWith {};
+// Appel direct d'un joueur par remoteExec : refusé (les saisies du poste passent par fn_tocRoom « req »).
+if (isRemoteExecuted && {!(remoteExecutedOwner in [0, 2])} && {isNil "_tocTrusted"}) exitWith {};
 private _fn = comspec_atak_native_fnc_tocFeed;
 switch (_mode) do {
     case "init": {
@@ -23,6 +31,7 @@ switch (_mode) do {
         COMSPEC_ATAK_TocDev = createHashMap;
         COMSPEC_ATAK_TocLast = createHashMap;
         COMSPEC_ATAK_TocSent = createHashMap;
+        COMSPEC_ATAK_TocCs = createHashMap;
         private _now = { [dayTime, "HH:MM"] call BIS_fnc_timeToString };
         // Événements de camp relayés par le serveur (comspec_atak_native_sideEvent les rejoue ici en local).
         ["comspec_atak_native_report", {
@@ -38,6 +47,16 @@ switch (_mode) do {
             if !(_who isEqualType "") then { _who = str _who; };
             ["push", [_side, [[dayTime, "HH:MM"] call BIS_fnc_timeToString, _kind, ["URGENT", "FLASH"] select (_kind in ["TIC", "SOS", "MAN DOWN", "CONTACT"]), _who, _grid,
                 _txt select [0, 200], [[], [_pos select 0, _pos select 1]] select (_pos isEqualType [] && {(count _pos) >= 2})]]] call comspec_atak_native_fnc_tocFeed;
+        }] call CBA_fnc_addEventHandler;
+        // Entrées et sorties de zone (fn_zoneAction « fenceTick », plan avec « Prévenir le TOC ») : une ligne du flux.
+        ["comspec_atak_native_zoneMove", {
+            params [["_side", ""], ["_who", ""], ["_plan", ""], ["_txt", ""], ["_pos", []], ["_grid", ""]];
+            if !(_side isEqualType "" && {_who isEqualType ""} && {_plan isEqualType ""} && {_txt isEqualType ""} && {_grid isEqualType ""}) exitWith {};
+            // Expéditeur réel (fn_eventSender) : le camp est le sien, l'auteur est son indicatif ; jamais ce que l'événement annonce.
+            private _snd = [] call comspec_atak_native_fnc_eventSender;
+            if (!isNull _snd) then { _side = str side group _snd; _who = [_snd] call comspec_atak_native_fnc_unitCallsign; };
+            ["push", [_side, [[dayTime, "HH:MM"] call BIS_fnc_timeToString, "ZONE", "", _who select [0, 24], _grid,
+                format ["%1 · %2", _plan select [0, 24], _txt select [0, 120]], [[], [_pos select 0, _pos select 1]] select (_pos isEqualType [] && {(count _pos) >= 2})]]] call comspec_atak_native_fnc_tocFeed;
         }] call CBA_fnc_addEventHandler;
         ["comspec_atak_native_medevac", {
             params [["_r", createHashMap], ["_side", ""]];
@@ -107,6 +126,7 @@ switch (_mode) do {
         // PC du poste ouverts (fn_tocLaptop) : leur camp est publié aussi, même sans écran.
         private _ops = allPlayers select { ((_x getVariable ["COMSPEC_ATAK_TocView", []]) param [0, ""]) isNotEqualTo "" };
         if ((count _screens) isEqualTo 0 && {(count _ops) isEqualTo 0}) exitWith {};
+        private _perfT = diag_tickTime;
         // Camps à publier : ceux des écrans ; un écran ouvert à tous publie pour chaque camp qui a des joueurs.
         private _sides = _ops apply { (_x getVariable "COMSPEC_ATAK_TocView") select 0 };
         {
@@ -116,8 +136,10 @@ switch (_mode) do {
         _sides = (_sides arrayIntersect _sides) select { _x in ["WEST", "EAST", "GUER", "CIV"] };
         private _pli = ["pli"] call comspec_atak_native_fnc_netCond;
         private _rate = (["pliRate"] call comspec_atak_native_fnc_netCond) max 1;
-        private _liveAge = [5, _rate * 1.6 + 2] select _pli;
-        private _staleAge = [20, _rate * 4 + 10] select _pli;
+        // Seuils « en direct / ancien / perdu » : règle unique de fn_tocStatus (le plus long silence normal d'un
+        // téléphone à l'arrêt y est compté ; avant, un joueur immobile et connecté passait « perdu » à 50 s).
+        if (isNil "COMSPEC_ATAK_TocSeen") then { COMSPEC_ATAK_TocSeen = createHashMap; };
+        if (isNil "COMSPEC_ATAK_TocCs") then { COMSPEC_ATAK_TocCs = createHashMap; };
         private _now = serverTime;
         private _jam = { _x isEqualType [] && {(_x param [4, 1e9]) >= _now} } count (missionNamespace getVariable ["COMSPEC_ATAK_Jammers", []]);
         private _relays = { _x isEqualType objNull && {!isNull _x} && {alive _x} && {_x getVariable ["COMSPEC_AtakRelayOn", true]} } count (missionNamespace getVariable ["COMSPEC_AtakRelays", []]);
@@ -129,6 +151,10 @@ switch (_mode) do {
             if (diag_tickTime > (_c select 1)) then { _c = [[_u] call comspec_atak_native_fnc_hasDevice, diag_tickTime + 8 + random 4]; COMSPEC_ATAK_TocDev set [_k, _c]; };
             _c select 0
         };
+        // Unités classées par camp en un seul parcours, au premier camp qui a des lecteurs (avant : toutes les unités de
+        // la partie relues une fois par camp publié, soit jusqu'à quatre parcours par passage).
+        private _bySide = createHashMap;
+        private _sorted = false;
         {
             private _side = _x;
             // Lecteurs : joueurs du camp au PC du poste ou à moins de 200 m d'un écran de ce camp (fn_tocScreen ne dessine
@@ -143,9 +169,16 @@ switch (_mode) do {
             private _nodes = [];
             private _byVeh = createHashMap;
             private _nP = 0; private _nAi = 0;
+            // Réglage « Source des positions du TOC » : en « jeu » seul, les téléphones ne sont pas lus (ni inventaire, ni PLI).
+            private _srcMode = ["mode"] call comspec_atak_native_fnc_tocTracks;
+            if (!_sorted && {_srcMode isNotEqualTo "GAME"}) then {
+                _sorted = true;
+                { _bySide set [_x, []]; } forEach _sides;
+                { private _l = _bySide get (str side group _x); if (!isNil "_l") then { _l pushBack _x; }; } forEach allUnits;
+            };
             {
                 private _u = _x;
-                if (!alive _u || {(str side group _u) isNotEqualTo _side} || {!([_u] call _has)}) then { continue };
+                if (_srcMode isEqualTo "GAME" || {!alive _u} || {!([_u] call _has)}) then { continue };
                 private _isAi = !isPlayer _u;
                 if (_isAi) then { _nAi = _nAi + 1; } else { _nP = _nP + 1; };
                 private _key = netId _u;
@@ -154,8 +187,15 @@ switch (_mode) do {
                 private _p = _u getVariable ["COMSPEC_ATAK_Pli", []];
                 if (_pli && {_p isEqualType []} && {(count _p) >= 3}) then {
                     _pos = _p select 0; _dir = _p select 1;
-                    private _age = (_now - (_p select 2)) max 0;
-                    _fr = switch (true) do { case (_age < _liveAge): { 0 }; case (_age < _staleAge): { 1 }; default { 2 }; };
+                    // Âge du point : temps écoulé depuis que CE serveur l'a vu changer (son horloge seule). L'heure écrite
+                    // par le téléphone ne sert qu'à reconnaître un nouveau point, et à dater le premier vu.
+                    private _seen = COMSPEC_ATAK_TocSeen getOrDefault [_key, []];
+                    if ((_seen param [0, -1]) isNotEqualTo (_p select 2)) then {
+                        private _first = _seen isEqualTo [];
+                        _seen = [_p select 2, diag_tickTime - ([0, ((_now - (_p select 2)) max 0) min 600] select _first)];
+                        COMSPEC_ATAK_TocSeen set [_key, _seen];
+                    };
+                    _fr = ["node", [diag_tickTime - (_seen select 1), _rate, true, local _u && {isPlayer _u}, true]] call comspec_atak_native_fnc_tocStatus;
                 };
                 if (!_on) then {
                     _fr = 3;
@@ -170,8 +210,16 @@ switch (_mode) do {
                     case (_v isKindOf "Tank" || {_v isKindOf "Wheeled_APC_F"}): { "armor" };
                     default { "veh" };
                 };
-                private _cs = [_u, true] call comspec_atak_native_fnc_unitCallsign;
-                if (_cs isEqualTo "") then { _cs = [name _u, groupId group _u] select _isAi; };
+                // Indicatif gardé 20 à 30 s par unité (comme la console du poste, fn_tocAppData) : il était recalculé pour
+                // chaque porteur d'ATAK à chaque passage.
+                private _csC = COMSPEC_ATAK_TocCs getOrDefault [_key, ["", -1e9]];
+                if (diag_tickTime > (_csC select 1)) then {
+                    private _csN = [_u, true] call comspec_atak_native_fnc_unitCallsign;
+                    if (_csN isEqualTo "") then { _csN = [[_u] call comspec_atak_native_fnc_tocDisplayName, groupId group _u] select _isAi; };
+                    _csC = [_csN, diag_tickTime + 20 + random 10];
+                    COMSPEC_ATAK_TocCs set [_key, _csC];
+                };
+                private _cs = _csC select 0;
                 // Équipage d'un véhicule : un seul nœud (le meilleur état), occupants comptés.
                 if (_v isNotEqualTo _u) then {
                     private _vk = netId _v;
@@ -188,10 +236,14 @@ switch (_mode) do {
                 if ((count _nodes) < 150) then {
                     _nodes pushBack [_key, _cs select [0, 28], [round (_pos select 0), round (_pos select 1)], round _dir, _fr, _kind, _isAi, groupId group _u, 1];
                 };
-            } forEach allUnits;
+            } forEach (_bySide getOrDefault [_side, []]);
+            // Pistes du jeu fusionnées avec les nœuds des téléphones (une unité et son téléphone : un seul nœud), plafond
+            // de pistes, effectif réel du camp. Relevé gardé et espacé par fn_tocTracks : rien n'est relu ici à chaque tour.
+            (["nodes", [_side, _nodes, _nP, _nAi]] call comspec_atak_native_fnc_tocTracks) params ["_merged", "_ext", "_strength"];
+            _nodes = _merged;
             // Envoyé aux seuls joueurs du camp (seuls lecteurs : fn_tocScreen / fn_tocLaptop), pas de file JIP ; l'hôte lit la valeur locale.
             private _var = format ["COMSPEC_ATAK_TocFeed_%1", _side];
-            private _feed = [_now, _nodes, +(COMSPEC_ATAK_TocEvents getOrDefault [_side, []]), [_jam, _relays, _nP, _nAi]];
+            private _feed = [_now, _nodes, +(COMSPEC_ATAK_TocEvents getOrDefault [_side, []]), [_jam, _relays, _strength select 0, _strength select 1, _ext]];
             missionNamespace setVariable [_var, _feed];
             // Renvoi à tous les lecteurs si le contenu change, sinon toutes les 9 s (l'écran passe en « RETARD » à 12 s) ;
             // un nouveau lecteur le reçoit tout de suite.
@@ -201,10 +253,14 @@ switch (_mode) do {
             private _all = _h isNotEqualTo (_st select 0) || {(diag_tickTime - (_st select 1)) > 9};
             private _to = [_owners - (_st select 2), _owners] select _all;
             { _x publicVariableClient _var; } forEach _to;
+            // ORBAT du jeu et ordres du camp : aux mêmes lecteurs, seulement quand ils changent.
+            ["publish", [_side, _owners]] call comspec_atak_native_fnc_tocTracks;
             COMSPEC_ATAK_TocSent set [_side, [[_st select 0, _h] select _all, [_st select 1, diag_tickTime] select _all, [(_st select 2) + _to, _owners] select _all]];
         } forEach _sides;
         // Ménage : unités disparues.
-        if ((count COMSPEC_ATAK_TocDev) > 600) then { COMSPEC_ATAK_TocDev = createHashMap; COMSPEC_ATAK_TocLast = createHashMap; };
+        if ((count COMSPEC_ATAK_TocDev) > 600) then { COMSPEC_ATAK_TocDev = createHashMap; COMSPEC_ATAK_TocLast = createHashMap; COMSPEC_ATAK_TocSeen = createHashMap; COMSPEC_ATAK_TocCs = createHashMap; };
+        // Coût du passage dans le bilan [PERF] du serveur (rien n'est mesuré quand aucun camp n'a d'écran ni de PC ouvert).
+        ["TOC : flux serveur (passage)", _perfT] call comspec_atak_native_fnc_perfAcc;
     };
 };
 true

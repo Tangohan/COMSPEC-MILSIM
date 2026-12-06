@@ -32,7 +32,7 @@ final class MemberIdentityPapersWiringTest extends TestCase
             "post('/back-office/ressources/effectifs/membres/{id}/papiers/documents/{docId}/action', {$c}'documentAction'], {$mw})",
             "post('/back-office/ressources/effectifs/membres/{id}/papiers/documents/{docId}', {$c}'documentUpdate'], {$mw})",
             "post('/back-office/ressources/effectifs/membres/{id}/papiers/kit', {$c}'kitSave'], {$mw})",
-            "get('/back-office/ma-situation/mes-papiers', {$c}'mine'], {$mw})",
+            "get('/jnet/moi/mes-papiers', \$moi(\$moiPapers, 'mine'), \$mwMoi)",
         ] as $needle) {
             self::assertStringContainsString($needle, $routes);
         }
@@ -45,16 +45,22 @@ final class MemberIdentityPapersWiringTest extends TestCase
 
     public function testMemberFileTabAndMemberSituationPageAreWired(): void
     {
-        self::assertStringContainsString("'memberPapers' => MemberIdentityPapersController::sectionFor(\$tenantId, \$user)", self::read('app/Controllers/Admin/EffectifsWorkspaceController.php'));
+        $controller = self::read('app/Controllers/Admin/EffectifsWorkspaceController.php');
+        self::assertStringContainsString('$memberPapers = MemberIdentityPapersController::sectionFor($tenantId, $user);', $controller);
+        self::assertStringContainsString("'memberPapers' => \$memberPapers", $controller);
         $member = self::read('views/admin/effectifs_workspace/member.php');
-        self::assertStringContainsString('<a href="#papiers">Identité &amp; papiers</a>', $member);
+        // L'onglet « Identité & papiers » n'existe que si le lecteur a accès aux papiers (MemberFicheTabs).
+        self::assertStringContainsString("'papiers' => ['label' => 'Identité & papiers'", self::read('app/Support/MemberFicheTabs.php'));
+        self::assertStringContainsString("is_array(\$memberPapers ?? null)", $member);
+        self::assertStringContainsString("\$panelOpen('papiers')", $member);
         self::assertStringContainsString("require __DIR__ . '/partials/member_papers.php';", $member);
         $partial = self::read('views/admin/effectifs_workspace/partials/member_papers.php');
         self::assertStringContainsString('id="papiers-kit"', $partial);
         self::assertStringContainsString('SIMULATION', $partial);
         self::assertStringContainsString('name="_csrf_token"', $partial);
-        self::assertStringContainsString("url('back-office/ma-situation/mes-papiers')", self::read('views/partials/ath_sidebar_nav.php'));
-        self::assertStringContainsString("'pays' => ['pays', 'Pays émetteurs']", self::read('views/atak/sse/papers/_subnav.php'));
+        self::assertStringContainsString("url('jnet/moi/mes-papiers')", self::read('views/partials/ath_sidebar_nav.php'));
+        // Les pages du registre sont dans la navigation du bureau (le sous-menu de la section n'en liste plus aucune).
+        self::assertStringContainsString("'label' => 'Pays émetteurs', 'hint' => 'Pays imaginaires (ou réels stylisés) qui émettent les papiers.', 'path' => 'atak/sse/papiers/pays'", self::read('app/Support/SsePortalNav.php'));
         self::assertStringContainsString('enctype="multipart/form-data"', self::read('views/atak/sse/papers/country_form.php'));
     }
 
@@ -90,7 +96,9 @@ final class MemberIdentityPapersWiringTest extends TestCase
     public function testPackKitsAndContractChangeAreDocumented(): void
     {
         $pack = self::read('app/Services/Sse/SseIdentityPackService.php');
-        self::assertStringContainsString("'kits' => \$offset === 0 ? \$this->kits->forPack(\$tenantId, \$mapId, \$opKey) : []", $pack);
+        self::assertStringContainsString("'kits' => \$kits,", $pack);
+        self::assertStringContainsString('$this->kits->forPack($tenantId, $mapId, $opKey)', $pack);
+        self::assertStringContainsString('$this->kits->autoForPack(', $pack);
         self::assertStringContainsString('getPlayerUID', $pack);
         self::assertStringContainsString("'subject_steam_id' =>", self::read('app/Services/Sse/SseIdCheckService.php'));
         self::assertStringContainsString('JOIN users u ON u.id = k.user_id', self::read('app/Repositories/SseIdKitRepository.php'));

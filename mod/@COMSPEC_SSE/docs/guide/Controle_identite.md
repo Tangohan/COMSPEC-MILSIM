@@ -1,4 +1,4 @@
-# Contrôle d'identité (COMSPEC SSE 1.3.1)
+# Vérification d'identité (COMSPEC SSE 1.3.1)
 
 Papiers d'identité **fictifs** (pays imaginaires, mention SIMULATION sur chaque document) et contrôle sur le terrain,
 par le menu ACE et l'app **Contrôle ID** du téléphone ATAK. Fonctionne entièrement hors ligne ; avec COMSPEC Link 2.0.118
@@ -55,7 +55,7 @@ avec une qualité de 0 à 100.
 
 ## Contrôler quelqu'un
 
-Menu ACE sur la personne › **Contrôle d'identité** :
+Menu ACE sur la personne › **Vérification d'identité** :
 1. **Demander les papiers** (2 s). Une IA répond (elle tend ses papiers, refuse, fuit…). Un joueur reçoit la demande
    sur son ATAK et répond par son menu ACE personnel › **Mes papiers** : *Présenter* (on peut contrôler le document
    pendant 2 minutes), *Remettre* (l'objet passe dans votre inventaire) ou *Refuser*.
@@ -94,7 +94,7 @@ Sans accord :
   sur son ATAK. Les documents trouvés s'examinent ou se **saisissent** (2 s, chaîne de possession SSE) ; **Rendre un
   document** (1 s) les restitue.
 
-Véhicule : menu ACE du véhicule arrêté › Contrôle d'identité › **Contrôler les occupants** (chaque IA répond, chaque
+Véhicule : menu ACE du véhicule arrêté › Vérification d'identité › **Contrôler les occupants** (chaque IA répond, chaque
 joueur reçoit la demande) ou **Faire descendre**.
 
 Onglet **HISTORIQUE** de l'app : les 50 derniers contrôles du joueur.
@@ -131,7 +131,7 @@ est rappelé entre crochets.
 
 ## Checkpoints IA (1.2.0)
 
-Module **Eden** « Checkpoint IA (contrôle d'identité) » (COMSPEC SSE · 2. Personnes et liens) ou module **Zeus**
+Module **Eden** « Checkpoint IA (vérification d'identité) » (COMSPEC SSE · 2. Personnes et liens) ou module **Zeus**
 « COMSPEC SSE · Identité › Checkpoint IA » : rayon de la zone, camp du poste, équipement (**visuel seul** N0, **scanner
 MRZ** N1, **lecteur NFC** N2, **liaison base** N3), sévérité (laxiste, normale, stricte), nom. Gardes : unités
 synchronisées (et leur groupe), sinon IA du camp dans la zone.
@@ -192,7 +192,7 @@ biographie, famille, langues, phrases types, sujets sensibles, secrets, brief et
   « Qui peut confirmer ce que vous dites ? ». Réponse au choix (votre vraie légende et deux leurres) dans l'app Ma
   couverture ou par le menu ACE personnel › **Mes papiers › Répondre**. Délai : réglage (20 s, 10 s de plus par
   question). Une mauvaise réponse ou un silence éveille les soupçons. Tout joueur a une légende tirée de ses papiers.
-- **Interroger une IA** : menu ACE sur la personne › Contrôle d'identité › **Poser une question**. Un civil répond
+- **Interroger une IA** : menu ACE sur la personne › Vérification d'identité › **Poser une question**. Un civil répond
   juste ; un porteur de couverture selon sa préparation ; un porteur de faux papiers se trompe plus souvent (comparez
   avec ses papiers). Les réponses s'affichent dans l'app Contrôle ID et partent dans la FRM.
 
@@ -238,7 +238,7 @@ camps choisis sur Athena) et les **briefs de couverture** des joueurs (app Ma co
 Catégorie « COMSPEC SSE · Identité » :
 - **Donner des papiers** : type, pays, nature, procédé et qualité du faux, nom imprimé, ou numéro d'un document Athena.
 - **Signaler volé / révoquer** : visible au contrôle N3.
-- **Voir les vrais papiers** : vraie identité, nature, qualité, défauts (Zeus seulement).
+- **Voir les vrais papiers** : fenêtre Papiers de l'IA (Zeus seulement) : le document tel que le voit un joueur et, à côté, vraie identité, nature, qualité expliquée, défauts, ce que trouvera chaque contrôle.
 - **Checkpoint IA** / **Retirer un checkpoint IA**.
 - **Déclencher un contrôle** sur une personne : par le checkpoint qui la couvre, sinon par l'IA armée la plus proche
   (80 m, poste provisoire, équipement et sévérité au choix).
@@ -249,7 +249,7 @@ Catégorie « COMSPEC SSE · Identité » :
 
 ## Réglages (CBA › COMSPEC SSE › Identité)
 
-Contrôle d'identité · Difficulté (arcade / standard / réaliste) · **Univers réaliste-simulation (pays réels stylisés)**
+Vérification d'identité · Difficulté (arcade / standard / réaliste) · **Univers réaliste-simulation (pays réels stylisés)**
 (non) · Pays des papiers · Papiers des IA · Civils qui
 présentent leurs papiers (90 %) · Insurgés porteurs de faux papiers (60 %) · Durée d'une présentation (120 s) ·
 Transmission automatique à Athena (non) · Documents et avis d'Athena · Opération Athena · **IA réalistes au contrôle**
@@ -282,6 +282,43 @@ Joueur formé au contrôle (meilleur examen visuel) : `_unit setVariable ["COMSP
   `alias`, `last`, `first`, `docs`, `level`, `cover`) ; `["bolo", [réglages, objNull, unité | objNull]]` : BOLO.
 - Évènements CBA serveur : `comspec_sse_idAnswered` [joueur, demandeur, juste, clé, contexte, évasif],
   `comspec_sse_idCoverBurnt` [unité, motif] ; client : `comspec_sse_idBoloNew` [texte].
+
+### Papiers reliés à Athena (API pour les mods et les scripts)
+
+Chaque membre reçoit **sa** carte : celle de son identité Athena principale, ou de sa couverture si une fiche de
+couverture la lui attribue (kit composé sur Athena, sinon kit automatique). Un autre joueur peut la ramasser sur le corps
+ou au sol : au contrôle, c'est l'identité Athena liée à la carte qui s'affiche (photo : le visage du propriétaire), jamais
+celle du porteur. Les papiers volés, perdus ou révoqués sur Athena sont signalés au contrôle (base locale, N3).
+
+- `[classe | docId] call comspec_sse_fnc_idPaperOf` (serveur) -> HashMap : imprimé (`last`, `first`, `dob`, `pob`,
+  `number`…), `athenaDocId`, `athenaIdentityId`, `athenaRef` (« IDT-000001 »), `ownerUid`, `ownerName`, `holder`,
+  `holderUid`, `foreign` (porté par un autre que le propriétaire), `report`, `validity`, `kind` (vérité, serveur seulement),
+  `custody` (chaîne de possession).
+- `[classe | docId] call comspec_sse_fnc_idPaperOwner` (serveur) -> `[ownerUid, ownerName, holder, holderUid, foreign]`.
+- `[classe | docId, HashMap] call comspec_sse_fnc_idPaperLink` (serveur) : relie un papier à une identité Athena et à un
+  membre (`athenaDocId` : reprend l'imprimé du papier Athena de même type ; `athenaIdentity` ; `owner` (unité) ou
+  `ownerUid` / `ownerName`).
+- `[unité, id Athena | numéro] call comspec_sse_fnc_idPaperGive` (serveur) : remet à une personne son papier Athena.
+- Évènements CBA globaux : `comspec_sse_identity_paperPicked` / `comspec_sse_identity_paperDropped` [unité, classe,
+  conteneur], `comspec_sse_identity_paperLinked` [classe, docId].
+
+**Méthode et limites.** Arma n'a pas de variable par objet d'inventaire (un objet d'un sac n'est qu'un nom de classe).
+Chaque exemplaire est donc une **classe libre** (`COMSPEC_ID_Card_001`…, `CfgWeapons_instances.hpp` : 512 cartes,
+256 passeports, permis et cartes militaires) reliée au document par le registre du serveur ; la classe suit l'objet
+partout (inventaire, corps, sol, caisse) sans rien poser sur l'objet. Limites : stock fini (au-delà, le papier reste
+virtuel, journalisé) ; une classe du catalogue prise à l'Arsenal est vierge (aucun lien) ; le porteur est connu par les
+évènements Take / Put du joueur et par les gestes du contrôle (saisie, remise) : un transfert fait par un autre script
+(addItem / removeItem directs) n'est pas vu tant qu'il n'appelle pas `["take", [unité, classe, conteneur]] call
+comspec_sse_fnc_idPaperTrack` ; le registre vit le temps de la mission (rien n'est gardé d'une partie à l'autre, le kit
+Athena est remis à chaque arrivée).
+
+### Identité Athena ↔ jeu
+
+Sans papier Athena remis, l'app « Ma couverture » montre une identité tirée par le mod (clé biométrique) : elle dit
+pourquoi (paquet non chargé, aucun papier pour ce compte Steam, papiers du kit absents, papier signalé). Si la
+transmission automatique est permise (réglage, celui de la communauté l'emporte), l'identité utilisée en jeu remonte à
+Athena ; la fiche membre la compare champ par champ et ne l'écrit qu'au choix du responsable (valeur écartée historisée,
+restaurable).
 
 ## Vérifier la MRZ
 

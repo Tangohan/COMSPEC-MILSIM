@@ -58,7 +58,7 @@ if (isset($boTopAlerts) && is_array($boTopAlerts)) {
             'bg' => '#fff6e8',
             'bd' => '#f2ddb4',
             'title' => $boEvtN . ' réponse' . ($boEvtN > 1 ? 's' : '') . ' de participation en attente',
-            'href' => url('back-office/ma-situation/evenements'),
+            'href' => url('jnet/moi/evenements'),
         ];
     }
     if ($boQualN > 0) {
@@ -70,7 +70,7 @@ if (isset($boTopAlerts) && is_array($boTopAlerts)) {
             'bg' => '#eaf2fb',
             'bd' => '#c9dcf0',
             'title' => 'Qualification à renouveler bientôt',
-            'href' => url('back-office/ma-situation/qualifications'),
+            'href' => url('jnet/moi/qualifications'),
         ];
     }
     if (!empty($boBadges['show_staff_recruitment']) && $boRecN > 0) {
@@ -123,11 +123,14 @@ if (isset($boTopAlerts) && is_array($boTopAlerts)) {
             </button>
         <?php endif; ?>
         <div class="ath-topbar__spacer" aria-hidden="true"></div>
+        <?php /* Recherche : seulement dans le back-office (le shell plateforme ne charge ni la fenêtre ni le script). */ ?>
+        <?php if (!empty($isBackOfficeShell)): ?>
         <label class="ath-topbar__search" for="ath-top-search">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8c979b" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></svg>
             <input id="ath-top-search" type="search" placeholder="<?= $h(function_exists('i18n_phrase') ? i18n_phrase('nav', 'Pages, membres, documents…') : 'Pages, membres, documents…') ?>" autocomplete="off" spellcheck="false" aria-label="<?= $h(function_exists('i18n_phrase') ? i18n_phrase('nav', 'Rechercher dans le back-office') : 'Rechercher dans le back-office') ?>" readonly>
-            <span class="ath-topbar__search-kbd" aria-hidden="true">⌘K</span>
+            <span class="ath-topbar__search-kbd" data-ath-search-kbd aria-hidden="true">Ctrl K</span>
         </label>
+        <?php endif; ?>
         <?php if ($topAlerts !== []): ?>
         <div class="ath-topbar__alerts" role="list">
             <?php foreach ($topAlerts as $alert): ?>
@@ -168,9 +171,9 @@ if (isset($boTopAlerts) && is_array($boTopAlerts)) {
             <svg class="ath-theme-toggle__sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
             <svg class="ath-theme-toggle__moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path></svg>
         </button>
-        <a href="<?= $h(url('dashboard')) ?>" class="ath-topbar__portal" title="<?= $h(function_exists('i18n_phrase') ? i18n_phrase('nav', 'Retour au tableau de bord') : 'Retour au tableau de bord') ?>">
+        <a href="<?= $h(url('dashboard')) ?>" class="ath-topbar__portal" title="<?= $h(function_exists('i18n_phrase') ? i18n_phrase('nav', 'Retour au portail') : 'Retour au portail') ?>">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18"></path></svg>
-            <span><?= $h(function_exists('i18n_phrase') ? i18n_phrase('nav', 'Tableau de bord') : 'Tableau de bord') ?></span>
+            <span><?= $h(function_exists('i18n_phrase') ? i18n_phrase('nav', 'Portail') : 'Portail') ?></span>
         </a>
         <?php if ($pageAction !== ''): ?>
         <div class="ath-topbar__divider" aria-hidden="true"></div>

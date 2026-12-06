@@ -4,7 +4,7 @@
       Entités         personnes, objets et modules SSE posés, avec leurs attributs et synchronisations
       Liaisons        liens entre entités et organisations (modules, attributs, biométrie, contenu des objets), réseaux
       Organigramme    organisations de la carte et de la campagne du site, membres par rôle, cellules, objets rattachés
-      Items et membres objets reliés à chaque personne, objets sans lien, registre des scellés de la campagne
+      Items et membres objets reliés à chaque personne, objets sans lien, registre des pièces de la campagne
       Campagne        modules de mission de la carte, configuration complète de la campagne lue sur le site
       Site Athena     campagnes de la communauté, choix de la campagne lue, avis de recherche croisés avec la carte
     Même technique que comspec_sse_fnc_openGuide : fenêtre posée sur l'écran d'Eden, créée une fois le menu refermé.
@@ -15,7 +15,12 @@
 params [["_tab", "overview", [""]]];
 if (!hasInterface) exitWith {};
 disableSerialization;
-if (!is3DEN) exitWith { hintSilent (("Tableau de bord SSE : disponible dans l'éditeur Eden (menu COMSPEC SSE).") call comspec_sse_fnc_tr); };
+// Hors Eden : notification du téléphone + RPT, jamais une alerte d'Arma.
+if (!is3DEN) exitWith {
+    private _m = "Tableau de bord SSE : disponible dans l'éditeur Eden (menu COMSPEC SSE).";
+    [_m, "INFO", "COMSPEC SSE", "SSE"] call comspec_sse_fnc_notify;
+    [_m, "WARN"] call comspec_sse_fnc_log;
+};
 // Action d'un menu d'Eden : la liste déroulante est encore ouverte, la fenêtre est créée juste après.
 if (!canSuspend) exitWith { [_tab] spawn { uiSleep 0.05; _this call comspec_sse_fnc_openDashboard; }; };
 private _parent = findDisplay 313;

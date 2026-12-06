@@ -614,6 +614,97 @@ class UserRepository
             . " NOT LIKE 'system.%@internal.local' COLLATE " . $c;
     }
 
+    /** Filtres de la liste des comptes d’une communauté (annuaire plateforme) : liste blanche. */
+    public const PLATFORM_ACCOUNT_FILTERS = ['all', 'active', 'pending', 'inactive', 'recent', 'dormant', 'never'];
+
+    /**
+     * Définition unique d’un « compte » d’une communauté pour l’annuaire plateforme (compteur ET liste) :
+     * compte rattaché au tenant, hors comptes techniques internes. Fragment littéral (aucun paramètre),
+     * le filtre est pris dans une liste blanche (inconnu = tous).
+     */
+    public static function sqlPlatformAccountFilter(string $alias, string $filter = 'all'): string
+    {
+        $a = preg_match('/^[a-z][a-z0-9_]*$/i', $alias) === 1 ? $alias : 'u';
+        $sql = self::sqlLiteralExcludeTechnicalInternalEmails($a);
+
+        return match ($filter) {
+            'active' => $sql . " AND {$a}.status = 'active'",
+            'pending' => $sql . " AND {$a}.status = 'pending_verification'",
+            'inactive' => $sql . " AND {$a}.status = 'inactive'",
+            'recent' => $sql . " AND {$a}.last_login_at >= (NOW() - INTERVAL 30 DAY)",
+            'dormant' => $sql . " AND {$a}.last_login_at < (NOW() - INTERVAL 30 DAY)",
+            'never' => $sql . " AND {$a}.last_login_at IS NULL",
+            default => $sql,
+        };
+    }
+
+    public static function normalizePlatformAccountFilter(mixed $raw): string
+    {
+        $v = is_string($raw) ? $raw : '';
+
+        return in_array($v, self::PLATFORM_ACCOUNT_FILTERS, true) ? $v : 'all';
+    }
+
+    /**
+     * @return array{0: string, 1: list<mixed>}
+     */
+    private function platformAccountsWhere(int $tenantId, string $filter, ?string $search): array
+    {
+        $where = 'u.tenant_id = ? AND ' . self::sqlPlatformAccountFilter('u', $filter);
+        $params = [$tenantId];
+        $search = $search !== null ? trim($search) : '';
+        if ($search !== '') {
+            $like = '%' . strtr(mb_substr($search, 0, 100), ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+            $bits = ["u.display_name LIKE ? ESCAPE '!'", "u.callsign LIKE ? ESCAPE '!'", "u.email LIKE ? ESCAPE '!'"];
+            $params = array_merge($params, [$like, $like, $like]);
+            if ($this->hasTenantMemberNumberColumn()) {
+                $bits[] = "u.tenant_member_number LIKE ? ESCAPE '!'";
+                $params[] = $like;
+            }
+            $where .= ' AND (' . implode(' OR ', $bits) . ')';
+        }
+
+        return [$where, $params];
+    }
+
+    public function countPlatformAccounts(int $tenantId, string $filter = 'all', ?string $search = null): int
+    {
+        [$where, $params] = $this->platformAccountsWhere($tenantId, self::normalizePlatformAccountFilter($filter), $search);
+        $stmt = $this->pdo()->prepare('SELECT COUNT(*) FROM users u WHERE ' . $where);
+        $stmt->execute($params);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function listPlatformAccounts(int $tenantId, string $filter, ?string $search, string $sort, string $dir, int $limit, int $offset): array
+    {
+        [$where, $params] = $this->platformAccountsWhere($tenantId, self::normalizePlatformAccountFilter($filter), $search);
+        $cols = [
+            'name' => 'u.display_name',
+            'role' => 'r.name',
+            'status' => 'u.status',
+            'login' => 'u.last_login_at',
+            'created' => 'u.created_at',
+        ];
+        $orderCol = $cols[$sort] ?? $cols['name'];
+        $orderDir = strtolower($dir) === 'desc' ? 'DESC' : 'ASC';
+        $member = $this->hasTenantMemberNumberColumn() ? 'u.tenant_member_number' : 'NULL';
+        $sql = "SELECT u.id, u.display_name, u.callsign, u.email, u.status, u.last_login_at, u.created_at,
+                       {$member} AS member_number, r.name AS role_name
+                FROM users u
+                LEFT JOIN roles r ON r.id = u.role_id AND r.tenant_id = u.tenant_id
+                WHERE {$where}
+                ORDER BY {$orderCol} {$orderDir}, u.id ASC
+                LIMIT " . max(1, min(1000, $limit)) . ' OFFSET ' . max(0, $offset);
+        $stmt = $this->pdo()->prepare($sql);
+        $stmt->execute($params);
+
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
     /**
      * Prédicat SQL + paramètres : comptes de service (si colonne) + courriels réservés du domaine interne.
      *
@@ -1048,14 +1139,30 @@ class UserRepository
             }
         }
         if ($this->hasTenantUserRolesTable()) {
-            $this->pdo()->prepare(
-                'DELETE FROM tenant_user_roles WHERE user_id = ? AND tenant_id = ? AND org_unit_id IS NULL'
-            )->execute([$userId, $tenantId]);
+            // Ne retirer que les rôles quittés : une attribution conservée garde sa date, son échéance
+            // et ses notes du registre des droits (metadata).
+            if ($valid === []) {
+                $this->pdo()->prepare(
+                    'DELETE FROM tenant_user_roles WHERE user_id = ? AND tenant_id = ? AND org_unit_id IS NULL'
+                )->execute([$userId, $tenantId]);
+            } else {
+                $keepPh = implode(',', array_fill(0, count($valid), '?'));
+                $this->pdo()->prepare(
+                    "DELETE FROM tenant_user_roles WHERE user_id = ? AND tenant_id = ? AND org_unit_id IS NULL AND role_id NOT IN ({$keepPh})"
+                )->execute(array_merge([$userId, $tenantId], $valid));
+            }
             if ($valid !== []) {
                 $insTur = $this->pdo()->prepare(
                     'INSERT INTO tenant_user_roles (tenant_id, user_id, role_id, org_unit_id, co_unit_id, created_at) VALUES (?, ?, ?, NULL, 0, NOW())'
                 );
+                $heldTur = $this->pdo()->prepare(
+                    'SELECT 1 FROM tenant_user_roles WHERE tenant_id = ? AND user_id = ? AND role_id = ? AND org_unit_id IS NULL LIMIT 1'
+                );
                 foreach ($valid as $rid) {
+                    $heldTur->execute([$tenantId, $userId, $rid]);
+                    if ($heldTur->fetchColumn()) {
+                        continue;
+                    }
                     try {
                         $insTur->execute([$tenantId, $userId, $rid]);
                     } catch (\PDOException) {
@@ -1378,16 +1485,20 @@ class UserRepository
      *
      * @return list<int>
      */
-    public function listIdsByEmailNormalized(string $email): array
+    public function listIdsByEmailNormalized(string $email, bool $verifiedOnly = false): array
     {
         $email = strtolower(trim($email));
         if ($email === '') {
+            return [];
+        }
+        if ($verifiedOnly && !$this->hasEmailVerifiedColumn()) {
             return [];
         }
         $freed = $this->sqlEmailStillClaimedPredicate('users');
         $emailEq = SqlText::normalizedEquals($this->pdo(), 'email');
         $stmt = $this->pdo()->prepare(
             'SELECT id FROM users WHERE ' . $emailEq . ' AND ' . $freed['sql']
+                . ($verifiedOnly ? ' AND email_verified_at IS NOT NULL' : '')
         );
         $stmt->execute(array_merge([$email], $freed['params']));
         $out = [];
@@ -2391,8 +2502,16 @@ class UserRepository
 
     public function updateLastLogin(int $userId): void
     {
-        $stmt = $this->pdo()->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?');
-        $stmt->execute([$userId]);
+        // La connexion compte aussi comme une activité (users.last_active_at, absente avant l'étape user_last_active).
+        try {
+            $stmt = $this->pdo()->prepare('UPDATE users SET last_login_at = NOW(), last_active_at = NOW() WHERE id = ?');
+            $stmt->execute([$userId]);
+        } catch (\PDOException) {
+            $stmt = $this->pdo()->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?');
+            $stmt->execute([$userId]);
+        }
+        // Évite une seconde écriture de last_active_at dans l'heure qui suit, dans cette session.
+        \App\Core\Session::set(\App\Support\UserActivity::SESSION_KEY, time());
     }
 
     public function allForTenant(int $tenantId): array
@@ -2408,6 +2527,28 @@ class UserRepository
         $stmt->execute($pack['params']);
 
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** @return list<string> Adresses de personnes rattachées à la communauté, hors fiches supprimées ou techniques. */
+    public function listBanTargetEmailsForTenant(int $tenantId): array
+    {
+        if ($tenantId < 1) {
+            return [];
+        }
+        $human = $this->technicalAccountExclusionPredicate('u');
+        $claimed = $this->sqlEmailStillClaimedPredicate('u');
+        $stmt = $this->pdo()->prepare(
+            "SELECT DISTINCT LOWER(TRIM(u.email)) AS email FROM users u
+             WHERE " . $this->sqlMemberOfTenantPredicate('u', $tenantId) . " AND {$human['sql']} AND {$claimed['sql']}
+               AND (u.status IS NULL OR u.status NOT IN ('merged', 'deleted'))
+             ORDER BY email"
+        );
+        $stmt->execute([...$human['params'], ...$claimed['params']]);
+
+        return array_values(array_filter($stmt->fetchAll(PDO::FETCH_COLUMN), static fn (string $email): bool =>
+            (bool) filter_var($email, FILTER_VALIDATE_EMAIL) && !str_ends_with($email, '@internal.local')
+                && !str_ends_with($email, '@merged.invalid')
+        ));
     }
 
     /**
@@ -2450,7 +2591,36 @@ class UserRepository
         $stmt = $this->pdo()->prepare($sql);
         $stmt->execute($params);
 
-        return $this->withTenantMemberNumbers($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [], $tenantId);
+        $rows = $this->withCommunityIdentity($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [], $tenantId);
+
+        return $this->withTenantMemberNumbers($rows, $tenantId);
+    }
+
+    /**
+     * Indicatif et nom affichés de CETTE communauté (user_community_profiles), comme la fiche (findById, puis
+     * overlayCommunityProfile) : sans cela, la liste montrait users.callsign (valeur du compte d'origine)
+     * quand la fiche montrait l'indicatif de la communauté.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private function withCommunityIdentity(array $rows, int $tenantId): array
+    {
+        if ($rows === [] || !$this->hasCommunityMembershipTable() || !$this->tableExists('user_community_profiles')) {
+            return $rows;
+        }
+        $ids = array_values(array_unique(array_map(static fn (array $r): int => (int) ($r['id'] ?? 0), $rows)));
+        $st = $this->pdo()->prepare(
+            'SELECT user_id, display_name, callsign FROM user_community_profiles
+             WHERE tenant_id = ? AND user_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'
+        );
+        $st->execute(array_merge([$tenantId], $ids));
+        $byUser = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $p) {
+            $byUser[(int) $p['user_id']] = $p;
+        }
+
+        return UserIdentityMergeRules::overlayCommunityIdentity($rows, $byUser);
     }
 
     /**
@@ -2558,6 +2728,16 @@ class UserRepository
         return (int) $stmt->fetchColumn();
     }
 
+    /** Fiches créées depuis une date (arrivées récentes), hors comptes de service. */
+    public function countJoinedSince(int $tenantId, string $since): int
+    {
+        [$whereSql, $params] = $this->buildUserListWhere($tenantId, null, null, null, true);
+        $stmt = $this->pdo()->prepare('SELECT COUNT(*) FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE ' . $whereSql . ' AND u.created_at >= ?');
+        $stmt->execute([...$params, $since]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
     /**
      * @return array{0: string, 1: array<int, mixed>}
      */
@@ -2577,6 +2757,12 @@ class UserRepository
             }
             if ($this->hasTenantMemberNumberColumn()) {
                 $searchBits .= " OR (u.tenant_member_number IS NOT NULL AND TRIM(u.tenant_member_number) <> '' AND u.tenant_member_number LIKE ?)";
+                $params[] = $term;
+            }
+            if ($this->hasCommunityMembershipTable() && $this->tableExists('user_community_profiles')) {
+                // L'indicatif affiché est celui de la communauté : la recherche doit le trouver.
+                $searchBits .= ' OR EXISTS (SELECT 1 FROM user_community_profiles cps WHERE cps.user_id = u.id AND cps.tenant_id = ' . (int) $tenantId . ' AND (cps.callsign LIKE ? OR cps.display_name LIKE ?))';
+                $params[] = $term;
                 $params[] = $term;
             }
             $parts[] = '(' . $searchBits . ')';
@@ -2641,14 +2827,9 @@ class UserRepository
         [$whereSql, $params] = $this->buildUserListWhere($tenantId, $search, $status, $roleId, $excludeServiceAccounts, $onlyWithoutUnit, $onlyWithoutRole);
         $extra = '';
         if ($this->hasUserRolesTable()) {
-            $dutySlugs = SqlText::inLiterals($this->pdo(), 'r3.slug', [
-                \App\Services\Personnel\PersonnelDutyPositionService::SLUG_TRAINING,
-                \App\Services\Personnel\PersonnelDutyPositionService::SLUG_ACTIVE,
-            ]);
-            $functionSlugs = SqlText::inLiterals($this->pdo(), 'r2.slug', [
-                \App\Services\Personnel\PersonnelDutyPositionService::SLUG_TRAINING,
-                \App\Services\Personnel\PersonnelDutyPositionService::SLUG_ACTIVE,
-            ]);
+            // Les quatre positions administratives (formation, actif, non actif, renforcement).
+            $dutySlugs = SqlText::inLiterals($this->pdo(), 'r3.slug', \App\Services\Personnel\PersonnelDutyPositionService::allSlugs());
+            $functionSlugs = SqlText::inLiterals($this->pdo(), 'r2.slug', \App\Services\Personnel\PersonnelDutyPositionService::allSlugs());
             $activeFirst = SqlText::equalsLiteral(
                 $this->pdo(),
                 'r3.slug',
@@ -2796,7 +2977,7 @@ class UserRepository
 
                 return is_array($grade) ? \App\Support\GradeSelectOptions::label($grade) : null;
             };
-            $actor = (int) (\App\Core\Session::get('user_id') ?? 0);
+            $actor = MemberGradeChangeRepository::currentActor() ?? (int) (\App\Core\Session::get('user_id') ?? 0);
             $history->record(
                 $tenantId,
                 $userId,
@@ -3391,6 +3572,19 @@ class UserRepository
         $parts[] = SqlText::normalizedNotLikeLiteral($pdo, 'u.email', '%@deleted.invalid');
         $parts[] = SqlText::normalizedNotLikeLiteral($pdo, 'u.email', '%@merged.invalid');
 
+        $hasLoginAccount = SqlText::normalizedNotLikeLiteral($pdo, 'u.email', '%@' . \App\Support\RosterOnlyMember::EMAIL_DOMAIN);
+        $parts[] = $status === 'fiches' ? 'NOT (' . $hasLoginAccount . ')' : $hasLoginAccount;
+
+        $selectedEmails = $options['emails'] ?? null;
+        if ($selectedEmails !== null) {
+            $emails = $selectedEmails;
+            if ($emails === []) {
+                return ['groups' => [], 'total' => 0];
+            }
+            $parts[] = SqlText::normalizedInPlaceholders($pdo, 'u.email', count($emails));
+            array_push($params, ...$emails);
+        }
+
         $search = $search !== null ? trim($search) : '';
         if ($search !== '') {
             $term = '%' . (function_exists('mb_substr') ? mb_substr($search, 0, 120) : substr($search, 0, 120)) . '%';
@@ -3417,7 +3611,12 @@ class UserRepository
             if ($hasDeletedAt) {
                 $parts[] = 'u.deleted_at IS NULL';
             }
-            if ($status !== null && $status !== '' && in_array($status, ['active', 'inactive', 'pending_verification'], true)) {
+            if ($status === 'pending_verification') {
+                $parts[] = SqlText::equalsLiteral($pdo, 'u.status', 'pending_verification');
+                if ($this->hasEmailVerifiedColumn()) {
+                    $parts[] = 'u.email_verified_at IS NULL';
+                }
+            } elseif (in_array($status, ['active', 'inactive'], true)) {
                 if ($hasMemberships) {
                     $parts[] = '((' . SqlText::equals($pdo, 'u.status') . ') OR EXISTS (
                         SELECT 1 FROM user_community_memberships m
@@ -3435,7 +3634,7 @@ class UserRepository
         }
         if ($tenantId !== null && $tenantId > 0) {
             $parts[] = $this->sqlMemberOfTenantPredicate('u', $tenantId);
-        } elseif (!$hasMemberships) {
+        } elseif (!$hasMemberships && $selectedEmails === null) {
             $parts[] = $this->sqlLegacyPlatformDirectorySiblingFilter('u', $hasDeletedAt);
         }
         if ($status === 'no_org') {
@@ -3456,15 +3655,19 @@ class UserRepository
         // Catégorie « Inactifs » : ni connexion au site ni session de jeu depuis le seuil (le filtre « inactif »,
         // 90 jours par défaut). Elle remplace le filtre « inactif » qui, seul, ne regarde que le site.
         $inactiveTab = $status === 'inactifs';
+        $inactiveSelection = $inactiveTab && $selectedEmails !== null;
         if ($inactiveTab) {
             $inactivityFilter = null;
         }
         $hasGame = $this->tableExists('game_sessions');
         $hasLastLogin = $this->hasLastLoginColumn();
-        $gameJoinSql = 'LEFT JOIN (SELECT user_id, MAX(COALESCE(last_seen_at, created_at)) AS g FROM game_sessions GROUP BY user_id) __gs ON __gs.user_id = u.id';
+        $gameScope = $selectedEmails === null ? '' : ' WHERE user_id IN (SELECT id FROM users WHERE '
+            . SqlText::normalizedInPlaceholders($pdo, 'email', count($selectedEmails)) . ')';
+        $gameJoinSql = 'LEFT JOIN (SELECT user_id, MAX(COALESCE(last_seen_at, created_at)) AS g FROM game_sessions'
+            . $gameScope . ' GROUP BY user_id) __gs ON __gs.user_id = u.id';
 
         /** HAVING et paramètres, avec ou sans la date de connexion en jeu. */
-        $buildHaving = function (bool $withGame) use ($inactivityFilter, $createdDays, $inactiveTab, $inactivity, $hasLastLogin): array {
+        $buildHaving = function (bool $withGame) use ($inactivityFilter, $createdDays, $inactiveTab, $inactiveSelection, $inactivity, $hasLastLogin): array {
             $parts = $inactivityFilter !== null ? [$inactivityFilter['sql']] : [];
             $vals = $inactivityFilter['params'] ?? [];
             if ($createdDays !== '') {
@@ -3482,6 +3685,10 @@ class UserRepository
                 } else {
                     $days = in_array($inactivity, ['30', '90', '180'], true) ? (int) $inactivity : self::PLATFORM_INACTIVE_DEFAULT_DAYS;
                     $cut = gmdate('Y-m-d H:i:s', time() - $days * 86400);
+                    if ($inactiveSelection) {
+                        $parts[] = 'MIN(u.created_at) <= ?';
+                        $vals[] = $cut;
+                    }
                     $parts[] = '(' . $site . ' IS NULL OR ' . $site . ' < ?)';
                     $vals[] = $cut;
                     if ($withGame) {
@@ -3502,11 +3709,10 @@ class UserRepository
          */
         $run = function (bool $degraded, string $limit) use (
             $where, $fromUsers, $params, $buildHaving, $inactivityFilter, $inactiveTab, $hasGame, $gameJoinSql,
-            $sortKey, $sortDir, $hasMemberships, $hasDeletedAt
+            $sortKey, $sortDir, $hasMemberships, $hasDeletedAt, $selectedEmails
         ): array {
             $withGame = !$degraded && $hasGame;
             [$having, $havingParams] = $buildHaving($withGame);
-            $bound = array_merge($params, $havingParams);
             $sortSelect = $inactivityFilter !== null ? 'MAX(u.last_login_at) AS sort_at' : 'MAX(u.updated_at) AS sort_at';
             $sortOrder = $inactivityFilter !== null ? 'sort_at ASC, email_key ASC' : 'sort_at DESC';
             $joins = [];
@@ -3527,6 +3733,7 @@ class UserRepository
             if ($needGame) {
                 array_unshift($joins, $gameJoinSql);
             }
+            $bound = [...($needGame ? ($selectedEmails ?? []) : []), ...$params, ...$havingParams];
             $joinSql = implode("\n", $joins);
 
             $countStmt = $this->pdo()->prepare(
@@ -3561,10 +3768,13 @@ class UserRepository
 
             return [$total, $keys];
         };
-        $safe = function (string $limit) use ($run): array {
+        $safe = function (string $limit) use ($run, $inactiveSelection): array {
             try {
                 return $run(false, $limit);
             } catch (\Throwable $e) {
+                if ($inactiveSelection) {
+                    throw $e;
+                }
                 error_log('[annuaire comptes] requête complète refusée, repli sur le tri par défaut : ' . $e->getMessage());
 
                 return $run(true, $limit);
@@ -3596,6 +3806,19 @@ class UserRepository
             'groups' => $this->groupPlatformDirectoryRows($rows, $emailKeys),
             'total' => $total,
         ];
+    }
+
+    /**
+     * @param list<string> $emails
+     * @return list<string>
+     */
+    public function inactiveEmailsForPlatformSelection(array $emails, string $inactivity): array
+    {
+        $result = $this->listGroupedAccountsForPlatformDirectory(
+            null, 'inactifs', null, 1, count($emails), $inactivity, ['emails' => $emails]
+        );
+
+        return array_column($result['groups'], 'email_key');
     }
 
     /**
@@ -3676,6 +3899,60 @@ class UserRepository
         }
 
         return $out;
+    }
+
+    public const SHARED_LOGIN_IP_DAYS = 180;
+    public const SHARED_LOGIN_IP_PAGE_SIZE = 50;
+
+    /**
+     * Résume les adresses partagées ou liste les personnes encore présentes pour une adresse.
+     * @return list<array<string, mixed>>
+     */
+    public function sharedLoginIpRows(?string $ip, int $page): array
+    {
+        $pdo = $this->pdo();
+        $mysql = SqlText::isMysqlFamily($pdo);
+        $address = $mysql ? 'INET6_NTOA(INET6_ATON(la.ip))' : 'LOWER(la.ip)';
+        $accounts = $this->technicalAccountExclusionPredicate('u');
+        $deleted = $this->hasDeletedAtColumn() ? 'AND u.deleted_at IS NULL' : '';
+        $emailKey = 'LOWER(TRIM(u.email))' . ($mysql ? ' COLLATE utf8mb4_bin' : '');
+        $loginEmail = 'la.email' . ($mysql ? ' COLLATE utf8mb4_bin' : '');
+        $accountQuery = "SELECT {$emailKey} AS email,
+                                MIN(u.created_at) AS created_at,
+                                MAX(COALESCE(NULLIF(u.callsign, ''), NULLIF(u.display_name, ''), u.email)) AS label
+                         FROM users u
+                         WHERE {$accounts['sql']} {$deleted}
+                           AND u.status <> 'merged'
+                           AND {$emailKey} NOT LIKE '%@deleted.invalid' AND {$emailKey} NOT LIKE '%@merged.invalid'
+                         GROUP BY {$emailKey}";
+        $where = "la.success = 1 AND la.created_at >= ? AND {$address} IS NOT NULL
+                  AND la.email <> '' AND {$address} NOT IN ('', '::', '::1', '0.0.0.0')
+                  AND {$address} NOT LIKE '127.%'";
+        $params = [...$accounts['params'], gmdate('Y-m-d H:i:s', time() - self::SHARED_LOGIN_IP_DAYS * 86400)];
+        if ($ip === null) {
+            $select = "{$address} AS ip, COUNT(DISTINCT people.email) AS people_count, MAX(la.created_at) AS last_seen";
+            $grouping = "GROUP BY {$address}
+                         HAVING COUNT(DISTINCT people.email) >= 2
+                         ORDER BY last_seen DESC, ip";
+        } else {
+            $select = 'people.email, MAX(people.label) AS label, COUNT(*) AS logins, MAX(la.created_at) AS last_seen';
+            $where .= " AND {$address} = ?";
+            $params[] = $mysql ? inet_ntop(inet_pton($ip)) : strtolower($ip);
+            $grouping = 'GROUP BY people.email ORDER BY last_seen DESC, people.email';
+        }
+        $limit = self::SHARED_LOGIN_IP_PAGE_SIZE + 1;
+        $offset = (max(1, min($page, 200)) - 1) * self::SHARED_LOGIN_IP_PAGE_SIZE;
+        $stmt = $pdo->prepare(
+            "SELECT {$select}
+             FROM login_attempts la
+             INNER JOIN ({$accountQuery}) people ON people.email = {$loginEmail} AND la.created_at >= people.created_at
+             WHERE {$where}
+             {$grouping}
+             LIMIT {$limit} OFFSET {$offset}"
+        );
+        $stmt->execute($params);
+
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
 
     /**
@@ -3822,6 +4099,7 @@ class UserRepository
         $pdo = $this->pdo();
         $hasDeletedAt = $this->hasDeletedAtColumn();
         $deletedSelect = $hasDeletedAt ? 'u.deleted_at' : 'NULL AS deleted_at';
+        $verificationSelect = $this->hasEmailVerifiedColumn() ? 'u.email_verified_at' : 'NULL AS email_verified_at';
         $lastLoginSelect = $this->hasLastLoginColumn() ? 'u.last_login_at' : 'NULL AS last_login_at';
         $emailIn = SqlText::normalizedInPlaceholders($pdo, 'u.email', count($emailKeys));
         $params = array_merge($emailKeys, $pack['params']);
@@ -3830,7 +4108,7 @@ class UserRepository
                        COALESCE(p.display_name, u.display_name) AS display_name,
                        COALESCE(p.callsign, u.callsign) AS callsign,
                        COALESCE(p.status, u.status) AS status,
-                       u.created_at, u.updated_at, u.steam_id, {$lastLoginSelect}, {$deletedSelect},
+                       u.created_at, u.updated_at, u.steam_id, u.status AS account_status, {$verificationSelect}, {$lastLoginSelect}, {$deletedSelect},
                        t.name AS tenant_name, t.slug AS tenant_slug,
                        r.name AS role_name,
                        m.status AS membership_status, m.left_at AS membership_left_at
@@ -3858,7 +4136,7 @@ class UserRepository
         $fallbackIn = SqlText::normalizedInPlaceholders($pdo, 'u.email', count($missing));
         $fallbackParams = array_merge($missing, $pack['params']);
         $fallbackSql = "SELECT u.id, u.tenant_id, u.email, u.display_name, u.callsign, u.status,
-                               u.created_at, u.updated_at, u.steam_id, {$lastLoginSelect}, {$deletedSelect},
+                               u.created_at, u.updated_at, u.steam_id, u.status AS account_status, {$verificationSelect}, {$lastLoginSelect}, {$deletedSelect},
                                t.name AS tenant_name, t.slug AS tenant_slug,
                                r.name AS role_name
                         FROM users u
@@ -3899,8 +4177,9 @@ class UserRepository
         }
         $memberWhereSql = implode(' AND ', $memberParts);
         $deletedSelect = $hasDeletedAt ? 'u.deleted_at' : 'NULL AS deleted_at';
+        $verificationSelect = $this->hasEmailVerifiedColumn() ? 'u.email_verified_at' : 'NULL AS email_verified_at';
         $lastLoginSelect = $this->hasLastLoginColumn() ? 'u.last_login_at' : 'NULL AS last_login_at';
-        $sql = "SELECT u.id, u.tenant_id, u.email, u.display_name, u.callsign, u.status, u.created_at, u.updated_at, u.steam_id, {$lastLoginSelect},
+        $sql = "SELECT u.id, u.tenant_id, u.email, u.display_name, u.callsign, u.status, u.created_at, u.updated_at, u.steam_id, u.status AS account_status, {$verificationSelect}, {$lastLoginSelect},
                        {$deletedSelect},
                        t.name AS tenant_name, t.slug AS tenant_slug,
                        r.name AS role_name
@@ -4219,6 +4498,8 @@ class UserRepository
         }
         $hasDeletedAt = $this->hasDeletedAtColumn();
         $hasAthena = $this->hasAthenaIdentifierColumn();
+        $lastLoginSelect = $this->hasLastLoginColumn() ? 'u.last_login_at' : 'NULL AS last_login_at';
+        $verifiedSelect = $this->hasEmailVerifiedColumn() ? 'u.email_verified_at' : 'NULL AS email_verified_at';
         $deletedSelect = $hasDeletedAt ? 'u.deleted_at' : 'NULL AS deleted_at';
         $athenaSelect = $hasAthena ? 'COALESCE(p.athena_identifier, u.athena_identifier)' : "''";
         $pdo = $this->pdo();
@@ -4240,7 +4521,7 @@ class UserRepository
                         COALESCE(p.grade_id, u.grade_id) AS grade_id,
                         COALESCE(p.role_id, u.role_id) AS role_id,
                         COALESCE(p.created_at, u.created_at) AS created_at,
-                        u.updated_at,
+                        u.updated_at, u.status AS account_status, u.created_at AS account_created_at, {$lastLoginSelect}, {$verifiedSelect},
                         COALESCE(p.profile_slug, u.profile_slug) AS profile_slug,
                         {$deletedSelect}, {$athenaSelect} AS athena_identifier,
                         t.name AS tenant_name, t.slug AS tenant_slug,
@@ -4279,6 +4560,7 @@ class UserRepository
         $stmt = $this->pdo()->prepare(
             "SELECT u.id, u.tenant_id, u.email, u.display_name, u.callsign, u.status, u.steam_id,
                     u.avatar_url, u.grade_id, u.role_id, u.created_at, u.updated_at, u.profile_slug,
+                    u.status AS account_status, u.created_at AS account_created_at, {$lastLoginSelect}, {$verifiedSelect},
                     {$deletedSelect}, {$athenaSelect},
                     t.name AS tenant_name, t.slug AS tenant_slug,
                     r.name AS role_name,

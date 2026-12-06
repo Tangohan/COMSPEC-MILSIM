@@ -19,10 +19,13 @@ $profile = is_array($memberPersonnelProfile ?? null) ? $memberPersonnelProfile :
 $elevationCatalog = is_array($elevationCatalog ?? null) ? $elevationCatalog : [];
 $grades = is_array($elevationCatalog['grades'] ?? null) ? $elevationCatalog['grades'] : [];
 $canEditProfiles = (bool) ($canEditProfiles ?? false);
+$sseAccess = is_array($sseAccess ?? null) ? $sseAccess : null;
 $canManageStatus = (bool) ($canManageStatus ?? false);
 $canManageAssignments = (bool) ($canManageAssignments ?? false);
 $canManageRoles = (bool) ($canManageRoles ?? false);
 $canManageGrades = (bool) ($canManageGrades ?? false);
+$gradeSchedules = is_array($gradeSchedules ?? null) ? $gradeSchedules : [];
+$gradeSchedulesReady = !empty($gradeSchedulesReady);
 $canRequestElevation = (bool) ($canRequestElevation ?? false);
 $csrfToken = (string) ($csrfToken ?? '');
 $communityName = trim((string) ($communityName ?? ($m['community_name'] ?? 'Communauté')));
@@ -104,7 +107,18 @@ $callsign = trim((string) ($m['callsign'] ?? ''));
 $email = function_exists('email_for_display')
     ? email_for_display((string) ($m['email'] ?? ''))
     : (string) ($m['email'] ?? '');
-$name = $display !== '' ? $display : ($callsign !== '' ? $callsign : $email);
+// Nom affiché : règle unique (prénom + nom du personnage, sinon indicatif, sinon nom du compte), voir MemberIdentity.
+$identityRow = is_array($memberIdentity ?? null) ? $memberIdentity : [];
+$memberFirstName = trim((string) ($identityRow['first_name'] ?? ''));
+$memberLastName = trim((string) ($identityRow['last_name'] ?? ''));
+$nameShown = \App\Support\MemberIdentity::display([
+    'first_name' => $memberFirstName,
+    'last_name' => $memberLastName,
+    'display_name' => $display,
+    'callsign' => $callsign,
+    'trigram' => (string) ($identityRow['trigram'] ?? ''),
+], 'card', null, false);
+$name = $nameShown['source'] !== 'fallback' ? $nameShown['primary'] : $email;
 $grade = trim((string) ($m['grade_short'] ?? ''));
 if ($grade === '') {
     $grade = trim((string) ($m['grade_long'] ?? ''));
@@ -154,6 +168,8 @@ if (is_string($medalRackJson) && $medalRackJson !== '') {
 ?>
 <?php
     $civilFields = [
+        'first_name' => 'Prénom',
+        'last_name' => 'Nom',
         'birth_place' => 'Lieu de naissance',
         'family_situation' => 'Situation familiale',
         'sex' => 'Sexe',
@@ -165,7 +181,13 @@ if (is_string($medalRackJson) && $medalRackJson !== '') {
         'nickname_primary' => 'Surnom',
         'motto' => 'Devise',
     ];
-    $civilValue = static function (string $key) use ($profile): string {
+    $civilValue = static function (string $key) use ($profile, $memberFirstName, $memberLastName): string {
+        if ($key === 'first_name') {
+            return $memberFirstName;
+        }
+        if ($key === 'last_name') {
+            return $memberLastName;
+        }
         $v = trim((string) ($profile[$key] ?? ''));
         if ($key === 'weight_kg' && $v !== '' && (int) $v > 0) {
             return (int) $v . ' kg';
@@ -233,6 +255,7 @@ $ico = static function (string $name): string {
         'info' => '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/>',
         'link' => '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7L12 6.3"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
         'user' => '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+        'pulse' => '<path d="M3 12h4l3 7 4-14 3 7h4"/>',
     ];
 
     return '<svg class="eff-fm-i" viewBox="0 0 24 24" aria-hidden="true">' . ($paths[$name] ?? '') . '</svg>';
@@ -270,7 +293,7 @@ foreach ($qualifications as $qi => $q) {
     }
 }
 $civilMissing = count($civilFields) - $civilFilled;
-$fileTitle = $fileScore >= 100 ? 'Dossier complet' : ($fileScore >= 60 ? 'Presque complet' : 'À compléter');
+$fileTitle = $fileScore >= 100 ? 'Dossier complet' : ($fileScore >= 60 ? 'Dossier presque complet' : 'Dossier à compléter');
 $primaryAssignment = null;
 foreach ($assignments as $a) {
     if (!empty($a['is_primary'])) {
@@ -313,12 +336,30 @@ $isEligible = $eligibility !== null && $eligibilityStatus === \App\Services\Effe
 $attendanceRate = $attendance['rate_90'] ?? null;
 $attendanceDelta = $attendance['delta_points'] ?? null;
 $sanctionsActive = (int) ($sanctions['active'] ?? 0);
+
+// Onglets (MemberFicheTabs) : l'onglet demandé par ?onglet= est mis en avant côté serveur ; JavaScript n'ajoute que
+// l'affichage d'un onglet à la fois. Sans lui, tous les panneaux restent affichés à la suite.
+$ficheTabs = is_array($ficheTabs ?? null) && $ficheTabs !== [] ? array_values($ficheTabs) : \App\Support\MemberFicheTabs::slugs();
+$ficheTab = \App\Support\MemberFicheTabs::resolve((string) ($ficheTab ?? ''), $ficheTabs);
+$ficheBaseUrl = effectifs_workspace_url('membres/' . $id);
+$canViewHrDocuments = (bool) ($canViewHrDocuments ?? false);
+$canAwardDecorations = (bool) ($canAwardDecorations ?? false);
+$memberAwards = is_array($memberAwards ?? null) ? $memberAwards : [];
+$awardDefinitions = is_array($awardDefinitions ?? null) ? $awardDefinitions : [];
+$memberChronology = is_array($memberChronology ?? null) ? $memberChronology : [];
+$chronologyType = \App\Services\Effectifs\MemberChronology::sanitizeType((string) ($chronologyType ?? ''));
+$panelOpen = static fn (string $slug): string => '<div class="eff-fm-panel' . ($slug === $ficheTab ? ' is-active' : '') . '" id="onglet-' . $slug
+    . '" data-eff-fm-panel="' . $slug . '" aria-labelledby="tab-' . $slug . '">';
 ?>
 <div class="eff-fm">
+<script>document.currentScript.parentNode.classList.add('eff-fm--tabs');</script>
 <section class="eff-fiche-hero eff-fm-hero" aria-label="En-tête du dossier">
     <div class="eff-fm-hero__band<?= $bannerUrl !== '' ? ' has-image' : '' ?>"<?php if ($bannerUrl !== ''): ?> style="--eff-fm-band: url('<?= $h($bannerUrl) ?>')"<?php endif; ?>>
         <nav class="eff-fm-hero__nav" aria-label="Retour">
             <a class="eff-fm-hero__back" href="<?= htmlspecialchars(effectifs_workspace_url(), ENT_QUOTES, 'UTF-8') ?>">← Tableur des effectifs</a>
+            <?php if ($sseAccess !== null && is_array($sseAccess['clearance'] ?? null)): ?>
+                <button type="button" class="eff-sse-badge eff-sse-badge--hero is-lvl-<?= $h($sseAccess['clearance']['level']) ?>" data-dialog-open="eff-dlg-acces-sse" title="Habilitation SSE : voir le détail">Habilitation SSE : <?= $h($sseAccess['clearance']['label']) ?></button>
+            <?php endif; ?>
             <?php if ($rankInfo !== null): ?>
                 <span class="eff-fm-hero__rank" title="Rang d’ancienneté : membres actifs de la communauté classés par date d’engagement, du plus ancien au plus récent.">Membre <?= (int) $rankInfo['rank'] ?> / <?= (int) $rankInfo['total'] ?></span>
             <?php endif; ?>
@@ -342,9 +383,11 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
             <?php endif; ?>
         </div>
         <div class="eff-fm-who">
-            <p class="eff-fm-kicker">Fiche membre<?php if ($gradeLong !== '' || $grade !== ''): ?> · <?= $h($gradeLong !== '' ? $gradeLong : $grade) ?><?php endif; ?></p>
             <h1 class="eff-fm-who__name"><?= staff_name($name, $id, true) ?></h1>
             <p class="eff-fm-meta">
+                <?php if ($gradeLong !== '' || $grade !== ''): ?>
+                    <span><?= $ico('up') ?>Grade <strong><?= $h($gradeLong !== '' ? $gradeLong : $grade) ?></strong></span>
+                <?php endif; ?>
                 <?php if ($callsign !== ''): ?>
                     <span><?= $ico('id') ?>Indicatif <strong><?= htmlspecialchars($callsign, ENT_QUOTES, 'UTF-8') ?></strong></span>
                 <?php endif; ?>
@@ -383,6 +426,9 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
                 <?php if ($canEditProfiles): ?>
                     <button type="button" class="eff-fm-btn" data-dialog-open="eff-dlg-civil"><?= $ico('user') ?>État civil</button>
                 <?php endif; ?>
+                <?php if (!empty($canCheckAvailability)): ?>
+                    <button type="button" class="eff-fm-btn" data-avc-open data-avc-ids="<?= (int) $id ?>" data-avc-name="<?= $h((string) $name) ?>"><?= $ico('pulse') ?>Vérifier la disponibilité</button>
+                <?php endif; ?>
                 <a class="eff-fm-btn" href="<?= htmlspecialchars(url('personnel/' . $id), ENT_QUOTES, 'UTF-8') ?>"><?= $ico('eye') ?>Voir la fiche</a>
                 <?php if ($canManageStatus): ?>
                     <button type="button" class="eff-fm-btn is-ghost" data-dialog-open="eff-dlg-depart"><?= $ico('exit') ?>Départ</button>
@@ -393,7 +439,6 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
             <div class="eff-fm-complete__row">
                 <span class="eff-fm-ring" style="--p:<?= $fileScore ?>" role="img" aria-label="Dossier rempli à <?= $fileScore ?> %"><b><?= $fileScore ?> %</b></span>
                 <div>
-                    <p class="eff-fm-k">Dossier</p>
                     <h2 class="eff-fm-complete__title"><?= $h($fileTitle) ?></h2>
                     <p class="eff-fm-complete__lead"><?= $missing === [] ? 'Tout est renseigné.' : count($missing) . ' élément' . (count($missing) > 1 ? 's' : '') . ' à compléter.' ?></p>
                 </div>
@@ -458,16 +503,14 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
 </section>
 
 <nav class="bo-eff-jump bo-eff-jump--v2 eff-fm-tabs" aria-label="Dossier RH complet : rubriques" data-eff-fm-tabs>
-    <a href="#identite">Identité<?php if ($civilMissing > 0): ?> <span class="eff-fm-tabs__n"><?= $civilMissing ?></span><?php endif; ?></a>
-    <a href="#poste">Poste</a>
-    <a href="#carriere">Carrière</a>
-    <a href="#suivi-rh">Suivi RH</a>
-    <?php if (is_array($memberPapers ?? null)): ?><a href="#papiers">Identité &amp; papiers</a><?php endif; ?>
-    <a href="#historique-rh">Historique</a>
+    <?php foreach ($ficheTabs as $tabSlug): ?>
+        <a href="<?= $h($ficheBaseUrl . '?onglet=' . $tabSlug . '#onglet-' . $tabSlug) ?>" id="tab-<?= $h($tabSlug) ?>" data-eff-fm-tab="<?= $h($tabSlug) ?>" aria-controls="onglet-<?= $h($tabSlug) ?>"<?= $tabSlug === $ficheTab ? ' class="is-active"' : '' ?>><?= $h(\App\Support\MemberFicheTabs::label($tabSlug)) ?><?php if ($tabSlug === 'identite' && $civilMissing > 0): ?> <span class="eff-fm-tabs__n"><?= $civilMissing ?></span><?php endif; ?></a>
+    <?php endforeach; ?>
 </nav>
 
 <div class="eff-fm-layout">
 <div class="eff-fm-main">
+    <?= $panelOpen('identite') ?>
     <section class="eff-fm-sec" id="identite" aria-labelledby="identite-titre">
         <header class="eff-fm-sec__head">
             <h2 id="identite-titre">Identité</h2>
@@ -582,11 +625,19 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
     })(is_array($memberInvitePanel ?? null) ? $memberInvitePanel : [], $id); ?>
         </div>
     </section>
+    </div>
 
+    <?php if (is_array($memberPapers ?? null)): ?>
+        <?= $panelOpen('papiers') ?>
+        <?php require __DIR__ . '/partials/member_papers.php'; ?>
+        </div>
+    <?php endif; ?>
+
+    <?= $panelOpen('poste') ?>
     <section class="eff-fm-sec" id="poste" aria-labelledby="poste-titre">
         <header class="eff-fm-sec__head">
-            <h2 id="poste-titre">Poste</h2>
-            <p>Où elle sert, ce qu’elle fait et ce qu’elle peut faire sur le site.</p>
+            <h2 id="poste-titre">Affectation et poste</h2>
+            <p>Où elle sert, ce qu’elle fait et qui commande.</p>
         </header>
         <div class="eff-fm-cards">
     <article class="eff-fm-card eff-fm-card--wide" id="unite">
@@ -692,6 +743,20 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
                 <button type="submit" class="eff-btn">Réparer l’affectation</button>
             </form>
         <?php endif; ?>
+        <?php if ($canManageAssignments && $assignments !== []): ?>
+            <?php $primaryRoleName = trim((string) ($primaryAssignment['role_name'] ?? '')); ?>
+            <details class="eff-card__edit" id="role-unite">
+                <summary>Modifier le rôle dans l’unité</summary>
+                <form method="post" action="<?= htmlspecialchars(effectifs_workspace_url('membres/' . $id . '/role-unite'), ENT_QUOTES, 'UTF-8') ?>" class="eff-card__form">
+                    <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="return_to" value="member">
+                    <label for="eff-member-unit-role">Rôle tenu dans l’affectation principale</label>
+                    <input id="eff-member-unit-role" type="text" name="role_name" maxlength="100" required value="<?= $h($primaryRoleName) ?>" placeholder="Ex. chef de groupe, tireur, adjoint">
+                    <p class="eff-card__hint">Texte libre affiché sur la fiche et dans l’effectif de l’unité. Il ne donne aucun droit et ne change ni l’unité ni les fonctions.</p>
+                    <button type="submit" class="eff-btn eff-btn--primary">Enregistrer le rôle</button>
+                </form>
+            </details>
+        <?php endif; ?>
         <?php if ($canManageAssignments): ?>
             <details class="eff-card__edit">
                 <summary>Changer d’unité</summary>
@@ -752,6 +817,17 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
             <p class="eff-fm-hint">La gestion des fonctions sera disponible après application des migrations.</p>
         <?php endif; ?>
     </article>
+        </div>
+    </section>
+    </div>
+
+    <?= $panelOpen('acces') ?>
+    <section class="eff-fm-sec" id="acces-niveau" aria-labelledby="acces-titre">
+        <header class="eff-fm-sec__head">
+            <h2 id="acces-titre">Accès</h2>
+            <p>Ce qu’elle peut faire sur le site.</p>
+        </header>
+        <div class="eff-fm-cards">
     <article class="eff-fm-card" id="acces">
         <?php
         $currentAccessKey = (string) ($currentAccessKey ?? \App\Services\Rbac\CommunityAccessProfiles::MEMBER);
@@ -794,13 +870,17 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
             <p class="eff-fm-hint"><a href="<?= htmlspecialchars(effectifs_workspace_url('roles'), ENT_QUOTES, 'UTF-8') ?>">Corriger ce qu’un niveau a le droit de faire</a></p>
         <?php endif; ?>
     </article>
+    <?php /* Accès SSE : visible des seuls gestionnaires SSE (la variable sseAccess vaut null sinon). */ ?>
+    <div id="acces-sse"><?php $ssePart = 'card'; $sseAccess = is_array($sseAccess ?? null) ? $sseAccess : null; require __DIR__ . '/partials/member_sse_access.php'; ?></div>
         </div>
     </section>
+    </div>
 
+    <?= $panelOpen('carriere') ?>
     <section class="eff-fm-sec" id="carriere" aria-labelledby="carriere-titre">
         <header class="eff-fm-sec__head">
             <h2 id="carriere-titre">Carrière</h2>
-            <p>Grades, ancienneté, qualifications, élévations et état du compte.</p>
+            <p>Grade, ancienneté et élévations.</p>
         </header>
         <div class="eff-fm-cards">
     <article class="eff-fm-card" id="grade">
@@ -845,7 +925,12 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
             <ol class="eff-fm-tl eff-fm-tl--grades" aria-label="Frise des grades">
                 <?php foreach ($gradeEntries as $gi => $ge): ?>
                     <?php
-                    $geHow = $ge['source'] === 'elevation' ? 'Élévation validée' : 'Changement de grade';
+                    $geHow = match ($ge['source']) {
+                        'elevation' => 'Élévation validée',
+                        'correction' => 'Correction de dossier validée',
+                        'scheduled' => 'Changement planifié',
+                        default => 'Changement de grade',
+                    };
                     if ($ge['actor_label'] !== '') {
                         $geHow .= ' par ' . $ge['actor_label'];
                     }
@@ -894,6 +979,87 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
                 <button type="submit" class="eff-btn eff-btn--primary">Enregistrer le grade</button>
             </form>
         </details>
+        <?php if ($gradeSchedulesReady): ?>
+        <?php
+        $schedAction = htmlspecialchars(effectifs_workspace_url('membres/' . $id . '/grade/planifier'), ENT_QUOTES, 'UTF-8');
+        $schedPending = null;
+        foreach ($gradeSchedules as $schedRow) {
+            if ((string) ($schedRow['status'] ?? '') === 'pending') {
+                $schedPending = $schedRow;
+                break;
+            }
+        }
+        $schedGradeSelect = static function (string $selectId, int $selected) use ($gradeGroups, $h): string {
+            $out = '<select id="' . $h($selectId) . '" name="grade_id" required><option value="">Choisir un grade</option>';
+            foreach ($gradeGroups as $gradeGroup) {
+                $out .= '<optgroup label="' . $h($gradeGroup['label']) . '">';
+                foreach ($gradeGroup['grades'] as $g) {
+                    $gid = (int) ($g['id'] ?? 0);
+                    $out .= '<option value="' . $gid . '"' . ($selected === $gid ? ' selected' : '') . '>' . $h(\App\Support\GradeSelectOptions::label($g)) . '</option>';
+                }
+                $out .= '</optgroup>';
+            }
+
+            return $out . '</select>';
+        };
+        ?>
+        <?php if ($schedPending !== null): ?>
+            <?php $schedTs = strtotime((string) $schedPending['scheduled_for']) ?: 0; ?>
+            <p class="eff-fm-hint" id="grade-planifie">Grade planifié : <b><?= $h((string) ($schedPending['to_label'] ?? '')) ?></b> le <?= $h(date('d/m/Y', $schedTs)) ?> à <?= $h(date('H:i', $schedTs)) ?>. Motif : <?= $h((string) ($schedPending['reason'] ?? '')) ?></p>
+            <details class="eff-card__edit">
+                <summary>Modifier le grade planifié</summary>
+                <form method="post" action="<?= $schedAction ?>" class="eff-card__form">
+                    <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="return_to" value="member">
+                    <input type="hidden" name="schedule_id" value="<?= (int) $schedPending['id'] ?>">
+                    <label for="eff-sched-edit-grade">Grade visé</label>
+                    <?= $schedGradeSelect('eff-sched-edit-grade', (int) $schedPending['to_grade_id']) ?>
+                    <label for="eff-sched-edit-date">Date</label>
+                    <input id="eff-sched-edit-date" type="date" name="scheduled_date" value="<?= $h(date('Y-m-d', $schedTs)) ?>" min="<?= $h(date('Y-m-d')) ?>" required>
+                    <label for="eff-sched-edit-time">Heure</label>
+                    <input id="eff-sched-edit-time" type="time" name="scheduled_time" value="<?= $h(date('H:i', $schedTs)) ?>">
+                    <label for="eff-sched-edit-reason">Motif</label>
+                    <input id="eff-sched-edit-reason" type="text" name="reason" maxlength="400" value="<?= $h((string) ($schedPending['reason'] ?? '')) ?>" required>
+                    <button type="submit" class="eff-btn eff-btn--primary">Enregistrer les modifications</button>
+                </form>
+            </details>
+            <form method="post" action="<?= $schedAction ?>" class="eff-card__form">
+                <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="return_to" value="member">
+                <input type="hidden" name="schedule_id" value="<?= (int) $schedPending['id'] ?>">
+                <input type="hidden" name="schedule_action" value="cancel">
+                <button type="submit" class="eff-btn">Annuler le grade planifié</button>
+            </form>
+        <?php else: ?>
+        <details class="eff-card__edit">
+            <summary>Planifier un changement de grade</summary>
+            <form method="post" action="<?= $schedAction ?>" class="eff-card__form">
+                <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                <input type="hidden" name="return_to" value="member">
+                <label for="eff-sched-grade">Grade visé</label>
+                <?= $schedGradeSelect('eff-sched-grade', 0) ?>
+                <label for="eff-sched-date">Date</label>
+                <input id="eff-sched-date" type="date" name="scheduled_date" min="<?= $h(date('Y-m-d')) ?>" required>
+                <label for="eff-sched-time">Heure</label>
+                <input id="eff-sched-time" type="time" name="scheduled_time" value="08:00">
+                <label for="eff-sched-reason">Motif</label>
+                <input id="eff-sched-reason" type="text" name="reason" maxlength="400" required>
+                <p class="eff-card__hint">Le grade change tout seul à l’échéance, avec votre nom dans la frise des grades. Vous pouvez modifier ou annuler tant que la date n’est pas passée.</p>
+                <button type="submit" class="eff-btn eff-btn--primary">Planifier le grade</button>
+            </form>
+        </details>
+        <?php endif; ?>
+        <?php
+        $schedPast = array_values(array_filter($gradeSchedules, static fn (array $r): bool => in_array((string) ($r['status'] ?? ''), ['applied', 'cancelled'], true)));
+        ?>
+        <?php if ($schedPast !== []): ?>
+            <ul class="eff-fm-hint">
+                <?php foreach (array_slice($schedPast, 0, 3) as $past): ?>
+                    <li><?= $h((string) ($past['to_label'] ?? '')) ?> · <?= $h($fmtDate((string) $past['scheduled_for'])) ?> · <?= (string) $past['status'] === 'applied' ? 'Appliqué' : 'Annulé' ?><?= trim((string) ($past['status_reason'] ?? '')) !== '' ? ' : ' . $h((string) $past['status_reason']) : '' ?></li>
+                <?php endforeach; ?>
+            </ul>
+        <?php endif; ?>
+        <?php endif; ?>
         <?php endif; ?>
     </article>
     <article class="eff-fm-card" id="anciennete">
@@ -925,6 +1091,49 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
             </details>
         <?php endif; ?>
     </article>
+    <article class="eff-fm-card" id="elevation">
+        <div class="eff-fm-card__head">
+            <h3>Élévation</h3>
+        </div>
+        <?php if ($elevationHistory !== []): ?>
+            <ol class="eff-fm-tl">
+                <?php foreach ($elevationHistory as $ei => $eh): ?>
+                    <?php
+                    $ehStatus = (string) ($eh['status'] ?? 'pending');
+                    $ehRequester = trim((string) ($eh['requester_display_name'] ?? '')) ?: trim((string) ($eh['requester_email'] ?? '')) ?: 'Membre';
+                    $ehDateFmt = $fmtDate((string) ($eh['created_at'] ?? '')) ?: '—';
+                    ?>
+                    <li class="<?= $ehStatus === 'approved' && $ei === 0 ? 'is-now' : (in_array($ehStatus, ['pending', 'in_review'], true) ? 'is-next' : '') ?>">
+                        <span class="eff-fm-tl__d"><?= htmlspecialchars($ehDateFmt, ENT_QUOTES, 'UTF-8') ?></span>
+                        <b><?= htmlspecialchars($elevStatusLabel($ehStatus), ENT_QUOTES, 'UTF-8') ?></b>
+                        <small>Demandée par <?= htmlspecialchars($ehRequester, ENT_QUOTES, 'UTF-8') ?></small>
+                    </li>
+                <?php endforeach; ?>
+            </ol>
+        <?php endif; ?>
+        <?php if ($canRequestElevation && $elevationCooldownSeconds > 0): ?>
+            <p class="eff-fm-lead">Une demande a déjà été envoyée. Patientez <?= htmlspecialchars($elevationCooldownLabel($elevationCooldownSeconds), ENT_QUOTES, 'UTF-8') ?> avant d’en renvoyer une.</p>
+        <?php elseif ($canRequestElevation): ?>
+            <p class="eff-fm-lead">Demandez un changement de grade, de fonction, d’unité ou de droits à une personne habilitée.</p>
+            <button type="button" class="eff-btn eff-btn--warn" data-dialog-open="eff-dlg-elevation">Demander une élévation</button>
+        <?php elseif ($elevationNoRecipients ?? false): ?>
+            <p class="eff-fm-lead">Élévation indisponible : aucun autre membre n’est habilité à traiter la demande.</p>
+        <?php else: ?>
+            <p class="eff-fm-lead">Les changements de grade, de fonction ou d’affectation passent par une demande d’élévation.</p>
+        <?php endif; ?>
+    </article>
+        </div>
+    </section>
+    </div>
+
+    <?= $panelOpen('qualifications') ?>
+    <section class="eff-fm-sec" id="qualifications-distinctions" aria-labelledby="qualifications-titre">
+        <header class="eff-fm-sec__head">
+            <h2 id="qualifications-titre">Qualifications et distinctions</h2>
+            <p>Ce qu’elle sait faire et ce qui lui a été décerné.</p>
+        </header>
+        <div class="eff-fm-cards">
+    <?php require __DIR__ . '/partials/member_specialties.php'; ?>
     <article class="eff-fm-card" id="qualifications">
         <div class="eff-fm-card__head">
             <h3>Qualifications</h3>
@@ -935,6 +1144,11 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
         <?php endif; ?>
         <?php
         $qualificationBadge = $qualificationBadge ?? null;
+        // État d'affichage par attribution (interrupteurs de la carte « Affichage des qualifications »).
+        $qualDisplayById = [];
+        foreach ((is_array($qualificationDisplay ?? null) ? ($qualificationDisplay['rows'] ?? []) : []) as $qdRowState) {
+            $qualDisplayById[(int) ($qdRowState['id'] ?? 0)] = $qdRowState;
+        }
         if ($qualifications === []): ?>
             <p class="eff-fm-lead">Aucune qualification enregistrée.</p>
         <?php else: ?>
@@ -957,6 +1171,7 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
                     $qCountry = $qCatalog !== null ? (string) (\App\Support\QualificationCatalog\QualificationCatalog::pack((string) ($qCatalog['pack'] ?? ''))['country'] ?? '') : '';
                     $qDomain = \App\Support\QualificationCatalog\QualificationVisual::domain($qName . ' ' . (string) ($q['category_name'] ?? ''), $qCatalog !== null ? (string) ($qCatalog['category'] ?? '') : '');
                     $qIssuer = trim((string) ($q['issuer_name'] ?? ''));
+                    $qDisplay = $qualDisplayById[(int) ($q['id'] ?? 0)] ?? null;
                     ?>
                 <li class="eff-fm-q <?= $qTone ?><?= $isPrimary ? ' is-primary' : '' ?>">
                     <span class="eff-fm-q__ic" aria-hidden="true">
@@ -973,11 +1188,17 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
                             <?php if ($isPrimary): ?><span class="eff-fm-q__lvl">· Principale</span><?php endif; ?>
                         </b>
                         <small><?= htmlspecialchars(\App\Support\QualificationAdminStatus::label($adminSt), ENT_QUOTES, 'UTF-8') ?></small>
+                        <?php if ($qDisplay !== null): ?>
+                        <span class="qd-flags">
+                            <span class="qd-flag" data-qd-flag="<?= (int) ($q['id'] ?? 0) ?>:game"<?= $qDisplay['game'] ? ' hidden' : '' ?>>Masquée sur Arma</span>
+                            <span class="qd-flag" data-qd-flag="<?= (int) ($q['id'] ?? 0) ?>:profile"<?= $qDisplay['profile'] ? ' hidden' : '' ?>>Masquée sur le profil</span>
+                        </span>
+                        <?php endif; ?>
                         <?php if ($qCountry !== '' || $qIssuer !== '' || trim((string) ($q['category_name'] ?? '')) !== ''): ?>
                         <small class="eff-fm-q__meta">
                             <?php if ($qCountry !== ''): ?><?= \App\Support\QualificationCatalog\CatalogCountry::flag($qCountry) ?> <span translate="no"><?= $h(\App\Support\QualificationCatalog\QualificationCatalog::countryLabel($qCountry, function_exists('locale') ? (string) locale() : 'fr')) ?></span><?php endif; ?>
-                            <?php if (trim((string) ($q['category_name'] ?? '')) !== ''): ?><span>· <?= $h($q['category_name']) ?></span><?php endif; ?>
-                            <?php if ($qIssuer !== ''): ?><span>· <span>émise par</span> <span translate="no"><?= $h($qIssuer) ?></span></span><?php endif; ?>
+                            <?php if (trim((string) ($q['category_name'] ?? '')) !== ''): ?><span><?= $qCountry !== '' ? '· ' : '' ?><?= $h($q['category_name']) ?></span><?php endif; ?>
+                            <?php if ($qIssuer !== ''): ?><span><?= $qCountry !== '' || trim((string) ($q['category_name'] ?? '')) !== '' ? '· ' : '' ?><span>émise par</span> <span translate="no"><?= $h($qIssuer) ?></span></span><?php endif; ?>
                         </small>
                         <?php endif; ?>
                         <div class="eff-fm-q__acts">
@@ -1013,47 +1234,119 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
             <?php require base_path('views/partials/qualification_progress.php'); ?>
         <?php endif; ?>
         <div class="eff-fm-row">
-            <a class="eff-btn" href="<?= htmlspecialchars(url('back-office/referentiels/qualifications/attribuer') . '?user_id=' . (int) $id, ENT_QUOTES, 'UTF-8') ?>">Attribuer une qualification</a>
+            <a class="eff-btn eff-btn--primary" href="<?= htmlspecialchars(url('back-office/referentiels/qualifications/attribuer') . '?user_id=' . (int) $id, ENT_QUOTES, 'UTF-8') ?>">Attribuer une qualification</a>
             <a class="eff-btn eff-btn--ghost" href="<?= htmlspecialchars(effectifs_workspace_url('qualifications'), ENT_QUOTES, 'UTF-8') ?>">Matrice des qualifications</a>
             <a class="eff-btn eff-btn--ghost" href="<?= htmlspecialchars(url('back-office/referentiels/qualifications'), ENT_QUOTES, 'UTF-8') ?>">Référentiel</a>
         </div>
     </article>
-    <article class="eff-fm-card" id="elevation">
+    <?php if (is_array($qualificationDisplay ?? null)): ?>
+    <div class="eff-fm-qd" id="qualifications-affichage">
+        <?php
+        $qdHeading = 'h3';
+        $qdClass = '';
+        $qdId = 'affichage-qualifications';
+        require base_path('views/partials/qualification_display.php');
+        ?>
+    </div>
+    <?php endif; ?>
+    <article class="eff-fm-card" id="distinctions">
         <div class="eff-fm-card__head">
-            <h3>Élévation</h3>
+            <h3>Décorations</h3>
+            <?php if ($canAwardDecorations): ?>
+                <a class="eff-fm-btn is-sm" href="#decerner">Décerner une décoration</a>
+            <?php endif; ?>
         </div>
-        <?php if ($elevationHistory !== []): ?>
-            <ol class="eff-fm-tl">
-                <?php foreach ($elevationHistory as $ei => $eh): ?>
+        <?php if ($memberAwards === []): ?>
+            <p class="eff-fm-lead">Aucune décoration décernée.</p>
+        <?php else: ?>
+            <ul class="eff-fm-list">
+                <?php foreach ($memberAwards as $award): ?>
                     <?php
-                    $ehStatus = (string) ($eh['status'] ?? 'pending');
-                    $ehRequester = trim((string) ($eh['requester_display_name'] ?? '')) ?: trim((string) ($eh['requester_email'] ?? '')) ?: 'Membre';
-                    $ehDateFmt = $fmtDate((string) ($eh['created_at'] ?? '')) ?: '—';
+                    $awardGrade = trim((string) ($award['decoration_grade'] ?? ''));
+                    $awardAuthority = trim((string) ($award['authority'] ?? ''));
+                    $awardCitation = trim((string) ($award['citation_text'] ?? ''));
                     ?>
-                    <li class="<?= $ehStatus === 'approved' && $ei === 0 ? 'is-now' : (in_array($ehStatus, ['pending', 'in_review'], true) ? 'is-next' : '') ?>">
-                        <span class="eff-fm-tl__d"><?= htmlspecialchars($ehDateFmt, ENT_QUOTES, 'UTF-8') ?></span>
-                        <b><?= htmlspecialchars($elevStatusLabel($ehStatus), ENT_QUOTES, 'UTF-8') ?></b>
-                        <small>Demandée par <?= htmlspecialchars($ehRequester, ENT_QUOTES, 'UTF-8') ?></small>
+                    <li>
+                        <span class="eff-fm-list__dt"><?= $h($fmtDate((string) ($award['awarded_at'] ?? '')) ?: '—') ?></span>
+                        <div>
+                            <b><?= $h((string) ($award['definition_name'] ?? 'Décoration')) ?><?= $awardGrade !== '' ? ' — ' . $h($awardGrade) : '' ?></b>
+                            <?php if ($awardAuthority !== ''): ?><p>Décernée par <?= $h($awardAuthority) ?></p><?php endif; ?>
+                            <?php if ($canAwardDecorations && $awardCitation !== ''): ?><p><?= $h($awardCitation) ?></p><?php endif; ?>
+                        </div>
                     </li>
                 <?php endforeach; ?>
-            </ol>
+            </ul>
         <?php endif; ?>
-        <?php if ($canRequestElevation && $elevationCooldownSeconds > 0): ?>
-            <p class="eff-fm-lead">Une demande a déjà été envoyée. Patientez <?= htmlspecialchars($elevationCooldownLabel($elevationCooldownSeconds), ENT_QUOTES, 'UTF-8') ?> avant d’en renvoyer une.</p>
-        <?php elseif ($canRequestElevation): ?>
-            <p class="eff-fm-lead">Demandez un changement de grade, de fonction, d’unité ou de droits à une personne habilitée.</p>
-            <button type="button" class="eff-btn eff-btn--warn" data-dialog-open="eff-dlg-elevation">Demander une élévation</button>
-        <?php elseif ($elevationNoRecipients ?? false): ?>
-            <p class="eff-fm-lead">Élévation indisponible : aucun autre membre n’est habilité à traiter la demande.</p>
-        <?php else: ?>
-            <p class="eff-fm-lead">Les changements de grade, de fonction ou d’affectation passent par une demande d’élévation.</p>
+        <?php if ($canAwardDecorations): ?>
+            <?php if ($awardDefinitions === []): ?>
+                <p class="eff-fm-hint">Aucune décoration n’est définie pour la communauté. <a href="<?= $h(url('back-office/referentiels/decorations')) ?>">Créer une décoration</a></p>
+            <?php else: ?>
+                <details class="eff-card__edit">
+                    <summary id="decerner">Décerner une décoration</summary>
+                    <form method="post" action="<?= $h(url('back-office/referentiels/decorations/attribuer')) ?>" class="eff-card__form">
+                        <input type="hidden" name="_csrf_token" value="<?= $h($csrfToken) ?>">
+                        <input type="hidden" name="personnel_id" value="<?= (int) $id ?>">
+                        <input type="hidden" name="return_to" value="member">
+                        <label for="eff-award-definition">Décoration</label>
+                        <select id="eff-award-definition" name="definition_id" required>
+                            <option value="">Choisir une décoration</option>
+                            <?php foreach ($awardDefinitions as $awardDef): ?>
+                                <option value="<?= (int) ($awardDef['id'] ?? 0) ?>"><?= $h((string) ($awardDef['name'] ?? '')) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <label for="eff-award-authority">Autorité</label>
+                        <input id="eff-award-authority" type="text" name="authority" maxlength="255" placeholder="Ex. Chef de corps">
+                        <label for="eff-award-date">Date</label>
+                        <input id="eff-award-date" type="date" name="awarded_at" value="<?= $h(date('Y-m-d')) ?>">
+                        <label for="eff-award-citation">Texte de citation</label>
+                        <textarea id="eff-award-citation" name="citation_text" rows="3" placeholder="Ex. Pour son sang-froid lors de l’opération Atlas…"></textarea>
+                        <p class="eff-card__hint">La décoration est inscrite au dossier et à l’historique du membre. <a href="<?= $h(url('back-office/referentiels/decorations')) ?>">Gérer le référentiel des décorations</a></p>
+                        <button type="submit" class="eff-btn eff-btn--primary">Décerner la décoration</button>
+                    </form>
+                </details>
+            <?php endif; ?>
         <?php endif; ?>
     </article>
+        </div>
+    </section>
+    </div>
+
+    <?= $panelOpen('statut') ?>
+    <section class="eff-fm-sec" id="statut-position" aria-labelledby="statut-titre">
+        <header class="eff-fm-sec__head">
+            <h2 id="statut-titre">Position et statut</h2>
+            <p>Position administrative, état du compte et départ.</p>
+        </header>
+        <div class="eff-fm-cards">
     <article class="eff-fm-card" id="statut">
         <div class="eff-fm-card__head">
             <h3>Statut du compte</h3>
         </div>
+        <?php
+        $dutyPositionSlug = isset($dutyPositionSlug) && is_string($dutyPositionSlug) ? $dutyPositionSlug : null;
+        $dutyPositionInfo = \App\Support\AdministrativePositionCatalog::find($dutyPositionSlug);
+        ?>
         <p class="eff-fm-lead">Position administrative : <strong><?= htmlspecialchars($dutyPosition !== '' ? $dutyPosition : 'Non attribuée', ENT_QUOTES, 'UTF-8') ?></strong>.</p>
+        <?php if ($dutyPositionInfo !== null): ?>
+            <p class="eff-fm-hint"><?= htmlspecialchars($dutyPositionInfo['summary'], ENT_QUOTES, 'UTF-8') ?></p>
+        <?php endif; ?>
+        <?php if ($canManageStatus): ?>
+            <form method="post" action="<?= htmlspecialchars(effectifs_workspace_url('membres/' . $id . '/position-service'), ENT_QUOTES, 'UTF-8') ?>" class="eff-card__form">
+                <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                <label for="eff-duty-position">Changer la position administrative</label>
+                <select id="eff-duty-position" name="position" aria-describedby="eff-duty-position-help">
+                    <?php foreach (\App\Support\AdministrativePositionCatalog::all() as $positionOption): ?>
+                        <option value="<?= htmlspecialchars($positionOption['slug'], ENT_QUOTES, 'UTF-8') ?>" <?= $positionOption['slug'] === $dutyPositionSlug ? 'selected' : '' ?>><?= htmlspecialchars($positionOption['label'], ENT_QUOTES, 'UTF-8') ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <p id="eff-duty-position-help" class="eff-fm-hint">Le grade, les fonctions et les niveaux d’accès ne changent pas.</p>
+                <button type="submit" class="eff-btn eff-btn--ghost">Enregistrer la position</button>
+            </form>
+        <?php endif; ?>
+        <details class="eff-card__edit">
+            <summary>Comprendre les positions administratives</summary>
+            <?php $apgCurrent = $dutyPositionSlug; $apgShowLink = true; require base_path('views/partials/administrative_positions_guide.php'); ?>
+        </details>
         <?php if ($dutyPosition === \App\Services\Personnel\PersonnelDutyPositionService::LABEL_TRAINING): ?>
             <?php if ($remainingTrainingDays > 0): ?>
                 <p class="eff-fm-hint">Passage en service actif dans <?= $remainingTrainingDays ?> jour(s), après clôture du parcours d’intégration.</p>
@@ -1108,7 +1401,9 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
     <?php endif; ?>
         </div>
     </section>
+    </div>
 
+    <?= $panelOpen('suivi-rh') ?>
     <section class="eff-fm-sec" id="suivi-rh" aria-labelledby="suivi-rh-titre">
         <header class="eff-fm-sec__head">
             <h2 id="suivi-rh-titre">Suivi RH</h2>
@@ -1184,11 +1479,21 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
             <h3>Absences</h3>
         </div>
         <?php $renderRhRows($absences, static function (array $a) use ($fmtDate, $absenceReasonLabels): array {
-            $reason = (string) ($a['reason'] ?? 'other');
-            $start = $fmtDate((string) ($a['starts_at'] ?? $a['start_date'] ?? ''));
-            $end = $fmtDate((string) ($a['ends_at'] ?? $a['end_date'] ?? ''));
+            // Colonnes de personnel_absences : starts_on (obligatoire) et ends_on (vide = absence sans date de fin).
+            $reason = (string) ($a['reason'] ?? 'autre');
+            $start = $fmtDate((string) ($a['starts_on'] ?? ''));
+            $end = $fmtDate((string) ($a['ends_on'] ?? ''));
+            $period = match (true) {
+                $start !== '' && $end !== '' => $start === $end ? 'Le ' . $start : 'Du ' . $start . ' au ' . $end,
+                $start !== '' => 'Depuis le ' . $start . ', sans date de fin',
+                default => 'Dates non renseignées',
+            };
+            if (($a['status'] ?? 'active') === 'cancelled') {
+                $period .= ' · annulée';
+            }
+            $note = trim((string) ($a['note'] ?? ''));
 
-            return [$start, $absenceReasonLabels[$reason] ?? $reason, 'Du ' . ($start !== '' ? $start : '—') . ' au ' . ($end !== '' ? $end : '—')];
+            return [$start, $absenceReasonLabels[$reason] ?? $reason, $period . ($note !== '' ? ' · ' . $note : '')];
         }); ?>
     </article>
     <?php if ($canViewSanctions): ?>
@@ -1235,10 +1540,15 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
                     <button type="submit" class="eff-btn eff-btn--primary">Enregistrer l’avertissement</button>
                 </form>
             </details>
-            <p class="eff-fm-hint"><a href="<?= $h(url('back-office/moderation')) ?>">Restreindre l’activité du membre (formations, documents…)</a></p>
+            <div class="eff-fm-row">
+                <a class="eff-fm-btn is-sm" href="<?= $h(url('back-office/moderation')) ?>">Restreindre l’activité du membre</a>
+            </div>
+            <p class="eff-fm-hint">Formations, documents, messages : depuis la modération.</p>
         <?php endif; ?>
     </article>
     <?php endif; ?>
+    <?php // Coffre RH : la liste et le lien exigent le droit de lecture des documents RH (comme la page elle-même). ?>
+    <?php if ($canViewHrDocuments): ?>
     <article class="eff-fm-card" id="documents-rh">
         <div class="eff-fm-card__head">
             <h3>Documents RH</h3>
@@ -1251,6 +1561,7 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
             return [$fmtDate((string) ($d['created_at'] ?? '')), $title, $hrDocumentTypeLabels[$type] ?? ''];
         }); ?>
     </article>
+    <?php endif; ?>
     <article class="eff-fm-card" id="mobilite">
         <div class="eff-fm-card__head">
             <h3>Mobilité et souhaits</h3>
@@ -1259,17 +1570,47 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
         <?php $renderRhRows($mobilityRequests, static function (array $r) use ($mobilityTypeLabels, $fmtDate): array {
             $type = (string) ($r['request_type'] ?? 'career_wish');
             $status = trim((string) ($r['status'] ?? 'pending'));
+            $statusText = ['pending' => 'En attente', 'approved' => 'Acceptée', 'rejected' => 'Refusée', 'cancelled' => 'Annulée', 'applied' => 'Appliquée'][$status] ?? $status;
+            $target = trim((string) ($r['target_label'] ?? ''));
 
-            return [$fmtDate((string) ($r['created_at'] ?? '')), $mobilityTypeLabels[$type] ?? $type, $status];
+            return [$fmtDate((string) ($r['created_at'] ?? '')), $mobilityTypeLabels[$type] ?? $type, ($target !== '' ? $target . ' · ' : '') . $statusText];
         }); ?>
+    </article>
+    <article class="eff-fm-card" id="fiabilisation">
+        <div class="eff-fm-card__head">
+            <h3>Fiabilisation des données</h3>
+        </div>
+        <?php
+        $reliability = is_array($dataReliability ?? null) ? $dataReliability : null;
+        if ($reliability === null): ?>
+            <p class="eff-fm-lead">Cette fiche n’a pas encore été confirmée par le membre dans une campagne de fiabilisation.</p>
+        <?php else:
+            $relDate = strtotime((string) ($reliability['confirmed_at'] ?? ''));
+            $relChanged = is_array($reliability['changed'] ?? null) ? $reliability['changed'] : [];
+            ?>
+            <p class="eff-fm-lead"><b>Fiabilisée le <?= $h($relDate !== false ? date('d/m/Y', $relDate) : '—') ?></b> par le membre (campagne <?= (int) ($reliability['year'] ?? 0) ?>).</p>
+            <?php if ($relChanged !== []): ?>
+                <p class="eff-fm-lead">Modifié depuis cette confirmation : <?= $h(implode(', ', $relChanged)) ?>. La fiche reste valable, mais le membre n’a pas confirmé la nouvelle valeur.</p>
+            <?php endif; ?>
+        <?php endif; ?>
     </article>
         </div>
     </section>
+    </div>
 
-    <?php if (is_array($memberPapers ?? null)): ?>
-        <?php require __DIR__ . '/partials/member_papers.php'; ?>
+    <?= $panelOpen('disponibilite') ?>
+    <?php require __DIR__ . '/partials/member_availability.php'; ?>
+    </div>
+    <?php if (is_array($memberSuivi ?? null)): ?>
+        <?= $panelOpen('suivi') ?>
+        <?php // Portée isolée : le partiel ne doit pas écraser les variables de la fiche.
+        (static function (array $suivi, int $id, string $name, string $csrfToken): void {
+            require __DIR__ . '/partials/member_dossier_suivi.php';
+        })($memberSuivi, $id, (string) $name, (string) $csrfToken); ?>
+        </div>
     <?php endif; ?>
 
+    <?= $panelOpen('historique') ?>
     <section class="eff-fm-sec" id="historique" aria-labelledby="historique-titre">
         <header class="eff-fm-sec__head">
             <h2 id="historique-titre">Historique</h2>
@@ -1278,20 +1619,41 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
         <div class="eff-fm-cards">
     <article class="eff-fm-card eff-fm-card--wide" id="historique-rh">
         <div class="eff-fm-card__head">
-            <h3>Historique RH et bilans</h3>
+            <h3 id="chronologie">Chronologie du dossier</h3>
         </div>
-        <?php $combinedHistory = array_merge($orgHistory, $serviceHistory, $stageBilans); ?>
-        <?php $renderRhRows($combinedHistory, static function (array $h) use ($fmtDate): array {
-            $label = trim((string) ($h['title'] ?? $h['event_label'] ?? $h['event_type'] ?? $h['stage_label'] ?? $h['summary'] ?? 'Événement RH'));
-            $date = $fmtDate((string) ($h['event_date'] ?? $h['occurred_at'] ?? $h['created_at'] ?? ''));
-            // Libellé enregistré en français : traduit morceau par morceau avant d'être affiché.
-            $label = \App\Support\HrHistoryLabel::forPage($label);
-
-            return [$date, $label, ''];
-        }); ?>
+        <?php
+        // Lecture seule : fusion de ce que la fiche affiche déjà (MemberChronology), sans rien écrire.
+        $chronoCounts = \App\Services\Effectifs\MemberChronology::counts($memberChronology);
+        $chronoShown = \App\Services\Effectifs\MemberChronology::filter($memberChronology, $chronologyType);
+        $chronoUrl = static fn (string $type): string => $ficheBaseUrl . '?onglet=historique' . ($type !== '' ? '&type=' . rawurlencode($type) : '') . '#chronologie';
+        ?>
+        <?php if ($memberChronology === []): ?>
+            <p class="eff-fm-lead">Aucun événement enregistré dans le dossier.</p>
+        <?php else: ?>
+            <nav class="eff-fm-chrono__filter" aria-label="Filtrer la chronologie par type">
+                <a class="eff-fm-chip<?= $chronologyType === '' ? ' is-info' : '' ?>" href="<?= $h($chronoUrl('')) ?>"<?= $chronologyType === '' ? ' aria-current="true"' : '' ?>>Tout (<?= count($memberChronology) ?>)</a>
+                <?php foreach ($chronoCounts as $chronoType => $chronoN): ?>
+                    <a class="eff-fm-chip<?= $chronologyType === $chronoType ? ' is-info' : '' ?>" href="<?= $h($chronoUrl($chronoType)) ?>"<?= $chronologyType === $chronoType ? ' aria-current="true"' : '' ?>><?= $h(\App\Services\Effectifs\MemberChronology::TYPES[$chronoType]) ?> (<?= (int) $chronoN ?>)</a>
+                <?php endforeach; ?>
+            </nav>
+            <ol class="eff-fm-list eff-fm-chrono">
+                <?php foreach ($chronoShown as $chronoEvent): ?>
+                    <?php $chronoTitle = $chronoEvent['stored'] ? \App\Support\HrHistoryLabel::forPage($chronoEvent['title']) : $chronoEvent['title']; ?>
+                    <li>
+                        <span class="eff-fm-list__dt"><?= $h($fmtDate($chronoEvent['date']) ?: '—') ?></span>
+                        <div>
+                            <b><?= $h($chronoTitle) ?> <a class="eff-fm-chip eff-fm-chrono__type" href="#<?= $h($chronoEvent['anchor']) ?>"><?= $h($chronoEvent['type_label']) ?></a></b>
+                            <?php if ($chronoEvent['detail'] !== ''): ?><p><?= $h($chronoEvent['detail']) ?></p><?php endif; ?>
+                        </div>
+                    </li>
+                <?php endforeach; ?>
+            </ol>
+            <p class="eff-fm-hint">Lecture seule, du plus récent au plus ancien (200 événements au plus). Chaque type renvoie à la carte de la fiche qui le détaille ; les droits d’accès, les papiers et le parcours d’intégration se consultent dans leurs propres pages.</p>
+        <?php endif; ?>
     </article>
         </div>
     </section>
+    </div>
 </div>
 
 <aside class="eff-fm-rail" aria-label="Raccourcis du dossier">
@@ -1364,7 +1726,7 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
         <ul class="eff-fm-links">
             <li><a class="eff-fm-link" href="<?= htmlspecialchars(url('personnel/' . $id), ENT_QUOTES, 'UTF-8') ?>">Voir la fiche du membre</a></li>
             <li><a class="eff-fm-link" href="<?= htmlspecialchars(url('back-office/referentiels/qualifications/attribuer') . '?user_id=' . (int) $id, ENT_QUOTES, 'UTF-8') ?>">Attribuer une qualification</a></li>
-            <li><a class="eff-fm-link" href="<?= htmlspecialchars(effectifs_workspace_url('documents-rh?user_id=' . $id), ENT_QUOTES, 'UTF-8') ?>">Pièces du dossier RH</a></li>
+            <?php if ($canViewHrDocuments): ?><li><a class="eff-fm-link" href="<?= htmlspecialchars(effectifs_workspace_url('documents-rh?user_id=' . $id), ENT_QUOTES, 'UTF-8') ?>">Pièces du dossier RH</a></li><?php endif; ?>
             <li><a class="eff-fm-link" href="<?= htmlspecialchars(effectifs_workspace_url('mobilite?user_id=' . $id), ENT_QUOTES, 'UTF-8') ?>">Mobilité et souhaits</a></li>
         </ul>
     </section>
@@ -1399,56 +1761,18 @@ $sanctionsActive = (int) ($sanctions['active'] ?? 0);
     </form>
 </dialog>
 
-<dialog class="eff-dialog" id="eff-dlg-civil" aria-labelledby="eff-dlg-civil-title">
-    <form method="post" action="<?= $h(effectifs_workspace_url('membres/' . $id . '/etat-civil')) ?>" class="eff-dialog__body">
-        <header class="eff-dialog__head">
-            <h2 id="eff-dlg-civil-title">État civil du personnage</h2>
-            <button type="button" class="eff-dialog__close" data-dialog-close aria-label="Fermer">×</button>
-        </header>
-        <input type="hidden" name="_csrf_token" value="<?= $h($csrfToken) ?>">
-        <div class="eff-dialog__grid">
-            <label>Surnom<input type="text" name="nickname_primary" maxlength="100" value="<?= $h($profile['nickname_primary'] ?? '') ?>"></label>
-            <label>Lieu de naissance<input type="text" name="birth_place" maxlength="150" value="<?= $h($profile['birth_place'] ?? '') ?>" placeholder="Ex. Lyon, France"></label>
-            <?php foreach (['family_situation' => 'Situation familiale', 'sex' => 'Sexe', 'blood_type' => 'Groupe sanguin'] as $optKey => $optLabel): ?>
-                <?php
-                $current = trim((string) ($profile[$optKey] ?? ''));
-                $opts = is_array($civilStatusOptions[$optKey] ?? null) ? $civilStatusOptions[$optKey] : [];
-                if ($current !== '' && !isset($opts[$current])) {
-                    $opts = [$current => $current] + $opts;
-                }
-                ?>
-                <label><?= $h($optLabel) ?>
-                    <select name="<?= $h($optKey) ?>">
-                        <option value="">Non renseigné</option>
-                        <?php foreach ($opts as $optValue => $optText): ?>
-                            <option value="<?= $h($optValue) ?>" <?= $current === (string) $optValue ? 'selected' : '' ?>><?= $h($optText) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </label>
-            <?php endforeach; ?>
-            <label>Nationalité
-                <select name="nationality">
-                    <option value="">Non précisée</option>
-                    <?php $nationalityValue = trim((string) ($profile['nationality'] ?? '')); ?>
-                    <?php if ($nationalityValue !== ''): ?><option value="<?= $h($nationalityValue) ?>" selected><?= $h($nationalityValue) ?></option><?php endif; ?>
-                    <?php foreach ((new \App\Repositories\SseIdCountryRepository())->listForTenant((int) \App\Core\Session::get('tenant_id')) as $nationalityCountry): ?>
-                        <?php if ($nationalityCountry['code'] !== $nationalityValue): ?><option value="<?= $h($nationalityCountry['code']) ?>"><?= $h($nationalityCountry['name'] . ' (' . $nationalityCountry['code'] . ')') ?></option><?php endif; ?>
-                    <?php endforeach; ?>
-                </select>
-            </label>
-            <label>Poids (kg)<input type="number" name="weight_kg" min="20" max="300" step="1" value="<?= $h((int) ($profile['weight_kg'] ?? 0) > 0 ? (int) $profile['weight_kg'] : '') ?>"></label>
-            <label>Taille (cm)<input type="number" name="height_cm" min="100" max="250" step="1" value="<?= $h((int) ($profile['height_cm'] ?? 0) > 0 ? (int) $profile['height_cm'] : '') ?>"></label>
-            <label class="eff-dialog__wide">Intolérances médicamenteuses<input type="text" name="drug_intolerances" maxlength="500" value="<?= $h($profile['drug_intolerances'] ?? '') ?>" placeholder="Ex. Pénicilline, AINS"></label>
-            <label class="eff-dialog__wide">Allergies<input type="text" name="allergies" maxlength="500" value="<?= $h($profile['allergies'] ?? '') ?>" placeholder="Ex. Latex, arachide"></label>
-            <label class="eff-dialog__wide">Langues parlées<input type="text" name="languages" maxlength="255" value="<?= $h($profile['languages'] ?? '') ?>" placeholder="Ex. Français, anglais, arabe"></label>
-            <label class="eff-dialog__wide">Devise<input type="text" name="motto" maxlength="255" value="<?= $h($profile['motto'] ?? '') ?>"></label>
-        </div>
-        <footer class="eff-dialog__foot">
-            <button type="button" class="eff-btn eff-btn--ghost" data-dialog-close>Annuler</button>
-            <button type="submit" class="eff-btn eff-btn--primary">Enregistrer</button>
-        </footer>
-    </form>
-</dialog>
+<?php
+$civilCountries = [];
+try {
+    foreach ((new \App\Repositories\SseIdCountryRepository())->listForTenant((int) \App\Core\Session::get('tenant_id')) as $civilCountryRow) {
+        $civilCountries[] = ['code' => (string) $civilCountryRow['code'], 'name' => (string) $civilCountryRow['name']];
+    }
+} catch (\Throwable) {
+    // Liste des pays illisible : la nationalité actuelle reste proposée, la fenêtre s'affiche.
+}
+$civilError = \App\Core\Session::getFlash('eff_civil_error');
+require __DIR__ . '/partials/member_civil_dialog.php';
+?>
 <?php endif; ?>
 
 <?php if ($canEditProfiles): ?>
@@ -1605,6 +1929,23 @@ foreach ($jobRoles as $jr) {
     </div>
 </dialog>
 <?php endif; ?>
+<?php if ($sseAccess !== null): ?>
+<dialog class="eff-dialog eff-dialog--wide eff-sse-dialog" id="eff-dlg-acces-sse" aria-labelledby="eff-dlg-acces-sse-title" data-sse-preview-url="<?= $h(effectifs_workspace_url('membres/' . $id . '/acces-sse/apercu')) ?>">
+<?php $ssePart = 'dialog'; require __DIR__ . '/partials/member_sse_access.php'; ?>
+</dialog>
+<script src="<?= $h(asset_url('assets/js/eff-member-sse-access.js')) ?>" defer></script>
+<?php endif; ?>
+<?php if (!empty($canCheckAvailability)): ?>
+<?php
+$avcRules = is_array($memberAvailability ?? null) ? ['min_minutes' => (int) ($memberAvailability['min_minutes'] ?? 60), 'gap_minutes' => (int) ($memberAvailability['gap_minutes'] ?? 25)] : [];
+$avcCanSave = (bool) ($availabilityChecksReady ?? false);
+$avcSettingsUrl = (string) ($availabilitySettingsUrl ?? '');
+require __DIR__ . '/partials/availability_check_modal.php';
+?>
+<script src="<?= $h(asset_url('assets/js/eff-availability-check.js')) ?>" defer></script>
+<?php endif; ?>
 <script src="<?= $h(asset_url('assets/js/eff-member.js')) ?>" defer></script>
+<?php if (is_array($qualificationDisplay ?? null)): ?><script src="<?= $h(asset_url('assets/js/qualification-display.js')) ?>" defer></script><?php endif; ?>
+<?php if (is_array($memberSuivi ?? null)): ?><script src="<?= $h(asset_url('assets/js/eff-suivi.js')) ?>" defer></script><?php endif; ?>
 
 <script defer src="<?= $h(asset_url('assets/js/identity-country-picker.js')) ?>"></script>

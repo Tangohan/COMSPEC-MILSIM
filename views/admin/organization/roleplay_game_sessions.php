@@ -31,6 +31,8 @@ $tabs = is_array($sessionTabs ?? null) ? $sessionTabs : ['a-venir' => 'upcoming'
 $suggested = is_array($sessionSuggestedEvents ?? null) ? $sessionSuggestedEvents : [];
 $eventsById = is_array($sessionEventsById ?? null) ? $sessionEventsById : [];
 $events = is_array($sessionEvents ?? null) ? $sessionEvents : [];
+/** Codes de session actifs (session prévue ou en cours) : id => « K7M-4QX ». */
+$codes = is_array($sessionCodes ?? null) ? $sessionCodes : [];
 $base = url('back-office/roleplay/sessions');
 $syncOn = !empty($cfg['sync_enabled']);
 
@@ -188,6 +190,7 @@ $stateButton = static function (int $id, string $state, string $label, string $c
                     <span><?= $h($kind[0]) ?> · <?= $h((string) ($s['hour_category'] ?? '')) ?></span>
                     <?php if (trim((string) ($s['server_name'] ?? '')) !== ''): ?><span>Serveur : <?= $h((string) $s['server_name']) ?></span><?php endif; ?>
                     <?php if ($event !== null): ?><span>Événement : <?= $h((string) ($event['title'] ?? '')) ?></span><?php endif; ?>
+                    <?php if (isset($codes[$id])): ?><span>Code de session : <strong class="rps-code-inline"><?= $h($codes[$id]) ?></strong></span><?php endif; ?>
                 </div>
                 <div class="rps-card__meta">
                     <?php if ($phase === Board::UPCOMING): ?>
@@ -353,6 +356,16 @@ $stateButton = static function (int $id, string $state, string $label, string $c
                     <span>Coupure tolérée (minutes)</span>
                     <input type="number" min="5" max="60" name="rp_session_heartbeat_timeout" value="<?= (int) ($cfg['heartbeat_timeout_minutes'] ?? 15) ?>">
                     <small>Au-delà, une déconnexion interrompt le décompte jusqu’au retour du joueur.</small>
+                </label>
+                <label class="rps-field">
+                    <span>Session de jeu qui compte (minutes)</span>
+                    <input type="number" min="5" max="480" name="rp_player_min_minutes" value="<?= (int) ($cfg['player_min_minutes'] ?? 60) ?>">
+                    <small>Disponibilité des membres : une session sur votre serveur ne compte que si le joueur y est resté au moins ce temps (60 minutes : sessions de plus d’1 h).</small>
+                </label>
+                <label class="rps-field">
+                    <span>Coupure entre deux sessions (minutes)</span>
+                    <input type="number" min="5" max="90" name="rp_player_gap_minutes" value="<?= (int) ($cfg['player_gap_minutes'] ?? 25) ?>">
+                    <small>Une reconnexion plus rapide que cela reste la même session. Le mod signale sa présence toutes les 10 minutes.</small>
                 </label>
                 <label class="rps-field rps-field--wide">
                     <span>Catégories d’heures (une par ligne)</span>

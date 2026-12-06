@@ -4,10 +4,12 @@ declare(strict_types=1);
 /**
  * Première liaison : relier le téléphone de l'ATAK natif (@COMSPEC_ATAK_Native) au compte Athena.
  * Cinq étapes (installer, sortir le téléphone, se connecter, vérifier, dépanner), schéma de l'app Athena
- * sur le Samsung S7, état du compte et du mod. Servie aussi dans le back-office (/back-office/ma-situation/premiere-liaison).
+ * sur le Samsung S7, état du compte et du mod. Servie dans JNET (/jnet/moi/premiere-liaison, titre porté par la coque) et dans le portail (/atak/premiere-liaison).
  */
 
 $fl = is_array($firstLink ?? null) ? $firstLink : [];
+// Dans la coque JNET, le titre de la page est celui de la coque : pas de second h1 ni de surtitre.
+$inJnet = !empty($jnetMemberShell);
 $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 
 $accountReady = !empty($fl['account_ready']);
@@ -72,8 +74,8 @@ $icon = static function (string $name): string {
 
     <header class="fl-hero">
         <div class="fl-hero__text">
-            <p class="fl-kicker">ATAK natif · mise en service</p>
-            <h1 class="fl-hero__title">Relier votre téléphone ATAK à Athena</h1>
+            <?php if (!$inJnet): ?><p class="fl-kicker">ATAK natif · mise en service</p><?php endif; ?>
+            <<?= $inJnet ? 'h2' : 'h1' ?> class="fl-hero__title">Relier votre téléphone ATAK à Athena</<?= $inJnet ? 'h2' : 'h1' ?>>
             <p class="fl-hero__lead">
                 Cinq étapes, une seule fois. Ensuite, votre téléphone en jeu se connecte tout seul :
                 position, marqueurs, messages et photos remontent au poste de commandement.
@@ -149,7 +151,7 @@ $icon = static function (string $name): string {
                 <ul class="fl-checks">
                     <li class="<?= $hasMod ? 'is-ok' : 'is-warn' ?>">
                         <span class="fl-checks__mark" aria-hidden="true"><?= $hasMod ? '✓' : '!' ?></span>
-                        <span>Mod disponible sur le Steam Workshop</span>
+                        <span>Mod disponible en téléchargement</span>
                     </li>
                     <li class="<?= $hasIdentity ? 'is-ok' : 'is-warn' ?>">
                         <span class="fl-checks__mark" aria-hidden="true"><?= $hasIdentity ? '✓' : '!' ?></span>
@@ -192,7 +194,7 @@ $icon = static function (string $name): string {
                     </div>
                     <div class="fl-actions">
                         <?php if ($modDownloadUrl): ?>
-                        <a class="fl-btn fl-btn--primary" href="<?= $e((string) $modDownloadUrl) ?>"><?= $icon('download') ?> S’abonner sur Steam</a>
+                        <a class="fl-btn fl-btn--primary" href="<?= $e((string) $modDownloadUrl) ?>"><?= $icon('download') ?> Télécharger le pack</a>
                         <?php endif; ?>
                         <a class="fl-btn fl-btn--ghost" href="<?= $e($modPageUrl) ?>">Guide d’installation</a>
                     </div>
@@ -342,7 +344,7 @@ $icon = static function (string $name): string {
                             <span class="fl-tool__icon"><?= $icon('file') ?></span>
                             <div>
                                 <h3 class="fl-method__title">Envoyer mes logs</h3>
-                                <p class="fl-copy">Dans le dossier du mod, double-cliquez sur <b translate="no">Envoyer_mes_logs.bat</b>. Un fichier <span translate="no">COMSPEC_logs_&lt;date&gt;.zip</span> apparaît sur le Bureau, mots de passe et jetons masqués. Glissez-le dans le salon bugs ou help du Discord.</p>
+                                <p class="fl-copy">Ouvrez <b translate="no">%LOCALAPPDATA%\Arma 3</b> (collez-le dans la barre d'adresse de l'Explorateur) et prenez les deux derniers fichiers <span translate="no">.rpt</span>. Retirez tout mot de passe ou jeton, puis glissez-les dans le salon bugs ou help du Discord.</p>
                             </div>
                         </div>
                     </div>

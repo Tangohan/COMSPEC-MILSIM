@@ -15,13 +15,18 @@ $h = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 // [identifiant, libellé, adresse, pastille, groupe du menu « Plus » (vide = toujours visible)]
 $tabs = [
     ['rh_inbox', 'À traiter', 'a-traiter', (int) ($rhInboxActionCount ?? 0), ''],
-    ['roster', 'Tableur', '', 0, ''],
+    ['roster', 'Liste des membres', '', 0, ''],
     ['affectations', 'Affectations', 'affectations', (int) ($counts['no_unit'] ?? 0), ''],
-    ['chaine', 'Chaîne', 'chaine', (int) ($commandChainMissingCount ?? 0), ''],
-    ['qualifications', 'Qualifications', 'qualifications', (int) ($qualificationsExpiringCount ?? 0), ''],
+    ['chaine', 'Chaîne de commandement', 'chaine', (int) ($commandChainMissingCount ?? 0), ''],
+    ['qualifications', 'Qualifications des membres', 'qualifications', (int) ($qualificationsExpiringCount ?? 0), ''],
     ['elevations', 'Élévations', 'elevations', (int) ($elevationOpenCount ?? 0), ''],
-    ['roles', 'Accès', 'roles', 0, 'Organisation'],
-    ['fonctions', 'Emplois', 'fonctions', 0, 'Organisation'],
+    ['adequation', 'Adéquation de l’organisation', 'chaine/adequation', 0, 'Organisation'],
+    ['roles', 'Rôles et accès', 'roles', 0, 'Organisation'],
+    ['registre_droits', 'Registre des droits', 'registre-droits', (int) ($regCounts['expiring'] ?? 0), 'Organisation'],
+    ['circuits', 'Circuits de validation', 'circuits', 0, 'Organisation'],
+    ['positions', 'Positions administratives', 'positions', 0, 'Organisation'],
+    ['fonctions', 'Fonctions et emplois', 'fonctions', 0, 'Organisation'],
+    ['suivi', 'Étapes des dossiers', 'suivi', 0, 'Suivi des dossiers'],
     ['invitations', 'Invitations', 'invitations', 0, 'Suivi des dossiers'],
     ['sans_comptes', 'Sans compte', 'sans-comptes', 0, 'Suivi des dossiers'],
     ['tableaux', 'Tableaux de données', 'tableaux', 0, 'Registre'],
@@ -35,8 +40,13 @@ $tabs = [
 ];
 // Profils simplifiés : retirer les onglets sans usage (même liste que le menu latéral).
 $effTenantType = function_exists('navigation_current_tenant_type') ? navigation_current_tenant_type() : \App\Services\Community\TenantTypeConfig::TYPE_FULL;
-$effRosterOnly = \App\Services\Community\TenantTypeConfig::rosterWithoutAccounts($effTenantType);
-$tabs = array_values(array_filter($tabs, static function (array $tab) use ($effTenantType): bool {
+$effRosterOnly = \App\Services\Community\TenantTypeConfig::rosterBureauMode($effTenantType);
+$effCanSuivi = \App\Support\EffectifsLmsAccess::canViewSuivi(\App\Core\Gate::getInstance());
+$tabs = array_values(array_filter($tabs, static function (array $tab) use ($effTenantType, $effCanSuivi): bool {
+    if ($tab[0] === 'suivi' && !$effCanSuivi) {
+        return false;
+    }
+
     return $tab[2] === '' || !\App\Services\Community\TenantTypeConfig::backOfficePathHidden($effTenantType, effectifs_workspace_path() . '/' . $tab[2]);
 }));
 // L’onglet actif reste toujours visible dans la barre, même s’il est rangé sous « Plus ».
@@ -61,6 +71,11 @@ $lead = match ($active) {
     'invitations' => 'Les liens envoyés pour compléter un profil : qui les a reçus, ouverts, et ce qu’il reste à faire.',
     'sans_comptes' => 'Les personnes qui n’ont pas (encore) de compte : leur fiche, leur invitation, leur rattachement à un compte.',
     'tableaux' => 'Choisissez une source, les colonnes, les filtres : votre tableau se construit comme dans Excel.',
+    'registre_droits' => 'Qui détient quel droit, sur quel périmètre, accordé par qui, depuis quand et jusqu’à quand.',
+    'circuits' => 'Qui donne son avis sur chaque type de demande, dans quel ordre, avant la décision des responsables.',
+    'suivi' => 'Où en est chaque dossier : étapes terminées, prochaine action, retards et relances.',
+    'positions' => 'La situation de chaque membre dans la communauté : en formation, en service actif… et les positions que vous créez.',
+    'chaine', 'adequation' => 'Qui commande qui, et au niveau que chaque échelon attend.',
     default => 'Dossiers des membres : tableur, accès, emplois et suivi.',
 };
 $showTools = empty($jobsReferenceWorkspace);
@@ -69,7 +84,7 @@ $heroCommunity = trim((string) ($communityName ?? ''));
 $statusFilterNow = is_array($rosterFilters ?? null) ? (string) ($rosterFilters['status'] ?? '') : '';
 // Raccourcis propres à la page ouverte.
 $pageActions = match ($active) {
-    'affectations', 'chaine' => [['Ouvrir l’ORBAT', url('back-office/organisation/structure'), '']],
+    'affectations', 'chaine', 'adequation' => [['Ouvrir l’ORBAT', orbat_page_url(), '']],
     'rh_inbox' => [['Membres sans unité', effectifs_workspace_url() . '?sans_affectation=1', '']],
     default => $isMember ? [['Retour au tableur', effectifs_workspace_url(), '']] : [],
 };
@@ -80,7 +95,7 @@ foreach ($tabs as $tab) {
 $memberUnitCode = is_array($effMemberUnitCode ?? null) ? $effMemberUnitCode : null;
 $compColors = ['#f4f4f0', '#34d399', '#60a5fa', '#fbbf24', '#a78bfa', '#38bdf8'];
 ?>
-<div class="bo-eff-workspace bo-eff-workspace--v2" data-effectifs-workspace>
+<div class="bo-eff-workspace bo-eff-workspace--v2<?= $effRosterOnly ? ' bo-eff-workspace--bureau' : '' ?>" data-effectifs-workspace>
     <?php if ($isMember): ?>
     <header class="bo-eff-head bo-eff-head--compact">
         <div class="bo-eff-head__copy">
@@ -112,7 +127,7 @@ $compColors = ['#f4f4f0', '#34d399', '#60a5fa', '#fbbf24', '#a78bfa', '#38bdf8']
                     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Exporter
                 </a>
                 <a class="bo-eff-hb" href="<?= $h(effectifs_workspace_url('nouveau')) ?>">
-                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><?= $effRosterOnly ? 'Ajouter une fiche' : 'Ajouter un membre' ?>
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><?= $effRosterOnly && \App\Services\Community\TenantTypeConfig::recruitsOnDiscordOnly($effTenantType) ? 'Ajouter une fiche' : 'Ajouter un membre' ?>
                 </a>
             </div>
             <?php endif; ?>
@@ -143,11 +158,17 @@ $compColors = ['#f4f4f0', '#34d399', '#60a5fa', '#fbbf24', '#a78bfa', '#38bdf8']
                 </ul>
             </div>
             <?php endif; ?>
+            <?php $kpi = is_array($effKpi ?? null) ? $effKpi : []; ?>
             <nav class="bo-eff-hero__sum" aria-label="Synthèse des effectifs">
                 <a class="bo-eff-sv<?= $statusFilterNow === '' && empty($rosterFilters['sans_affectation']) && empty($rosterFilters['sans_role']) ? ' is-on' : '' ?>" href="<?= $h(effectifs_workspace_url()) ?>">
-                    <span class="bo-eff-sv__t">Tous les membres</span>
+                    <span class="bo-eff-sv__t">Effectifs</span>
                     <span class="bo-eff-sv__v"><?= $total ?></span>
-                    <span class="bo-eff-sv__h"><?= $activeCount ?> actif<?= $activeCount > 1 ? 's' : '' ?></span>
+                    <span class="bo-eff-sv__h"><?= $activeCount ?> actif<?= $activeCount > 1 ? 's' : '' ?> · <?= $inactiveCount ?> inactif<?= $inactiveCount > 1 ? 's' : '' ?></span>
+                </a>
+                <a class="bo-eff-sv" href="<?= $h(effectifs_workspace_url('sans-comptes')) ?>">
+                    <span class="bo-eff-sv__t">Sans compte<i style="background:#0284c7"></i></span>
+                    <span class="bo-eff-sv__v"><?= (int) ($kpi['no_account'] ?? 0) ?></span>
+                    <span class="bo-eff-sv__h">fiches à inviter ou rattacher</span>
                 </a>
                 <a class="bo-eff-sv" href="<?= $h(effectifs_workspace_url('a-traiter')) ?>">
                     <span class="bo-eff-sv__t">À traiter<i style="background:#d97706"></i></span>
@@ -159,15 +180,15 @@ $compColors = ['#f4f4f0', '#34d399', '#60a5fa', '#fbbf24', '#a78bfa', '#38bdf8']
                     <span class="bo-eff-sv__v"><?= (int) ($integrationOpenCount ?? 0) ?></span>
                     <span class="bo-eff-sv__h">parcours d’intégration ouverts</span>
                 </a>
-                <a class="bo-eff-sv" href="<?= $h(effectifs_workspace_url('a-traiter?onglet=surveiller')) ?>">
-                    <span class="bo-eff-sv__t">Absences<i style="background:#d97706"></i></span>
-                    <span class="bo-eff-sv__v"><?= (int) ($hero['absent_today'] ?? 0) ?></span>
-                    <span class="bo-eff-sv__h">absents aujourd’hui</span>
+                <a class="bo-eff-sv" href="<?= $h(effectifs_workspace_url('departs')) ?>">
+                    <span class="bo-eff-sv__t">Arrivées / départs<i style="background:#34d399"></i></span>
+                    <span class="bo-eff-sv__v"><?= (int) ($kpi['arrivals'] ?? 0) ?> / <?= (int) ($kpi['departures'] ?? 0) ?></span>
+                    <span class="bo-eff-sv__h">sur les 30 derniers jours</span>
                 </a>
-                <a class="bo-eff-sv<?= $statusFilterNow === 'inactive' ? ' is-on' : '' ?>" href="<?= $h(effectifs_workspace_url() . '?status=inactive&groupe=liste') ?>">
-                    <span class="bo-eff-sv__t">Inactifs<i style="background:#94a3b8"></i></span>
-                    <span class="bo-eff-sv__v"><?= $inactiveCount ?></span>
-                    <span class="bo-eff-sv__h">comptes inactifs</span>
+                <a class="bo-eff-sv" href="<?= $h(effectifs_workspace_url('qualifications')) ?>">
+                    <span class="bo-eff-sv__t">Qualifications<i style="background:#a78bfa"></i></span>
+                    <span class="bo-eff-sv__v"><?= (int) ($qualificationsExpiringCount ?? 0) ?></span>
+                    <span class="bo-eff-sv__h">expirées ou bientôt échues</span>
                 </a>
             </nav>
         <?php endif; ?>
@@ -176,7 +197,11 @@ $compColors = ['#f4f4f0', '#34d399', '#60a5fa', '#fbbf24', '#a78bfa', '#38bdf8']
 
     <?php if ($effRosterOnly): ?>
     <aside class="bo-eff-bureau" aria-label="Bureau des effectifs">
+        <?php if (\App\Services\Community\TenantTypeConfig::recruitsOnDiscordOnly($effTenantType)): ?>
         <p>Bureau des effectifs : vous tenez le registre comme un tableur. Vos membres n’ont pas besoin de compte, seuls ceux qui gèrent les fiches se connectent. Le recrutement se fait sur votre Discord, pas sur le site.</p>
+        <?php else: ?>
+        <p>Mode bureau : le registre se tient comme un tableur. Les fiches sans compte et l’import de tableur s’ajoutent aux comptes existants, et le recrutement reste ouvert sur le site.</p>
+        <?php endif; ?>
     </aside>
     <?php require __DIR__ . '/_roster_import.php'; ?>
     <?php endif; ?>
@@ -229,15 +254,55 @@ $compColors = ['#f4f4f0', '#34d399', '#60a5fa', '#fbbf24', '#a78bfa', '#38bdf8']
                 <kbd>Ctrl K</kbd>
             </button>
             <?php if ($isMember): ?>
-            <a class="bo-eff-quick__page bo-eff-quick__page--solid" href="<?= $h(effectifs_workspace_url('nouveau')) ?>"><?= $effRosterOnly ? 'Ajouter une fiche' : 'Ajouter un membre' ?></a>
+            <a class="bo-eff-quick__page bo-eff-quick__page--solid" href="<?= $h(effectifs_workspace_url('nouveau')) ?>"><?= $effRosterOnly && \App\Services\Community\TenantTypeConfig::recruitsOnDiscordOnly($effTenantType) ? 'Ajouter une fiche' : 'Ajouter un membre' ?></a>
             <?php endif; ?>
         </div>
         <?php endif; ?>
     </div>
 
+    <?php if (!$isMember && in_array($active, \App\Support\CommandChainNav::SHELL_KEYS, true)): ?>
+        <?php
+        // Sous-navigation « Chaîne de commandement » : pages de l’espace, puis référentiels liés (chacun avec ses droits).
+        $chnCurrent = $active === 'adequation' ? ((string) ($adequacyTab ?? '') === 'echelons' ? 'echelons' : 'adequation') : 'chaine';
+        $chnLinks = \App\Support\CommandChainNav::links($chnCurrent, \App\Support\CommandChainNav::menuAllowed($effTenantType), [
+            'chaine' => (int) ($commandChainMissingCount ?? 0),
+            'adequation' => (int) ($adequacyIssueCount ?? 0),
+        ]);
+        $chnGroups = ['chain' => [], 'ref' => []];
+        foreach ($chnLinks as $chnLink) {
+            $chnGroups[$chnLink['group']][] = $chnLink;
+        }
+        ?>
+        <link rel="stylesheet" href="<?= $h(asset_url('assets/css/eff-chain-page.css')) ?>">
+        <nav class="chn-subnav" aria-label="Chaîne de commandement" data-chn-subnav>
+            <ul class="chn-subnav__list">
+                <?php foreach ($chnGroups['chain'] as $chnLink): ?>
+                <li>
+                    <a class="chn-subnav__a<?= $chnLink['current'] ? ' is-current' : '' ?>" href="<?= $h($chnLink['href']) ?>" data-chn-subnav="<?= $h($chnLink['key']) ?>"<?= $chnLink['current'] ? ' aria-current="page"' : '' ?> title="<?= $h($chnLink['desc']) ?>">
+                        <span><?= $h($chnLink['label']) ?></span>
+                        <?php if ($chnLink['badge'] > 0): ?><span class="chn-subnav__n" data-chn-subnav-n><span class="sr-only">, </span><?= $chnLink['badge'] > 99 ? '99+' : (int) $chnLink['badge'] ?><span class="sr-only"> à voir</span></span><?php endif; ?>
+                    </a>
+                </li>
+                <?php endforeach; ?>
+            </ul>
+            <?php if ($chnGroups['ref'] !== []): ?>
+            <ul class="chn-subnav__list chn-subnav__list--ref" aria-label="Référentiels liés">
+                <?php foreach ($chnGroups['ref'] as $chnLink): ?>
+                <li>
+                    <a class="chn-subnav__a chn-subnav__a--ref" href="<?= $h($chnLink['href']) ?>" title="<?= $h($chnLink['desc']) ?>">
+                        <span><?= $h($chnLink['label']) ?></span>
+                        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6 3h7v7M13 3 4 12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+                    </a>
+                </li>
+                <?php endforeach; ?>
+            </ul>
+            <?php endif; ?>
+        </nav>
+    <?php endif; ?>
+
     <?php
     // Sous-pages refondues le 2026-10-26 : mise en page commune (effectifs-pages.css).
-    $effRedesignedPages = ['rh_integration', 'elevations', 'qualifications', 'chaine', 'affectations', 'fonctions', 'rh_mobility', 'rh_succession', 'rh_roleplay', 'duplicates', 'departures', 'rh_settings'];
+    $effRedesignedPages = ['roles', 'rh_integration', 'elevations', 'qualifications', 'chaine', 'adequation', 'affectations', 'fonctions', 'rh_mobility', 'rh_succession', 'rh_roleplay', 'duplicates', 'departures', 'rh_settings'];
     $effPageClass = !$isMember && in_array($active, $effRedesignedPages, true) ? ' bo-eff-page' : '';
     ?>
     <section class="bo-eff-content<?= $isMember ? ' bo-eff-content--member' : '' ?><?= $effPageClass ?>">

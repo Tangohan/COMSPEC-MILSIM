@@ -55,6 +55,7 @@ use App\Services\Personnel\SenioritySummaryService;
 use App\Services\Steam\SteamWebApiService;
 use App\Core\Gate;
 use App\Support\EffectifsLmsAccess;
+use App\Support\JnetMemberShell;
 use App\Support\OrbatRosterPayload;
 use App\Support\OrgVisibilityCapabilities;
 use App\Support\Profile\PublicFlagCountryCatalog;
@@ -66,6 +67,9 @@ use App\Repositories\OrganizationVisibilityHistoryRepository;
 
 class PersonnelController
 {
+    /** Rend « ma fiche » et sa modification dans la coque JNET (JnetMemberShell) : voir JnetMemberBridge. */
+    public const JNET_MOI_READY = true;
+
     private function roleplayFollowupConfig(int $tenantId): array
     {
         return \App\Services\Personnel\RoleplayFollowupSettings::forTenant($tenantId, $this->tenantRepository);
@@ -247,7 +251,7 @@ class PersonnelController
         return $slug !== '' ? $slug : (string) ($userRow['id'] ?? '');
     }
 
-    /** Formulaire d’édition : sa propre fiche se modifie dans le back-office. */
+    /** Formulaire d’édition : sa propre fiche se modifie dans JNET (/jnet/moi/ma-fiche/modifier). */
     /** @return array<string, mixed> */
     private function communitySettingsForLanguages(int $tenantId): array
     {
@@ -263,14 +267,14 @@ class PersonnelController
     private function personnelEditUrl(array $target, bool $isSelf): string
     {
         return $isSelf
-            ? url('back-office/ma-situation/ma-fiche/modifier')
+            ? jnet_moi_url('ma-fiche/modifier')
             : url('personnel/' . $this->personPathSegment($target) . '/edit');
     }
 
     /** URL de retour vers la fiche (optionnellement vue RH). */
     private function personnelShowRedirectUrl(array $target, bool $isSelf, ?string $viewMode = null): string
     {
-        $base = $isSelf ? url('back-office/ma-situation/ma-fiche') : url('personnel/' . $this->personPathSegment($target));
+        $base = $isSelf ? jnet_moi_url('ma-fiche') : url('personnel/' . $this->personPathSegment($target));
         if ($viewMode === 'rh') {
             return $base . '?view=rh';
         }
@@ -464,6 +468,18 @@ class PersonnelController
 
         $caps = OrgVisibilityCapabilities::fromGate($gate);
         $results = $this->applyDirectoryVisibilityFilter($tenantId, $results, $caps);
+        // Une spécialité peut identifier une personne ou son domaine d'emploi : aucun enrichissement sur les lignes masquées.
+        $specialtyUserIds = array_map(static fn (array $r): int => (int) ($r['id'] ?? 0), array_values(array_filter(
+            $results, static fn (array $r): bool => empty($r['anonymized']) && empty($r['assignment_redacted'])
+        )));
+        $specialtiesByUserId = [];
+        if ($specialtyUserIds !== []) {
+            try {
+                $specialtiesByUserId = (new \App\Services\Personnel\MilitarySpecialtyService())->confirmedForMembers($tenantId, $specialtyUserIds);
+            } catch (\Throwable $e) {
+                error_log('[annuaire] spécialités indisponibles : ' . $e->getMessage());
+            }
+        }
 
         $userIds = [];
         $legacyRoleIdByUserId = [];
@@ -494,6 +510,7 @@ class PersonnelController
             'results' => $results,
             'rolesByUserId' => $rolesByUserId,
             'badgesByUserId' => $badgesByUserId,
+            'specialtiesByUserId' => $specialtiesByUserId,
             'canEditPersonnel' => $this->canStaffEditPersonnel(),
             'currentUserId' => (int) ($user['id'] ?? 0),
             'tenantName' => $tenantName,
@@ -712,12 +729,19 @@ class PersonnelController
             $awardRepo = \App\Core\Container::get(\App\Repositories\QualificationAwardRepository::class);
             $qualifications = $awardRepo->listForUser($uid, (int) $tenantId);
         } catch (\Throwable) {
-            $qualifications = $this->personnelQualificationRepository->listForUser($uid);
+            $qualifications = $this->personnelQualificationRepository->listForUser($uid, (int) $tenantId);
         }
         if (!$isSelf) {
             $qualifications = $this->personnelQualificationRepository->filterForViewer($qualifications, $viewCaps);
+            // Interrupteur « Visible sur le profil » : une qualification masquée par le membre n'apparaît pas aux autres
+            // (la fiche Effectifs du responsable, elle, continue de tout montrer).
+            try {
+                $qualifications = (new \App\Services\Personnel\QualificationDisplayService())
+                    ->visibleOn($qualifications, \App\Services\Personnel\QualificationDisplayService::PROFILE);
+            } catch (\Throwable) {
+            }
         }
-        $serviceHistory = $this->personnelServiceHistoryRepository->listForUser($uid);
+        $serviceHistory = $this->personnelServiceHistoryRepository->listForUser($uid, 50, (int) $tenantId);
         $trainingCertificates = $this->trainingCertificateRepository->listByUserId($uid, (int) $tenantId);
         $lmsEnrollmentsForPersonnel = [];
         foreach ($this->trainingEnrollmentRepository->listByUserId($uid, (int) $tenantId) as $enr) {
@@ -802,6 +826,17 @@ class PersonnelController
         $canStaffEdit = $this->canStaffEditPersonnel();
         $canStaffView = $this->canStaffViewPersonnel();
         $canSensitive = $this->canViewSensitivePersonnel();
+        // Aperçu de visibilité (preview_as) : le lecteur simulé n'a ni les droits du compte réel ni davantage. Avant, seuls les niveaux
+        // « restreint » et « masqué » changeaient : un profil ordinaire s'affichait pareil dans les trois aperçus, avec les notes de
+        // commandement, le dossier roleplay et l'identité privée visibles même en « membre standard ».
+        //   membre standard : ni vue d'encadrement, ni modification, ni données sensibles ;
+        //   cadre           : vue d'encadrement (suivi, dossier roleplay), sans modification ni données sensibles ;
+        //   commandement    : vue d'encadrement, modification et données sensibles.
+        if ($previewAs !== null) {
+            $canStaffView = $previewAs !== 'member';
+            $canStaffEdit = $previewAs === 'command';
+            $canSensitive = $previewAs === 'command';
+        }
         $canManageVisibility = $realCaps->managePersonnelVisibility || $realCaps->bypassAll;
         $rpDossierNeedsAttention = ($isSelf || $canStaffView || $canStaffEdit || $canSensitive)
             && CandidateRpSnapshotService::personnelRpDossierNeedsAttention(is_array($personnelProfile) ? $personnelProfile : []);
@@ -810,6 +845,9 @@ class PersonnelController
             $roleplayTimelineEvents = $this->personnelRoleplayTimelineRepository->listForUser((int) $tenantId, $uid, 80);
         }
         $isReportModerator = function_exists('moderation_user_can_moderate') && moderation_user_can_moderate();
+        if ($previewAs !== null) {
+            $isReportModerator = $previewAs === 'command';
+        }
         /** Accès commandement : tableau de suivi sur la même fiche (sans écran de choix). */
         $canAccessRhView = $canStaffView || $canStaffEdit || $canSensitive;
         $personnelViewRaw = strtolower(trim((string) ($request->query('view', '') ?? '')));
@@ -1177,7 +1215,9 @@ class PersonnelController
                     );
                     if ($staffRetro !== null) {
                         $personnelRecruitmentBilans[] = array_merge($staffRetro, [
-                            'source_label' => 'Bilan équipe (recrutement)',
+                            'source_label' => \App\Support\EnlistmentRetroAutoClose::isAutoClosed($staffRetro)
+                                ? 'Bilan équipe (recrutement) · ' . \App\Support\EnlistmentRetroAutoClose::BADGE_LABEL . ' (néant)'
+                                : 'Bilan équipe (recrutement)',
                             'enlistment_id' => $enlistmentId,
                         ]);
                     }
@@ -1239,14 +1279,18 @@ class PersonnelController
             }
         }
 
-        return Response::view('layout.main', [
+        return JnetMemberShell::view($request, [
             'content' => 'personnel.file',
             'title' => 'Fiche personnel',
             'orgPlace' => $orgPlace,
             'advancementPanel' => $advancementPanel,
             'advancementPanelIsSelf' => $isSelf,
-            'backOfficePageCss' => ['personnel-dossier.css', 'back-office-advancement.css'],
-            'isBackOfficeShell' => str_starts_with($request->path(), '/back-office/ma-situation'),
+            // Dans JNET : tailwind avant les feuilles de JNET, feuilles et scripts que layout.main chargeait via personnelFilePage.
+            'jnetPageCssFirst' => JnetMemberShell::wants($request) ? ['tailwind.css'] : [],
+            'jnetPageJs' => JnetMemberShell::wants($request) ? ['personnel-file-hub.js', 'decorations-rack.js', 'alpine.min.js'] : [],
+            'backOfficePageCss' => JnetMemberShell::wants($request)
+                ? ['personnel-dossier.css', 'back-office-advancement.css', 'personnel-file.css', 'personnel-file-refresh.css', 'decorations-kit.css', 'jnet_moi_fiche.css']
+                : ['personnel-dossier.css', 'back-office-advancement.css'],
             'boPageGroup' => 'Opérateur',
             'boPageKicker' => 'OPÉRATEUR · DOSSIER',
             'boPageTitle' => 'Ma fiche',
@@ -1385,7 +1429,7 @@ class PersonnelController
         if ($returnTo === 'edit') {
             $redirect = $this->personnelEditUrl($target, $isSelf);
         } else {
-            $redirect = $isSelf ? url('back-office/ma-situation/ma-fiche') : url('personnel/' . $this->personPathSegment($target));
+            $redirect = $isSelf ? jnet_moi_url('ma-fiche') : url('personnel/' . $this->personPathSegment($target));
         }
         return Response::redirect($redirect);
     }
@@ -1601,7 +1645,7 @@ class PersonnelController
         $notes = trim((string) ($request->input('admin_notes') ?? ''));
         $this->personnelExtrasRepository->updateAdminNotes((int) $target['id'], $notes);
         $this->personnelProfileRepository->updateCommandNotes((int) $target['id'], $notes);
-        $redirect = $isSelf ? url('personnel/me') : url('personnel/' . $this->personPathSegment($target));
+        $redirect = $isSelf ? jnet_moi_url('ma-fiche') : url('personnel/' . $this->personPathSegment($target));
         return Response::redirect($redirect);
     }
 
@@ -1908,7 +1952,7 @@ class PersonnelController
         return $this->edit($request, $params);
     }
 
-    /** Édition de sa propre fiche dans le back-office (Ma situation › Ma fiche › Modifier). */
+    /** Édition de sa propre fiche dans JNET (Ma situation › Ma fiche › Modifier). */
     public function editSelfBackOffice(Request $request, array $params = []): Response
     {
         $currentUser = $this->authService->user();
@@ -1951,12 +1995,12 @@ class PersonnelController
             return Response::redirect($returnToEffectifs ? $memberUrl . '#modifier-dossier' : $memberUrl);
         }
         $inBackOffice = !empty($params['_bo']);
-        // Sa propre fiche se modifie désormais dans le back-office ; les anciennes adresses
+        // Sa propre fiche se modifie désormais dans JNET ; les anciennes adresses
         // (/personnel/me/edit, /personnel/{id}/edit) y renvoient en gardant les paramètres.
         if ($isSelf && !$fromEffectifs && !$inBackOffice) {
             $qs = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_QUERY);
 
-            return Response::redirect(url('back-office/ma-situation/ma-fiche/modifier') . ($qs !== '' ? '?' . $qs : ''));
+            return Response::redirect(jnet_moi_url('ma-fiche/modifier') . ($qs !== '' ? '?' . $qs : ''));
         }
         $uid = (int) $target['id'];
         $personnelProfile = $this->personnelProfileRepository->getByUserId($uid);
@@ -2032,7 +2076,9 @@ class PersonnelController
         $rpTutorChoices = [];
         $roleplayEventTypes = ['entretien', 'medical', 'rotation', 'formation', 'recrutement', 'tutorat', 'administratif'];
         if ($roleplayFollowupConfig['enabled'] && ($isSelf || $this->canStaffEditPersonnel())) {
-            foreach ($this->userRepository->allForTenant($tenantId) as $u) {
+            $allUsers = $this->userRepository->allForTenant($tenantId);
+            \App\Support\MemberIdentity::preload($tenantId, array_map(static fn (array $u): int => (int) ($u['id'] ?? 0), $allUsers));
+            foreach ($allUsers as $u) {
                 if (($u['status'] ?? 'active') !== 'active') {
                     continue;
                 }
@@ -2040,7 +2086,7 @@ class PersonnelController
                 if ($id < 1) {
                     continue;
                 }
-                $label = trim((string) ($u['display_name'] ?? '')) ?: (trim((string) ($u['callsign'] ?? '')) ?: trim((string) ($u['email'] ?? '')));
+                $label = member_label(['id' => $id, 'display_name' => (string) ($u['display_name'] ?? ''), 'callsign' => (string) ($u['callsign'] ?? '')], 'list', $tenantId);
                 if ($label === '') {
                     $label = 'Compte #' . $id;
                 }
@@ -2104,7 +2150,8 @@ class PersonnelController
             ->resolvedForUsers($tenantId, [$uid], $gameLanguageCommunity)[$uid]
             ?? \App\Support\CommunityLanguages::resolveMember(null, null, $gameLanguageCommunity);
 
-        return Response::view($embeddedInEffectifs ? 'personnel.edit' : ($fromEffectifs ? 'layout.effectifs_lms' : 'layout.main'), [
+        $editView = $embeddedInEffectifs ? 'personnel.edit' : ($fromEffectifs ? 'layout.effectifs_lms' : 'layout.main');
+        $editVars = [
             'content' => 'personnel.edit',
             'memberTrigram' => $this->memberTrigramForFile((int) $tenantId, (int) $uid),
             'gameLanguage' => $gameLanguage,
@@ -2175,7 +2222,11 @@ class PersonnelController
             'pendingOrbatCorrection' => Container::get(\App\Repositories\PersonnelCorrectionRequestRepository::class)
                 ->hasPendingForTarget($tenantId, $uid),
             'orbatCorrectionHistory' => $this->buildOrbatCorrectionHistory($tenantId, $uid),
-            'backOfficePageCss' => ['personnel-dossier.css', 'decorations-kit.css', 'personnel-edit-refresh.css', 'back-office-corrections.css'],
+            'jnetPageCssFirst' => ['tailwind.css'],
+            'jnetPageJs' => ['decorations-rack.js', 'alpine.min.js'],
+            'backOfficePageCss' => JnetMemberShell::wants($request)
+                ? ['personnel-dossier.css', 'decorations-kit.css', 'personnel-edit-refresh.css', 'back-office-corrections.css', 'jnet_moi_fiche.css']
+                : ['personnel-dossier.css', 'decorations-kit.css', 'personnel-edit-refresh.css', 'back-office-corrections.css'],
             'canManageVisibility' => $canManageVisibility,
             'personnelVisibility' => $editVisMeta,
             'personnelVisibilityConsequence' => VisibilityLevel::consequence($editVisMeta['visibility_level'], 'personnel'),
@@ -2187,7 +2238,9 @@ class PersonnelController
                 VisibilityLevel::HIDDEN => VisibilityLevel::label(VisibilityLevel::HIDDEN),
             ],
             'visibilityPreviewBaseUrl' => url('personnel/' . $this->personPathSegment($target)),
-        ]);
+        ];
+
+        return $editView === 'layout.main' ? JnetMemberShell::view($request, $editVars) : Response::view($editView, $editVars);
     }
 
     public function updatePortrait(Request $request, array $params = []): Response
@@ -2257,14 +2310,14 @@ class PersonnelController
     private function personnelPortraitEditUrl(array $target, bool $isSelf, bool $fromEffectifs, bool $fromCorrections = false): string
     {
         if ($fromCorrections) {
-            return url('back-office/personnel/corrections') . '?membre=' . (int) ($target['id'] ?? 0);
+            return \App\Support\BackOfficeTabs::urlFor('back-office/personnel/corrections', ['membre' => (int) ($target['id'] ?? 0)]);
         }
         if ($fromEffectifs) {
             return effectifs_workspace_url('membres/' . (int) ($target['id'] ?? 0)) . '#edit-portrait';
         }
 
         $base = $isSelf
-            ? url('personnel/me/edit')
+            ? jnet_moi_url('ma-fiche/modifier')
             : url('personnel/' . $this->personPathSegment($target) . '/edit');
 
         return $base . '#edit-portrait';
@@ -2279,7 +2332,7 @@ class PersonnelController
         }
         if (!$request->isPost() || !Csrf::validate($request->input('_csrf_token'))) {
             Session::flash('error', 'Session expirée.');
-            return Response::redirect(url('personnel/me'));
+            return Response::redirect(jnet_moi_url('ma-fiche'));
         }
         $raw = (string) ($params['id'] ?? '');
         $target = $this->resolvePersonnelTarget($raw, $tenantId, (int) $currentUser['id']);
@@ -2646,7 +2699,7 @@ class PersonnelController
             $oldTutorId = (int) ($existingProfile['rp_tutor_user_id'] ?? 0);
             if ($newTutorId > 0 && $newTutorId !== $oldTutorId) {
                 $tu = $this->userRepository->findById($newTutorId, $tenantId);
-                $tuLabel = $tu ? (trim((string) ($tu['display_name'] ?? '')) ?: trim((string) ($tu['callsign'] ?? ''))) : ('#' . $newTutorId);
+                $tuLabel = $tu ? member_label(['id' => $newTutorId, 'display_name' => (string) ($tu['display_name'] ?? ''), 'callsign' => (string) ($tu['callsign'] ?? '')], 'list', $tenantId) : ('#' . $newTutorId);
                 $this->personnelRoleplayTimelineRepository->addEvent(
                     $tenantId,
                     (int) $target['id'],

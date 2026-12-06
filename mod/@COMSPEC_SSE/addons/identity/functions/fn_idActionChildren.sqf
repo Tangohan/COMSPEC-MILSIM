@@ -1,5 +1,5 @@
 /*
-    Sous-actions ACE du contrôle d'identité, calculées à l'ouverture du menu (insertChildren) : rien par image.
+    Sous-actions ACE du vérification d'identité, calculées à l'ouverture du menu (insertChildren) : rien par image.
     [_mode, _target, _player, _arg] call comspec_sse_fnc_idActionChildren -> [[action, [], cible]…]
       tokens   documents que la cible m'a présentés (jeton encore valable) : examiner / saisir
       found    documents trouvés à la dernière fouille de la cible : examiner / saisir
@@ -107,8 +107,10 @@ switch (_mode) do {
         {
             [format ["COMSPEC_ID_Read_%1", _forEachIndex], _x call _nameOf, {
                 params ["_t", "_p", "_args"];
-                ["send", ["begin", [_p, "view", _args select 0]]] call comspec_sse_fnc_idClient;
-                [2, "Lecture du document…", { params ["_cls"]; ["send", ["view", [player, _cls]]] call comspec_sse_fnc_idClient; }, [_args select 0]] call comspec_sse_fnc_progressAction;
+                // Mon propre papier : la visionneuse s'ouvre tout de suite (ni barre de progression ni message d'interruption).
+                // Classe retenue pour le bouton PRÉSENTER de la visionneuse (fn_idP2pClient « fromViewer »).
+                missionNamespace setVariable ["comspec_sse_idOwnViewCls", _args select 0];
+                ["send", ["view", [player, _args select 0]]] call comspec_sse_fnc_idClient;
             }, [_x], {}, "\z\comspec_sse\addons\identity\data\icon_card_ca.paa"] call _add;
         } forEach _mine;
     };

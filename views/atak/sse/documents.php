@@ -79,6 +79,9 @@ $whenLabel = static function (?string $raw): string {
 };
 
 $excerpt = static function (string $body): string {
+    if (\App\Support\SseRichText::isRich($body)) {
+        $body = \App\Support\SseRichText::plainText($body);
+    }
     $clean = preg_replace('/\[\[[^\]]*\]\]/u', '[caviardé]', $body) ?? $body;
     $clean = preg_replace('/^\s*[A-ZÉÈÀÇ0-9 \-]{3,}\s*$/mu', ' ', $clean) ?? $clean;
     $clean = trim(preg_replace('/\s+/u', ' ', $clean) ?? '');
@@ -94,7 +97,6 @@ foreach ($statusLabels as $key => $label) {
 <section class="sse-desk-hero" aria-labelledby="sse-desk-title">
     <div class="sse-desk-hero__main">
         <div class="sse-desk-hero__kicker">
-            <span class="interest-hero__ref">ATH-SSE-REDAC</span>
             <span class="badge badge--red">Diffusion restreinte</span>
         </div>
         <h1 id="sse-desk-title">Atelier de rédaction</h1>

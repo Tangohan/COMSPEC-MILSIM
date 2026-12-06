@@ -108,6 +108,7 @@ class Container
             \App\Services\Community\DefaultTenantSessionService::class => new \App\Services\Community\DefaultTenantSessionService(
                 self::get(UserRepository::class),
                 self::get(AuthService::class),
+                self::get(TenantRepository::class),
             ),
             \App\Services\Community\AtakCommunityMigrationService::class => new \App\Services\Community\AtakCommunityMigrationService(
                 self::get(UserRepository::class),
@@ -650,18 +651,51 @@ class Container
             \App\Services\Email\MailBudgetGate::class => new \App\Services\Email\MailBudgetGate(
                 self::get(\App\Repositories\EmailDeliveryRepository::class)
             ),
+            \App\Services\Recruitment\EnlistmentRetroAutoCloseService::class => new \App\Services\Recruitment\EnlistmentRetroAutoCloseService(
+                self::get(\App\Repositories\EnlistmentRecruitmentEngagementRepository::class),
+                self::get(\App\Repositories\EnlistmentTimelineRepository::class),
+                self::get(TenantRepository::class),
+                self::get(\App\Repositories\MemberNotificationRepository::class)
+            ),
+            \App\Services\Cron\Jobs\RecruitmentRetroAutoCloseCronJob::class => new \App\Services\Cron\Jobs\RecruitmentRetroAutoCloseCronJob(
+                self::get(\App\Services\Recruitment\EnlistmentRetroAutoCloseService::class)
+            ),
+            \App\Services\Cron\Jobs\TenantDataUpkeepCronJob::class => new \App\Services\Cron\Jobs\TenantDataUpkeepCronJob(
+                self::get(TenantRepository::class),
+                self::get(\App\Services\Advancement\GradeScaleTemplateService::class),
+                self::get(\App\Repositories\AtakRealismRepository::class)
+            ),
+            \App\Services\Cron\Jobs\ContactMailSyncCronJob::class => new \App\Services\Cron\Jobs\ContactMailSyncCronJob(),
+            \App\Repositories\DataCampaignRepository::class => new \App\Repositories\DataCampaignRepository(),
+            \App\Services\DataCampaign\DataCampaignService::class => new \App\Services\DataCampaign\DataCampaignService(
+                self::get(\App\Repositories\DataCampaignRepository::class)
+            ),
+            \App\Services\Cron\Jobs\AtakMarkerCycleCronJob::class => new \App\Services\Cron\Jobs\AtakMarkerCycleCronJob(),
+            \App\Services\Cron\Jobs\DataCampaignCronJob::class => new \App\Services\Cron\Jobs\DataCampaignCronJob(
+                self::get(\App\Services\DataCampaign\DataCampaignService::class)
+            ),
+            \App\Controllers\Web\MemberDataCampaignController::class => new \App\Controllers\Web\MemberDataCampaignController(
+                self::get(AuthService::class),
+                self::get(\App\Services\DataCampaign\DataCampaignService::class),
+                self::get(\App\Repositories\DataCampaignRepository::class)
+            ),
+            \App\Controllers\Admin\Organization\DataCampaignAdminController::class => new \App\Controllers\Admin\Organization\DataCampaignAdminController(
+                self::get(\App\Services\DataCampaign\DataCampaignService::class),
+                self::get(\App\Repositories\DataCampaignRepository::class)
+            ),
             \App\Services\Cron\Jobs\MailQueueCronJob::class => new \App\Services\Cron\Jobs\MailQueueCronJob(
                 new \App\Services\Email\MailQueueProcessor(
                     self::get(\App\Repositories\AsyncJobRepository::class),
                     self::get(\App\Services\EmailService::class)
                 )
             ),
+            \App\Services\Email\OpsMailDigestService::class => new \App\Services\Email\OpsMailDigestService(
+                new \App\Repositories\EmailDigestRepository(),
+                self::get(\App\Services\EmailService::class),
+                self::get(\App\Services\Email\MailBudgetGate::class)
+            ),
             \App\Services\Cron\Jobs\OpsMailDigestCronJob::class => new \App\Services\Cron\Jobs\OpsMailDigestCronJob(
-                new \App\Services\Email\OpsMailDigestService(
-                    new \App\Repositories\EmailDigestRepository(),
-                    self::get(\App\Services\EmailService::class),
-                    self::get(\App\Services\Email\MailBudgetGate::class)
-                )
+                self::get(\App\Services\Email\OpsMailDigestService::class)
             ),
             \App\Repositories\AtakReportRoutingRepository::class => new \App\Repositories\AtakReportRoutingRepository(),
             \App\Services\Tactical\AtakBridgeModulesService::class => new \App\Services\Tactical\AtakBridgeModulesService(),
@@ -705,6 +739,7 @@ class Container
                     self::get(\App\Services\Cron\Jobs\SenioritySyncCronJob::class),
                     self::get(\App\Services\Cron\Jobs\ModerationQuarantineExpireCronJob::class),
                     self::get(\App\Services\Cron\Jobs\RecruitmentRetroRemindersCronJob::class),
+                    self::get(\App\Services\Cron\Jobs\RecruitmentRetroAutoCloseCronJob::class),
                     self::get(\App\Services\Cron\Jobs\HrWeeklyDigestCronJob::class),
                     self::get(\App\Services\Cron\Jobs\AccountDeletionAnonymizeCronJob::class),
                     self::get(\App\Services\Cron\Jobs\TrainingForgottenDocsDigestCronJob::class),
@@ -722,17 +757,24 @@ class Container
                     self::get(\App\Services\Cron\Jobs\SseAnalystDigestCronJob::class),
                     self::get(\App\Services\Cron\Jobs\SseSyncMaintenanceCronJob::class),
                     self::get(\App\Services\Cron\Jobs\MemberIntegrationDailyCronJob::class),
+                    new \App\Services\Cron\Jobs\AccessRegisterExpiryCronJob(self::get(TenantRepository::class)),
                     self::get(\App\Services\Cron\Jobs\PersonnelAutoAdvancementCronJob::class),
                     self::get(\App\Services\Cron\Jobs\AdvancementSeniorityCronJob::class),
+                    self::get(\App\Services\Cron\Jobs\MemberGradeScheduleCronJob::class),
                     self::get(\App\Services\Cron\Jobs\PhotoCompressCronJob::class),
                     self::get(\App\Services\Cron\Jobs\PlanEndWarningCronJob::class),
                     self::get(\App\Services\Cron\Jobs\LowMemberOrgRemindersCronJob::class),
                     self::get(\App\Services\Cron\Jobs\YearReviewMailCronJob::class),
                     self::get(\App\Services\Cron\Jobs\AcademyAutoValidationCronJob::class),
                     self::get(\App\Services\Cron\Jobs\DiscordLinkedRolesSyncCronJob::class),
+                    self::get(\App\Services\Cron\Jobs\TenantDataUpkeepCronJob::class),
                     self::get(\App\Services\Cron\Jobs\MailQueueCronJob::class),
+                    self::get(\App\Services\Cron\Jobs\ContactMailSyncCronJob::class),
+                    self::get(\App\Services\Cron\Jobs\DataCampaignCronJob::class),
+                    self::get(\App\Services\Cron\Jobs\AtakMarkerCycleCronJob::class),
                     self::get(\App\Services\Cron\Jobs\OpsMailDigestCronJob::class),
                     self::get(\App\Services\Cron\Jobs\AthenaHeritageSnapshotCronJob::class),
+                    new \App\Services\Cron\Jobs\RoleplaySessionAppCronJob(),
                 ],
                 self::get(\App\Repositories\CronJobRunRepository::class)
             ),
@@ -1295,6 +1337,17 @@ class Container
             \App\Repositories\PersonnelAssignmentRepository::class => new \App\Repositories\PersonnelAssignmentRepository(),
             \App\Repositories\PersonnelServiceHistoryRepository::class => new \App\Repositories\PersonnelServiceHistoryRepository(),
             \App\Repositories\GradeRepository::class => new \App\Repositories\GradeRepository(),
+            \App\Repositories\MemberGradeScheduleRepository::class => new \App\Repositories\MemberGradeScheduleRepository(),
+            \App\Services\Personnel\MemberGradeScheduleService::class => new \App\Services\Personnel\MemberGradeScheduleService(
+                self::get(\App\Repositories\MemberGradeScheduleRepository::class),
+                self::get(UserRepository::class),
+                self::get(\App\Repositories\GradeRepository::class),
+                self::get(\App\Services\Personnel\PersonnelStructureChangeNotificationService::class),
+                self::get(\App\Services\Personnel\PersonnelServiceHistoryWriter::class),
+            ),
+            \App\Services\Cron\Jobs\MemberGradeScheduleCronJob::class => new \App\Services\Cron\Jobs\MemberGradeScheduleCronJob(
+                self::get(\App\Services\Personnel\MemberGradeScheduleService::class)
+            ),
             \App\Repositories\TenantMatriculeConfigRepository::class => new \App\Repositories\TenantMatriculeConfigRepository(),
             \App\Services\Personnel\MatriculeService::class => new \App\Services\Personnel\MatriculeService(
                 self::get(\App\Repositories\TenantMatriculeConfigRepository::class),
@@ -1948,6 +2001,20 @@ class Container
             \App\Repositories\WorkTaskRepository::class => new \App\Repositories\WorkTaskRepository(),
             \App\Repositories\MissionDutyAssignmentRepository::class => new \App\Repositories\MissionDutyAssignmentRepository(),
             \App\Repositories\DutyRosterRepository::class => new \App\Repositories\DutyRosterRepository(),
+            \App\Repositories\WorkflowRepository::class => new \App\Repositories\WorkflowRepository(),
+            \App\Services\Workflow\ApproverResolver::class => new \App\Services\Workflow\ApproverResolver(),
+            \App\Repositories\WorkflowCircuitRepository::class => new \App\Repositories\WorkflowCircuitRepository(),
+            \App\Services\Workflow\WorkflowCircuits::class => new \App\Services\Workflow\WorkflowCircuits(
+                self::get(\App\Repositories\WorkflowCircuitRepository::class),
+            ),
+            \App\Services\Workflow\WorkflowEngine::class => new \App\Services\Workflow\WorkflowEngine(
+                self::get(\App\Repositories\WorkflowRepository::class),
+                self::get(\App\Repositories\WorkTaskRepository::class),
+                self::get(\App\Services\Workflow\ApproverResolver::class),
+                self::get(\App\Repositories\MemberNotificationRepository::class),
+                null,
+                self::get(\App\Services\Workflow\WorkflowCircuits::class),
+            ),
             \App\Services\Workflow\WorkTaskService::class => new \App\Services\Workflow\WorkTaskService(
                 self::get(\App\Repositories\WorkTaskRepository::class),
                 self::get(\App\Repositories\DutyRosterRepository::class),
@@ -2546,6 +2613,41 @@ class Container
                 self::get(\App\Repositories\UnitRepository::class),
                 self::get(\App\Repositories\PersonnelJobRoleRepository::class)
             ),
+            \App\Repositories\MemberIntegrationPackageRepository::class => new \App\Repositories\MemberIntegrationPackageRepository(),
+            \App\Services\MemberIntegration\LiveIntegrationPorts::class => new \App\Services\MemberIntegration\LiveIntegrationPorts(
+                self::get(\App\Services\Recruitment\EnlistmentAcceptanceProvisioningService::class),
+                self::get(\App\Repositories\EnlistmentRepository::class),
+                self::get(\App\Repositories\EnlistmentTimelineRepository::class),
+                self::get(\App\Repositories\PersonnelRoleplayTimelineRepository::class),
+                self::get(\App\Services\Personnel\QualificationAwardRuleService::class),
+                self::get(\App\Repositories\QualificationAwardRepository::class),
+                self::get(\App\Services\Training\TrainingAssignmentService::class),
+                self::get(\App\Repositories\TrainingEnrollmentRepository::class),
+                self::get(UserRepository::class),
+                self::get(TenantRepository::class),
+                self::get(\App\Repositories\GradeRepository::class),
+                self::get(\App\Repositories\UnitRepository::class),
+                self::get(\App\Repositories\PersonnelJobRoleRepository::class),
+                self::get(\App\Repositories\RoleRepository::class),
+                self::get(\App\Services\EmailService::class),
+                self::get(\App\Repositories\UserNotificationPreferencesRepository::class)
+            ),
+            \App\Services\MemberIntegration\MemberIntegrationPackageService::class => new \App\Services\MemberIntegration\MemberIntegrationPackageService(
+                \App\Core\Database::getPdo(),
+                self::get(\App\Repositories\MemberIntegrationPackageRepository::class),
+                self::get(\App\Repositories\EnlistmentRepository::class),
+                self::get(\App\Services\MemberIntegration\LiveIntegrationPorts::class)
+            ),
+            \App\Controllers\Admin\AdminIntegrationPackagesController::class => new \App\Controllers\Admin\AdminIntegrationPackagesController(
+                self::get(\App\Repositories\MemberIntegrationPackageRepository::class),
+                self::get(\App\Repositories\EnlistmentRepository::class),
+                self::get(\App\Repositories\RecruitmentOpeningRepository::class),
+                self::get(\App\Repositories\RoleRepository::class),
+                self::get(\App\Repositories\UnitRepository::class),
+                self::get(\App\Repositories\PersonnelJobRoleRepository::class),
+                self::get(UserRepository::class),
+                self::get(TenantRepository::class)
+            ),
             \App\Controllers\Admin\AdminRecruitmentDiscordQuestionsController::class => new \App\Controllers\Admin\AdminRecruitmentDiscordQuestionsController(
                 self::get(\App\Repositories\RecruitmentDiscordQuestionRepository::class),
                 self::get(\App\Repositories\EnlistmentRepository::class)
@@ -3044,6 +3146,7 @@ class Container
             \App\Repositories\MapShapeRepository::class => new \App\Repositories\MapShapeRepository(),
             \App\Repositories\LaserCodeRepository::class => new \App\Repositories\LaserCodeRepository(),
             \App\Repositories\ArmaPlaytimeRepository::class => new \App\Repositories\ArmaPlaytimeRepository(),
+            \App\Repositories\PlayerSessionRepository::class => new \App\Repositories\PlayerSessionRepository(),
             // Heures de vol du tableur des effectifs : sans cette entrée, l'appel levait « Unknown service » et la colonne restait vide.
             \App\Repositories\AtakDistanceRepository::class => new \App\Repositories\AtakDistanceRepository(),
             \App\Repositories\TacticalBriefingSlideRepository::class => new \App\Repositories\TacticalBriefingSlideRepository(),

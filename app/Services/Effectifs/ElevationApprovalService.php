@@ -358,12 +358,33 @@ class ElevationApprovalService
      * } $proposal
      * @return array{ok:bool,message:string,applied:list<string>,record?:string}
      */
+    /**
+     * La proposition accorde-t-elle un niveau d'accès ou des droits ? Grade, emploi et unité n'en accordent pas.
+     * Sert à réserver ces décisions aux responsables des accès (voir EffectifsWorkspaceController).
+     *
+     * @param array<string, mixed> $proposal
+     */
+    public static function proposalGrantsAccess(array $proposal): bool
+    {
+        $permissionIds = is_array($proposal['permission_ids'] ?? null) ? $proposal['permission_ids'] : [];
+
+        return (int) ($proposal['role_id'] ?? 0) > 0 || array_filter(array_map('intval', $permissionIds)) !== [];
+    }
+
     public function applyApprovedChanges(
         int $tenantId,
         int $targetUserId,
         array $proposal,
         ?int $actorUserId = null
     ): array {
+        // Personne ne s'accorde un rôle ou un droit à soi-même : un autre responsable doit décider.
+        if (\App\Services\Operator\OperatorAccessRequestService::grantsToSelf($targetUserId, $actorUserId, $proposal)) {
+            return [
+                'ok' => false,
+                'message' => 'Vous ne pouvez pas vous accorder un rôle ou un droit à vous-même. Un autre responsable doit traiter cette demande.',
+                'applied' => [],
+            ];
+        }
         $user = $this->userRepository->findById($targetUserId, $tenantId);
         if (!$user) {
             return ['ok' => false, 'message' => 'Membre introuvable.', 'applied' => []];

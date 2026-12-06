@@ -10,7 +10,7 @@ if (!$showPersonnel && !$showOffers) {
 }
 
 $csrf = htmlspecialchars((string) ($rh['csrf'] ?? ''), ENT_QUOTES, 'UTF-8');
-$workspaceUrl = (string) ($rh['workspace_url'] ?? url('back-office/ma-situation/mes-demarches'));
+$workspaceUrl = (string) ($rh['workspace_url'] ?? url('jnet/moi/mes-demarches'));
 $offers = is_array($rh['offers'] ?? null) ? $rh['offers'] : [];
 $absenceReady = !empty($rh['absence_ready']);
 $activeAbsences = is_array($rh['active_absences'] ?? null) ? $rh['active_absences'] : [];
@@ -218,6 +218,7 @@ $absencePeriodLabel = static function (array $row) use ($formatAbsenceDate): str
                     <label for="dash-rh-mob-type">Type de demande</label>
                     <select id="dash-rh-mob-type" name="request_type">
                         <?php foreach ($mobilityTypeLabels as $k => $lab): ?>
+                            <?php if (in_array((string) $k, \App\Repositories\PersonnelMobilityRequestRepository::RETIRED_TYPES, true)) { continue; } ?>
                             <option value="<?= htmlspecialchars((string) $k, ENT_QUOTES, 'UTF-8') ?>" <?= $k === 'career_wish' ? 'selected' : '' ?>><?= htmlspecialchars((string) $lab, ENT_QUOTES, 'UTF-8') ?></option>
                         <?php endforeach; ?>
                     </select>

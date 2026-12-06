@@ -85,6 +85,26 @@ if (function_exists('i18n_phrase')) {
 
 $canAdmin = function_exists('can') && (can('admin.organization') || can('admin.access'));
 $canOpenBackOffice = (int) (\App\Core\Session::get('user_id') ?? 0) > 0;
+// Un membre sans rôle de gestion n'a rien à faire dans le back-office : son espace est JNET (/jnet/moi). Sans JNET
+// (profils Effectifs et Carte ATAK), l'arrivée est le tableau de bord : on masque alors l'entrée, qui ne ferait que recharger.
+$boPlainMember = false;
+$boHref = url('back-office');
+$boPath = 'back-office';
+if ($canOpenBackOffice && class_exists(\App\Support\PortalAccessChoice::class)) {
+    try {
+        $boPlainMember = \App\Support\PortalAccessChoice::isPlainMember();
+    } catch (\Throwable) {
+        $boPlainMember = false;
+    }
+    if ($boPlainMember) {
+        $boHref = \App\Support\PortalAccessChoice::plainMemberHome();
+        // Chemin de filtrage : l'espace du membre (/jnet/moi) est ouvert à tout membre connecté, comme l'était la racine du back-office.
+        $boPath = 'jnet/moi';
+        if ($boHref === url('dashboard')) {
+            $canOpenBackOffice = false;
+        }
+    }
+}
 $showStaff = !empty($show_staff_enlistments) || $canAdmin;
 $canRecruit = $showStaff || (function_exists('can') && can('organization.recruitment.manage'));
 $canDocsMenu = !function_exists('can') || can('documents.view');
@@ -130,6 +150,11 @@ $navItems = [
 ];
 $navItems[] = ['key' => 'academy', 'label' => 'Academy', 'href' => url('academy'), 'path' => 'academy'];
 $navItems[] = ['key' => 'effectifs', 'label' => 'Effectifs', 'href' => url('personnel'), 'path' => 'personnel'];
+// Poste TOC web : entrée directe, seulement pour qui tient le poste (pas de lien mort pour les autres).
+$canToc = function_exists('can') && (can('atak.toc.use') || can('atak.toc.manage') || can('admin.organization'));
+if ($canToc) {
+    $navItems[] = ['key' => 'toc', 'label' => 'TOC', 'href' => url('atak/toc'), 'path' => 'atak/toc'];
+}
 if ($headerNoOrg) {
     $navItems[] = ['key' => 'registre', 'label' => 'Registre des unités', 'href' => url('communities'), 'path' => 'communities'];
 }
@@ -142,7 +167,7 @@ if ($canRecruit) {
     ];
 }
 if ($canOpenBackOffice) {
-    $navItems[] = ['key' => 'admin', 'label' => $canAdmin ? 'Gestion' : 'Mon espace', 'href' => url('back-office'), 'path' => 'back-office'];
+    $navItems[] = ['key' => 'admin', 'label' => $canAdmin ? 'Gestion' : 'Mon espace', 'href' => $boHref, 'path' => $boPath];
 }
 $navItems = array_values(array_filter(
     $navItems,
@@ -184,10 +209,19 @@ $espaceLinks = [
     ['abbr' => 'OPS', 'label' => 'Manœuvres', 'desc' => 'Calendrier opérationnel', 'href' => url('evenements'), 'path' => 'evenements'],
     ['abbr' => 'ORB', 'label' => 'ORBAT', 'desc' => 'Structure et effectifs', 'href' => url('orbat'), 'path' => 'orbat'],
     ['abbr' => 'ATK', 'label' => 'ATAK', 'desc' => 'Carte tactique', 'href' => url('atak'), 'path' => 'atak'],
+    // Bureau SSE : même porte que le portail (commandement ou membre habilité) ; jamais pour un invité.
+    ...(\App\Support\EspacesMenu::canEnterSse() ? [\App\Support\EspacesMenu::sseEntry()] : []),
+    // Outils de chaque membre (identités, papiers, fichiers, matériel) : tuile bleue pour la distinguer des
+    // espaces ; seulement pour un membre connecté d'une communauté.
+    ...\App\Services\Operator\OperatorHubCatalog::spaceTiles((int) (\App\Core\Session::get('user_id') ?? 0) > 0 && (int) (\App\Core\Session::get('tenant_id') ?? 0) > 0),
     ['abbr' => 'FRM', 'label' => 'Formations', 'desc' => 'Catalogue et parcours', 'href' => url('academy/catalogue'), 'path' => 'academy/formations'],
     // Accès direct à son parcours dans l'Academy, filtré comme le reste (module formation).
     ['abbr' => 'MES', 'label' => 'Mes formations', 'desc' => 'Mon parcours et mes inscriptions', 'href' => url('academy/courses'), 'path' => 'academy/formations'],
 ];
+if ($canToc) {
+    $espaceLinks[] = ['abbr' => 'TOC', 'label' => 'Poste TOC', 'desc' => 'Console du poste de commandement', 'href' => url('atak/toc'), 'path' => 'atak/toc'];
+    $espaceLinks[] = ['abbr' => 'PLN', 'label' => 'Plans d’opération', 'desc' => 'Préparer et envoyer en jeu', 'href' => url('atak/toc/plans'), 'path' => 'atak/toc/plans'];
+}
 if ($canRecruit) {
     $espaceLinks[] = [
         'abbr' => 'REC',
@@ -200,23 +234,18 @@ if ($canRecruit) {
 if ($canOpenBackOffice) {
     $espaceLinks[] = [
         'abbr' => 'BO',
-        'label' => $canAdmin ? 'Back-office' : 'Mon back-office',
-        'desc' => $canAdmin ? 'Gestion de la communauté' : 'Synthèse opérationnelle personnelle',
-        'href' => url('back-office'),
-        'path' => 'back-office',
+        'label' => $canAdmin ? 'Back-office' : ($boPlainMember ? 'Mon espace JNET' : 'Mon back-office'),
+        'desc' => $canAdmin ? 'Gestion de la communauté' : ($boPlainMember ? 'Fiche, unité et démarches' : 'Synthèse opérationnelle personnelle'),
+        'href' => $boHref,
+        'path' => $boPath,
     ];
 }
 $espaceLinks = array_values(array_filter(
     $espaceLinks,
     static fn (array $item): bool => $headerAllowsPath((string) ($item['path'] ?? ''))
 ));
-if (function_exists('i18n_phrase')) {
-    foreach ($espaceLinks as &$espaceLink) {
-        $espaceLink['label'] = i18n_phrase('nav', (string) ($espaceLink['label'] ?? ''));
-        $espaceLink['desc'] = i18n_phrase('nav', (string) ($espaceLink['desc'] ?? ''));
-    }
-    unset($espaceLink);
-}
+// Cartes rangées par groupe, espace courant repéré ; libellés traduits à l'affichage par le partial.
+$espacesGroups = \App\Support\EspacesMenu::groups($espaceLinks, $currentPath);
 
 $cu = $headerCurrentUser ?? $currentUser ?? null;
 if (!is_array($cu)) {
@@ -453,10 +482,10 @@ if ($canInvitationsMenu) {
 }
 if ($canOpenBackOffice) {
     $profileMenuItems[] = [
-        'label' => $canAdmin ? 'Commandement' : 'Mon back-office',
-        'desc' => $canAdmin ? 'Espace état-major' : 'Synthèse opérationnelle personnelle',
-        'href' => url('back-office'),
-        'path' => 'back-office',
+        'label' => $canAdmin ? 'Commandement' : ($boPlainMember ? 'Mon espace JNET' : 'Mon back-office'),
+        'desc' => $canAdmin ? 'Espace état-major' : ($boPlainMember ? 'Fiche, unité et démarches' : 'Synthèse opérationnelle personnelle'),
+        'href' => $boHref,
+        'path' => $boPath,
     ];
 }
 $profileMenuItems[] = ['label' => 'Paramètres', 'desc' => 'Compte et préférences', 'href' => url('account'), 'path' => 'account'];
@@ -483,7 +512,7 @@ if (function_exists('i18n_phrase')) {
 >
     <div class="athena-header__inner">
         <a href="<?= $h(url('dashboard')) ?>" class="athena-header__brand">
-            <span class="athena-header__brand-mark" aria-hidden="true"><span class="athena-header__brand-emblem"></span></span>
+            <?php $athSeasonal = athena_seasonal_logo_img(); ?><span class="athena-header__brand-mark"<?= $athSeasonal !== '' ? ' style="background:transparent"' : '' ?> aria-hidden="true"><?= $athSeasonal !== '' ? $athSeasonal : '<span class="athena-header__brand-emblem"></span>' ?></span>
             <span class="athena-header__brand-text">
                 <span class="athena-header__brand-title">Athena<span class="athena-header__brand-dot">.</span></span>
                 <span class="athena-header__brand-sub"><?= $h($sectionLabel) ?> · <?= $h($unitLabel) ?><?php if ($headerTenantType !== \App\Services\Community\TenantTypeConfig::TYPE_FULL): ?> · <?= $h($headerTypeLabel) ?><?php endif; ?></span>
@@ -528,41 +557,7 @@ if (function_exists('i18n_phrase')) {
                 <?php $localeSwitcherVariant = 'dark'; require base_path('views/partials/language_switcher.php'); ?>
             </div>
 
-            <?php if ($espaceLinks !== []): ?>
-            <div class="athena-header__menu relative hidden md:block">
-                <button
-                    type="button"
-                    class="athena-header__menu-trigger"
-                    data-athena-toggle="espaces"
-                    aria-expanded="false"
-                    aria-haspopup="true"
-                    aria-controls="athena-header-espaces"
-                >
-                    <svg class="athena-header__btn-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linejoin="round" stroke-width="1.8" d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg>
-                    <span><?= $n('Espaces') ?></span>
-                    <svg class="athena-header__chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="m6 9 6 6 6-6"/>
-                    </svg>
-                </button>
-                <div class="athena-header__panel athena-header__panel--espaces hidden" id="athena-header-espaces" data-athena-panel="espaces" role="region" aria-label="<?= $n('Espaces Athena') ?>">
-                    <div class="athena-header__panel-head">
-                        <p class="athena-header__kicker"><?= $n('Commandement') ?></p>
-                        <h3 class="athena-header__panel-title"><?= $n('Espaces') ?></h3>
-                    </div>
-                    <div class="athena-header__espaces-grid">
-                        <?php foreach ($espaceLinks as $link): ?>
-                            <a href="<?= $h((string) $link['href']) ?>" class="athena-header__espace-item">
-                                <span class="athena-header__espace-abbr"><?= $h((string) $link['abbr']) ?></span>
-                                <span class="athena-header__espace-meta">
-                                    <strong><?= $h((string) $link['label']) ?></strong>
-                                    <em><?= $h((string) $link['desc']) ?></em>
-                                </span>
-                            </a>
-                        <?php endforeach; ?>
-                    </div>
-                </div>
-            </div>
-            <?php endif; ?>
+            <?php $espacesMode = 'bar'; $espacesLabel = function_exists('i18n_phrase') ? i18n_phrase('nav', 'Espaces') : 'Espaces'; $espacesAria = function_exists('i18n_phrase') ? i18n_phrase('nav', 'Espaces Athena') : 'Espaces Athena'; require base_path('views/partials/athena_espaces_menu.php'); ?>
 
             <div class="relative">
                 <button
@@ -773,20 +768,7 @@ if (function_exists('i18n_phrase')) {
                             </li>
                         <?php endforeach; ?>
                     </ul>
-                    <?php if ($espaceLinks !== []): ?>
-                        <p class="athena-header__kicker athena-header__drawer-kicker"><?= $n('Espaces') ?></p>
-                        <div class="athena-header__espaces-grid">
-                            <?php foreach ($espaceLinks as $link): ?>
-                                <a href="<?= $h((string) $link['href']) ?>" class="athena-header__espace-item">
-                                    <span class="athena-header__espace-abbr"><?= $h((string) $link['abbr']) ?></span>
-                                    <span class="athena-header__espace-meta">
-                                        <strong><?= $h((string) $link['label']) ?></strong>
-                                        <em><?= $h((string) $link['desc']) ?></em>
-                                    </span>
-                                </a>
-                            <?php endforeach; ?>
-                        </div>
-                    <?php endif; ?>
+                    <?php $espacesMode = 'drawer'; require base_path('views/partials/athena_espaces_menu.php'); ?>
                     <div class="athena-header__drawer-lang">
                         <span><?= $n('Langue') ?></span>
                         <?php $localeSwitcherVariant = 'dark'; require base_path('views/partials/language_switcher.php'); ?>

@@ -9,9 +9,20 @@ use App\Core\Response;
 use App\Core\Session;
 use App\Repositories\UnitRepository;
 use App\Repositories\UserRepository;
+use App\Support\GuardsBackOfficeRight;
 
 class GroupAdminController
 {
+    use GuardsBackOfficeRight {
+        guardBackOfficeRight as private guardManagerRight;
+    }
+
+    /** Les mêmes actions servent /formation/groupes (TrainingTenantResourceMiddleware) : le droit de gestion ne vaut que sous /back-office. */
+    protected function guardBackOfficeRight(Request $request): ?Response
+    {
+        return str_starts_with($request->path(), '/back-office') ? $this->guardManagerRight($request) : null;
+    }
+
     private const TYPE = 'group';
 
     public function __construct(
@@ -21,6 +32,9 @@ class GroupAdminController
 
     public function index(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         if (!$tenantId) {
             return Response::redirect(url('login'));
@@ -40,6 +54,9 @@ class GroupAdminController
 
     public function create(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         if (!$tenantId) {
             return Response::redirect(url('login'));
@@ -58,13 +75,16 @@ class GroupAdminController
 
     public function store(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         if (!$tenantId) {
             return Response::redirect(url('login'));
         }
         $name = trim((string) $request->input('name'));
         $slugInput = trim((string) $request->input('slug'));
-        $effectiveSlug = $slugInput !== '' ? $slugInput : $this->slugify($name);
+        $effectiveSlug = $slugInput !== '' ? $slugInput : UnitRepository::slugFromName($name, '');
         if ($effectiveSlug === '') {
             $effectiveSlug = 'groupe';
         }
@@ -90,6 +110,10 @@ class GroupAdminController
             Session::flash('error', 'Le nom est requis.');
             return Response::redirect(url('back-office/organisation/structure?ouvrir=groupe'));
         }
+        if (($lengthError = UnitRepository::fieldLengthError($data)) !== null) {
+            Session::flash('error', $lengthError);
+            return Response::redirect(url('back-office/organisation/structure?ouvrir=groupe'));
+        }
         if ($this->unitRepository->slugExists($tenantId, $effectiveSlug)) {
             Session::flash('error', 'Cette adresse courte est déjà utilisée.');
             return Response::redirect(url('back-office/organisation/structure?ouvrir=groupe'));
@@ -107,6 +131,9 @@ class GroupAdminController
 
     public function show(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         $id = (int) ($params['id'] ?? 0);
         if (!$tenantId || !$id) {
@@ -135,6 +162,9 @@ class GroupAdminController
 
     public function edit(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         $id = (int) ($params['id'] ?? 0);
         if (!$tenantId || !$id) {
@@ -159,6 +189,9 @@ class GroupAdminController
 
     public function update(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         $id = (int) ($params['id'] ?? 0);
         if (!$tenantId || !$id) {
@@ -169,9 +202,18 @@ class GroupAdminController
             Session::flash('error', 'Groupe introuvable.');
             return Response::redirect(url('back-office/groups'));
         }
-        $slug = trim((string) $request->input('slug')) ?: $this->slugify(trim((string) $request->input('name')));
+        $slug = trim((string) $request->input('slug')) ?: UnitRepository::slugFromName(trim((string) $request->input('name')), '');
         if ($slug && $this->unitRepository->slugExists($tenantId, $slug, $id)) {
             Session::flash('error', 'Cette adresse courte est déjà utilisée.');
+            return Response::redirect(url('back-office/groups/' . $id . '/edit'));
+        }
+        $lengthError = UnitRepository::fieldLengthError([
+            'name' => trim((string) $request->input('name')),
+            'slug' => $slug,
+            'code' => $request->input('code') ?: null,
+        ]);
+        if ($lengthError !== null) {
+            Session::flash('error', $lengthError);
             return Response::redirect(url('back-office/groups/' . $id . '/edit'));
         }
         $showPublic = $request->input('show_on_public_page') ? 1 : 0;
@@ -202,6 +244,9 @@ class GroupAdminController
 
     public function delete(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         $id = (int) ($params['id'] ?? 0);
         if (!$tenantId || !$id) {
@@ -247,11 +292,5 @@ class GroupAdminController
         }
 
         return $raw !== '' ? $raw : $fallback;
-    }
-
-    private function slugify(string $name): string
-    {
-        $slug = preg_replace('/[^a-z0-9]+/i', '-', trim($name));
-        return strtolower(trim($slug, '-') ?: 'groupe');
     }
 }

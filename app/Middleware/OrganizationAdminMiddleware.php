@@ -24,6 +24,10 @@ class OrganizationAdminMiddleware
         // La racine du back-office contient aussi la synthèse personnelle en lecture seule.
         // Tous les membres authentifiés peuvent la consulter ; les sous-routes restent
         // strictement protégées par les permissions ci-dessous.
+        // /back-office/ma-situation/* : les pages du membre sont passées dans JNET (/jnet/moi/*, voir JnetMemberPaths) ; les lectures
+        // de l'ancienne adresse sont redirigées avant d'arriver ici. Cette exception ne sert plus qu'aux anciens POST (formulaires en
+        // cache, mod, e-mails), toujours servis. /back-office lui-même renvoie un membre sans rôle de gestion vers JNET
+        // (OrganizationDashboardController::index).
         if ($path === '/back-office' || str_starts_with($path, '/back-office/ma-situation')) {
             $scopedOrgAccess = true;
         }
@@ -44,7 +48,7 @@ class OrganizationAdminMiddleware
                 $scopedOrgAccess = true;
             } elseif (str_starts_with($path, '/back-office/recruitment/reference-format') && ($gate->allows('organization.recruitment.openings.manage') || $gate->allows('organization.recruitment.manage'))) {
                 $scopedOrgAccess = true;
-            } elseif (str_starts_with($path, '/back-office/ressources/effectifs') && (
+            } elseif ((str_starts_with($path, '/back-office/ressources/effectifs') || str_starts_with($path, '/back-office/bureau-effectifs')) && (
                 // Garder en phase avec EffectifsLmsAccess::allows() — personnel.profile.view exclu
                 // volontairement (voir ce fichier pour le pourquoi).
                 $gate->allows('organization.effectifs.hub.view')
@@ -95,6 +99,10 @@ class OrganizationAdminMiddleware
                 $gate->allows('organization.recruitment.manage')
                 || $gate->allows('admin.members.moderate')
             )) {
+                $scopedOrgAccess = true;
+            } elseif (($path === '/back-office/moderation' || str_starts_with($path, '/back-office/moderation/')) && $gate->allows('admin.members.moderate')) {
+                // « Sanctions & absences » : le menu la montre au droit de modération des membres, qui n'ouvre rien d'autre.
+                // TenantMemberModerationMiddleware revérifie ce droit sur la page.
                 $scopedOrgAccess = true;
             } elseif (str_starts_with($path, '/back-office/media') && (
                 $gate->allows('media.view')

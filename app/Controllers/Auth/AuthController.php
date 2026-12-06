@@ -15,6 +15,8 @@ use App\Repositories\TenantRepository;
 use App\Repositories\UserRepository;
 use App\Repositories\EmailTokenRepository;
 use App\Repositories\PasswordResetRepository;
+use App\Repositories\PlatformAccountBanRepository;
+use App\Services\Account\PlatformBanNotice;
 use App\Services\Audit\AuditAction;
 use App\Services\Audit\AuditService;
 use App\Services\Auth\LoginSecurityNotificationService;
@@ -38,6 +40,8 @@ class AuthController
     /** Tenants techniques non proposés à l’utilisateur (ex. tenant « par défaut » plateforme). */
     private const HIDDEN_COMMUNITY_SLUGS = ['default'];
 
+    private const LOGIN_DUMMY_HASH = '$2y$10$xCw.W8xGjxASy9iMi/J5Mu71ySwhEE9cBCPaxD6f02AY0mS9gPxge';
+
     public function __construct(
         private AuthService $authService,
         private RbacService $rbacService,
@@ -54,6 +58,7 @@ class AuthController
         private PasswordResetService $passwordResetService,
         private LoginAccueilBackgroundService $loginAccueilBackgroundService,
         private CommunityMembershipConsolidationService $communityMembershipConsolidationService,
+        private ?PlatformAccountBanRepository $platformBans = null,
     ) {}
 
     /**
@@ -84,6 +89,84 @@ class AuthController
         return true;
     }
 
+    private function platformBanForLogin(string $email): ?array
+    {
+        $ban = ($this->platformBans ??= new PlatformAccountBanRepository())->findActiveForEmail($email);
+
+        return $ban !== null && ($ban['email_norm'] ?? '') === $email ? $ban : null;
+    }
+
+    private function restrictedLogin(?array $ban = null): Response
+    {
+        Session::forget('pending_community_selection');
+        Session::forget('pending_login_security_otp');
+        Session::forget('pending_verification_email');
+        $notice = [];
+        if ($ban !== null) {
+            $language = $this->emailService->recipientLocale((string) $ban['email_norm']) === 'en' ? 'en' : 'fr';
+            $notice = PlatformBanNotice::forLogin($ban, $language);
+        }
+        Session::flash('login_access_restriction', $notice);
+
+        return Response::redirect(url('login'), 303)->header('Cache-Control', 'private, no-store');
+    }
+
+    private function bannedCredentialsMatch(string $email, string $password): bool
+    {
+        $checked = false;
+        foreach ($this->userRepository->listIdsByEmailNormalized($email) as $id) {
+            $account = $this->userRepository->findById($id);
+            if ($account === null || !empty($account['deleted_at']) || !empty($account['is_service_account'])
+                || ($account['status'] ?? '') === 'merged' || strtolower(trim((string) $account['email'])) !== $email) {
+                continue;
+            }
+            $checked = true;
+            $hash = (string) ($account['password_hash'] ?? '');
+            if (password_verify($password, $hash !== '' ? $hash : self::LOGIN_DUMMY_HASH) && $hash !== '') {
+                return true;
+            }
+        }
+        if (!$checked) {
+            password_verify($password, self::LOGIN_DUMMY_HASH);
+        }
+
+        return false;
+    }
+
+    /**
+     * Fin de connexion pour une identité déjà prouvée par ailleurs (compte Discord relié) : mêmes garde-fous que le mot
+     * de passe (compte actif, liste de blocage, double vérification), puis la même sortie (session neuve, accueil).
+     *
+     * @param array<string, mixed> $user ligne users
+     */
+    public function completeVerifiedLogin(array $user, Request $request): Response
+    {
+        $row = $this->userRepository->findById((int) ($user['id'] ?? 0), (int) ($user['tenant_id'] ?? 0));
+        if (!$row || !empty($row['is_service_account'])) {
+            Session::flash('error', __('auth.flash_account_not_found'));
+            return Response::redirect(url('login'));
+        }
+        $email = strtolower(trim((string) ($row['email'] ?? '')));
+        $ban = $this->platformBanForLogin($email);
+        if ($ban !== null || !$this->loginAllowedForTenantAndClient((int) $row['tenant_id'], $email, $request)) {
+            return $this->restrictedLogin($ban);
+        }
+        if (($row['status'] ?? '') === 'pending_verification') {
+            Session::set('pending_verification_email', strtolower(trim((string) ($row['email'] ?? ''))));
+            Session::flash('error', __('auth.flash_confirm_email'));
+            return Response::redirect(url('login'));
+        }
+        if (($row['status'] ?? '') !== 'active') {
+            Session::flash('error', __('auth.flash_account_unavailable'));
+            return Response::redirect(url('login'));
+        }
+        if ($this->loginSecurityOtpService->needsChallengeNow($row)) {
+            return $this->loginSecurityOtpService->beginLoginChallenge($row);
+        }
+
+        return $this->redirectToDashboardAfterLogin($row, $request);
+    }
+
     private function redirectToDashboardAfterLogin(array $user, Request $request): Response
     {
         Session::forget('pending_verification_email');
@@ -99,6 +182,8 @@ class AuthController
         $this->loginSecurityNotifications->onSuccessfulLogin($request, $user);
 
         $continueUrl = $this->resolvePostLoginContinueUrl();
+        // Campagne de fiabilisation ouverte : la page de vue d'ensemble passe avant la destination, gardée en session.
+        $continueUrl = \App\Support\DataCampaignLoginPrompt::prepare($user, $continueUrl) ?? $continueUrl;
         LoginWelcomeGate::arm($continueUrl);
 
         return Response::redirect(url('login/accueil'));
@@ -126,6 +211,11 @@ class AuthController
 
         if (PortalAccessChoice::isNoOrganizationContext()) {
             return url('dashboard');
+        }
+        // Un membre (sans accès à la gestion) arrive directement sur l'extranet JNET : pas de sélecteur d'espace.
+        $memberLanding = PortalAccessChoice::memberLandingUrl();
+        if ($memberLanding !== null) {
+            return $memberLanding;
         }
 
         $remembered = PortalAccessChoice::remembered();
@@ -158,6 +248,10 @@ class AuthController
         if (!LoginWelcomeGate::isPending()) {
             if (PortalAccessChoice::isNoOrganizationContext()) {
                 return Response::redirect(url('dashboard'));
+            }
+            $memberLanding = PortalAccessChoice::memberLandingUrl();
+            if ($memberLanding !== null) {
+                return Response::redirect($memberLanding);
             }
             $remembered = PortalAccessChoice::remembered();
             if ($remembered !== null) {
@@ -239,6 +333,11 @@ class AuthController
         if (PortalAccessChoice::isNoOrganizationContext()) {
             return Response::redirect(url('dashboard'));
         }
+        // Un seul espace possible pour un membre : l'extranet JNET.
+        $memberLanding = PortalAccessChoice::memberLandingUrl();
+        if ($memberLanding !== null) {
+            return Response::redirect($memberLanding);
+        }
         $canTba = PortalAccessChoice::canAccessTba();
         $tenantId = (int) Session::get('tenant_id');
         $tenant = $tenantId > 0 ? $this->tenantRepository->findById($tenantId) : null;
@@ -317,6 +416,14 @@ class AuthController
             if (PortalAccessChoice::isNoOrganizationContext()) {
                 return Response::redirect(url('dashboard'));
             }
+            $loggedUser = $this->authService->user();
+            if (is_array($loggedUser)) {
+                $this->rbacService->setPermissionsForGateFromUserRow($loggedUser, $this->userRepository);
+            }
+            $memberLanding = PortalAccessChoice::memberLandingUrl();
+            if ($memberLanding !== null) {
+                return Response::redirect($memberLanding);
+            }
             $remembered = PortalAccessChoice::remembered();
             if ($remembered !== null) {
                 return Response::redirect(PortalAccessChoice::redirectUrlFor($remembered));
@@ -347,10 +454,13 @@ class AuthController
         }
         $oldEmail = Session::getFlash('login_old_email');
 
+        $restriction = Session::getFlash('login_access_restriction');
+
         return Response::view('auth.login', [
             'title' => __('auth.title_login'),
             'oldEmail' => is_string($oldEmail) ? $oldEmail : '',
-        ]);
+            'loginRestriction' => is_array($restriction) ? $restriction : null,
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function login(Request $request, array $params = []): Response
@@ -364,11 +474,19 @@ class AuthController
         }
         Session::forget('pending_community_selection');
 
-        $email = strtolower(trim((string) $request->input('email')));
-        $password = (string) $request->input('password');
+        $email = strtolower(trim($request->inputString('email')));
+        $password = $request->inputString('password');
         if ($email === '' || $password === '') {
             Session::flash('error', __('auth.flash_email_password_required'));
             return Response::redirect(url('login'));
+        }
+
+        $retryDelay = $this->loginSecurityNotifications->retryDelay($request, $email);
+        if ($retryDelay > 0) {
+            return Response::view('errors.429', ['title' => 'Trop de requêtes'])
+                ->setStatusCode(429)
+                ->header('Retry-After', (string) $retryDelay)
+                ->header('Cache-Control', 'no-store');
         }
 
         // Délai de rétractation dépassé : le compte est supprimé, pas rouvert par la connexion.
@@ -387,7 +505,21 @@ class AuthController
             $matches[] = $row;
         }
 
+        $ban = $this->platformBanForLogin($email);
+        if ($ban !== null) {
+            foreach ($matches as $match) {
+                if (strtolower(trim((string) ($match['email'] ?? ''))) === $email) {
+                    return $this->restrictedLogin($ban);
+                }
+            }
+            if ($this->bannedCredentialsMatch($email, $password)) {
+                return $this->restrictedLogin($ban);
+            }
+        }
         if ($matches === []) {
+            if ($ban === null && $candidates === []) {
+                password_verify($password, self::LOGIN_DUMMY_HASH);
+            }
             Session::forget('pending_verification_email');
             $auditTenantId = null;
             if ($candidates !== []) {
@@ -417,9 +549,7 @@ class AuthController
             fn (array $row): bool => $this->loginAllowedForTenantAndClient((int) ($row['tenant_id'] ?? 0), $emailNorm, $request)
         ));
         if ($matchesAfterBlocklist === []) {
-            Session::forget('pending_verification_email');
-            Session::flash('error', __('auth.flash_access_restricted'));
-            return Response::redirect(url('login'));
+            return $this->restrictedLogin();
         }
         $matches = $matchesAfterBlocklist;
 
@@ -565,6 +695,11 @@ class AuthController
             Session::flash('error', __('auth.flash_invalid_choice'));
             return Response::redirect(url('login/select-community'));
         }
+        $emailNorm = strtolower(trim((string) ($pending['email'] ?? '')));
+        $ban = $this->platformBanForLogin($emailNorm);
+        if ($ban !== null) {
+            return $this->restrictedLogin($ban);
+        }
         $user = $this->userRepository->findById((int) $chosen['user_id'], $tenantId);
         if (!$user || !in_array(($user['status'] ?? ''), ['active', 'pending_verification'], true)) {
             Session::forget('pending_community_selection');
@@ -578,11 +713,8 @@ class AuthController
             return Response::redirect(url('login'));
         }
 
-        $emailNorm = strtolower(trim((string) ($pending['email'] ?? '')));
         if (!$this->loginAllowedForTenantAndClient($tenantId, $emailNorm, $request)) {
-            Session::flash('error', __('auth.flash_community_inaccessible'));
-
-            return Response::redirect(url('login/select-community'));
+            return $this->restrictedLogin();
         }
 
         $temporaryAccess = (string) $request->input('temporary_access') === '1';

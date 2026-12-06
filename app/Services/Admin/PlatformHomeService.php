@@ -9,7 +9,9 @@ use App\Repositories\AccountPurgeRequestRepository;
 use App\Repositories\AtakModReportRepository;
 use App\Repositories\ContentReportRepository;
 use App\Repositories\PlanPaymentRequestRepository;
+use App\Repositories\PlatformBanAppealRepository;
 use App\Repositories\UserRepository;
+use App\Services\ContactMail\ContactMailRepository;
 use App\Services\Watch\LoadLevel;
 use App\Services\Watch\WatchState;
 use App\Support\PlatformProductionStatus;
@@ -55,6 +57,15 @@ final class PlatformHomeService
 
                 return [$n > 0 ? 'warn' : 'ok', $n, []];
             }),
+            $this->card('appeals', 'admin/sanctions/dossiers', function (): array {
+                $repo = new PlatformBanAppealRepository($this->pdo());
+                if (!$repo->ready()) {
+                    throw new \RuntimeException('table absente');
+                }
+                $n = $repo->countPending();
+
+                return [$n > 0 ? 'warn' : 'ok', $n, ['unread' => $repo->casesReady() ? $repo->countUnread() : 0]];
+            }),
             $this->card('payments', 'admin/paiements', function (): array {
                 $repo = new PlanPaymentRequestRepository($this->pdo());
                 if (!$repo->schemaReady()) {
@@ -77,6 +88,15 @@ final class PlatformHomeService
 
                 return [$n > 0 ? 'warn' : 'ok', $n, []];
             }),
+            $this->card('contact', 'admin/system/boite-contact', function (): array {
+                $repo = new ContactMailRepository($this->pdo());
+                if (!$repo->ready()) {
+                    throw new \RuntimeException('table absente');
+                }
+                $c = $repo->counts();
+
+                return [$c['unread'] > 0 ? 'warn' : 'ok', $c['unread'], ['todo' => $c['todo']]];
+            }),
         ]);
     }
 
@@ -89,14 +109,20 @@ final class PlatformHomeService
             $cards = [];
             $rows = [];
             try {
-                $rows = ($this->digest ??= new PlatformHealthDigest($this->pdo))->rows(['send_queue', 'mod_version', 'site_errors']);
+                $rows = ($this->digest ??= new PlatformHealthDigest($this->pdo))->rows(['send_queue', 'mod_version', 'cron', 'disk', 'backup', 'site_errors']);
             } catch (\Throwable) {
             }
             $byKey = [];
             foreach ($rows as $r) {
                 $byKey[$r['key']] = $r;
             }
-            foreach (['send_queue' => 'admin/parc-atak', 'mod_version' => 'admin/parc-atak'] as $key => $href) {
+            foreach ([
+                'send_queue' => 'admin/parc-atak',
+                'mod_version' => 'admin/parc-atak',
+                'cron' => 'admin/system/cron',
+                'disk' => 'admin/system/storage',
+                'backup' => 'admin?onglet=sauvegardes',
+            ] as $key => $href) {
                 $cards[] = self::fromDigestRow($key, $href, $byKey[$key] ?? null);
             }
             $cards[] = $this->card('load', 'admin/system/surcharge', function (): array {
@@ -128,7 +154,7 @@ final class PlatformHomeService
      */
     public function figures(): array
     {
-        return ShortCache::remember('admin_home:figures', self::FIGURES_TTL, fn (): array => [
+        return ShortCache::remember('admin_home:figures:v2', self::FIGURES_TTL, fn (): array => [
             $this->card('communities', 'admin/tenants', function (): array {
                 $new = $this->int('SELECT COUNT(*) FROM tenants WHERE id > 1 AND created_at >= (NOW() - INTERVAL 30 DAY)');
                 $before = $this->int('SELECT COUNT(*) FROM tenants WHERE id > 1 AND created_at >= (NOW() - INTERVAL 60 DAY) AND created_at < (NOW() - INTERVAL 30 DAY)');
@@ -137,7 +163,9 @@ final class PlatformHomeService
             }),
             $this->card('active', 'admin/users', function (): array {
                 $human = UserRepository::sqlLiteralExcludeTechnicalInternalEmails('u');
-                $active = $this->int("SELECT COUNT(*) FROM users u WHERE {$human} AND u.last_login_at IS NOT NULL AND u.last_login_at >= (NOW() - INTERVAL 30 DAY)");
+                // Dernière activité : la plus récente de la connexion et de l'activité relevée (colonne absente tolérée).
+                $seen = \App\Support\UserActivity::lastSeenSql('u', $this->hasUserColumn('last_login_at'), $this->hasUserColumn('last_active_at'));
+                $active = $this->int("SELECT COUNT(*) FROM users u WHERE {$human} AND {$seen} >= (NOW() - INTERVAL 30 DAY)");
                 $new = $this->int("SELECT COUNT(*) FROM users u WHERE {$human} AND u.created_at >= (NOW() - INTERVAL 30 DAY)");
                 $before = $this->int("SELECT COUNT(*) FROM users u WHERE {$human} AND u.created_at >= (NOW() - INTERVAL 60 DAY) AND u.created_at < (NOW() - INTERVAL 30 DAY)");
 
@@ -161,10 +189,38 @@ final class PlatformHomeService
     public static function quickLinks(): array
     {
         return [
+            ['key' => 'security', 'href' => 'admin/system/securite'],
             ['key' => 'users', 'href' => 'admin/users'],
             ['key' => 'tenants', 'href' => 'admin/tenants'],
             ['key' => 'plans', 'href' => 'admin/system/subscription-plans'],
             ['key' => 'payments', 'href' => 'admin/paiements'],
+        ];
+    }
+
+    /**
+     * Modules d'administration de la plateforme, pour la grille de l'accueil (libellés et descriptions dans la vue).
+     *
+     * @return list<array{key: string, href: string}>
+     */
+    public static function modules(): array
+    {
+        return [
+            ['key' => 'tenants', 'href' => 'admin/tenants'],
+            ['key' => 'users', 'href' => 'admin/users'],
+            ['key' => 'security', 'href' => 'admin/system/securite'],
+            ['key' => 'audit', 'href' => 'admin/audit'],
+            ['key' => 'alerts', 'href' => 'admin/system/alerts'],
+            ['key' => 'mod_alerts', 'href' => 'admin/system/alertes-mod'],
+            ['key' => 'fleet', 'href' => 'admin/parc-atak'],
+            ['key' => 'sanctions', 'href' => 'admin/sanctions'],
+            ['key' => 'contact', 'href' => 'admin/system/boite-contact'],
+            ['key' => 'maintenance', 'href' => 'admin/maintenance'],
+            ['key' => 'cron', 'href' => 'admin/system/cron'],
+            ['key' => 'storage', 'href' => 'admin/system/storage'],
+            ['key' => 'updates', 'href' => 'admin/system/updates'],
+            ['key' => 'analytics', 'href' => 'admin/analytics'],
+            ['key' => 'payments', 'href' => 'admin/paiements'],
+            ['key' => 'plans', 'href' => 'admin/system/subscription-plans'],
         ];
     }
 
@@ -235,6 +291,17 @@ final class PlatformHomeService
     private function pdo(): PDO
     {
         return $this->pdo ??= Database::getPdo();
+    }
+
+    private function hasUserColumn(string $column): bool
+    {
+        try {
+            $this->pdo()->query("SELECT {$column} FROM users WHERE 1 = 0");
+
+            return true;
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     private function int(string $sql): int

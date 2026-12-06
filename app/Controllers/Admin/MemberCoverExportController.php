@@ -20,6 +20,9 @@ use App\Services\Sse\SseCoverExportService;
  */
 final class MemberCoverExportController
 {
+    /** « Mes papiers » du membre : ses retours mènent à /jnet/moi (voir JnetMemberBridge). */
+    public const JNET_MOI_READY = true;
+
     public function __construct(
         private ?SseCoverExportService $service = null,
         private ?UserRepository $users = null,
@@ -28,7 +31,7 @@ final class MemberCoverExportController
         $this->users ??= new UserRepository();
     }
 
-    /** POST /back-office/ma-situation/mes-papiers/couverture */
+    /** POST /jnet/moi/mes-papiers/couverture (et l'ancienne adresse /back-office/ma-situation/mes-papiers/couverture) */
     public function generateMine(Request $request, array $params = []): Response
     {
         $viewer = (int) Session::get('user_id');
@@ -37,10 +40,10 @@ final class MemberCoverExportController
             return Response::redirect(url('login'));
         }
 
-        return $this->generate($request, $tenantId, $viewer, $viewer, false, url('back-office/ma-situation/mes-papiers') . '#couverture');
+        return $this->generate($request, $tenantId, $viewer, $viewer, false, jnet_moi_url('mes-papiers', [], 'couverture'));
     }
 
-    /** GET …/mes-papiers/couverture/{exportId}/telecharger */
+    /** GET /jnet/moi/mes-papiers/couverture/{exportId}/telecharger */
     public function downloadMine(Request $request, array $params = []): Response
     {
         $viewer = (int) Session::get('user_id');
@@ -49,7 +52,7 @@ final class MemberCoverExportController
             return Response::redirect(url('login'));
         }
 
-        return $this->download($tenantId, (int) ($params['exportId'] ?? 0), $viewer, false, url('back-office/ma-situation/mes-papiers') . '#couverture');
+        return $this->download($tenantId, (int) ($params['exportId'] ?? 0), $viewer, false, jnet_moi_url('mes-papiers', [], 'couverture'));
     }
 
     /** POST /atak/sse/papiers/membres/{id}/couverture */
@@ -75,6 +78,61 @@ final class MemberCoverExportController
 
         // Le fichier doit être celui du membre que nomme l'adresse.
         return $this->download($tenantId, (int) ($params['exportId'] ?? 0), $viewer, true, $back, $subject);
+    }
+
+    /** POST /back-office/ressources/effectifs/membres/{id}/papiers/couverture (fiche membre › Identité & papiers) */
+    public function generateForMember(Request $request, array $params = []): Response
+    {
+        $ctx = $this->memberContext($params);
+        if ($ctx instanceof Response) {
+            return $ctx;
+        }
+        [$tenantId, $viewer, $subject, $back, $manager] = $ctx;
+
+        return $this->generate($request, $tenantId, $subject, $viewer, $manager, $back);
+    }
+
+    /** GET /back-office/ressources/effectifs/membres/{id}/papiers/couverture/{exportId}/telecharger */
+    public function downloadForMember(Request $request, array $params = []): Response
+    {
+        $ctx = $this->memberContext($params);
+        if ($ctx instanceof Response) {
+            return $ctx;
+        }
+        [$tenantId, $viewer, $subject, $back, $manager] = $ctx;
+
+        return $this->download($tenantId, (int) ($params['exportId'] ?? 0), $viewer, $manager, $back, $subject);
+    }
+
+    /**
+     * Fiche membre : le membre lui-même (limite LIMIT_SELF), ou un responsable qui gère ses papiers (LIMIT_MANAGER).
+     *
+     * @return array{0: int, 1: int, 2: int, 3: string, 4: bool}|Response
+     */
+    private function memberContext(array $params): array|Response
+    {
+        $tenantId = (int) Session::get('tenant_id');
+        $viewer = (int) Session::get('user_id');
+        if ($viewer < 1 || $tenantId < 1) {
+            return Response::redirect(url('login'));
+        }
+        $subject = (int) ($params['id'] ?? 0);
+        if ($subject < 1 || $this->users->findById($subject, $tenantId) === null) {
+            Session::flash('error', 'Membre introuvable.');
+
+            return Response::redirect(effectifs_workspace_url('membres'));
+        }
+        $back = effectifs_workspace_url('membres/' . $subject) . '#couverture';
+        if ($viewer === $subject) {
+            return [$tenantId, $viewer, $subject, $back, false];
+        }
+        if (!MemberIdentityPapersController::currentRights()['manage']) {
+            Session::flash('error', 'Vous n’êtes pas habilité à gérer les couvertures des membres.');
+
+            return Response::redirect($back);
+        }
+
+        return [$tenantId, $viewer, $subject, $back, true];
     }
 
     /** @return array{0: int, 1: int, 2: int, 3: string}|Response */
@@ -109,6 +167,20 @@ final class MemberCoverExportController
 
             return Response::redirect($back);
         }
+        // « Mon identité Athena » : l'identité principale et ses papiers, pour jouer sans attendre le paquet du serveur.
+        if ($request->inputString('source') === 'athena') {
+            $res = $this->service->generateFromIdentity($tenantId, $subject, $actor, $request->inputString('lang', 'fr'), $manager);
+            Session::flash($res['ok'] ? 'success' : 'error', $res['ok']
+                ? 'Couverture prête avec l’identité Athena ' . $res['name'] . '. Téléchargez le fichier, puis importez-le dans le jeu.'
+                : match ($res['error']) {
+                    'limit' => 'Limite de générations atteinte pour aujourd’hui. Réessayez dans 24 heures.',
+                    'no_identity' => 'Pas d’identité principale complète (nom et prénom) : créez-la d’abord.',
+                    'no_paper' => 'Aucun papier émis et valable pour l’identité principale : émettez-en un d’abord.',
+                    default => 'Aucun pays actif dans cette communauté.',
+                });
+
+            return Response::redirect($back);
+        }
         $bytes = null;
         $file = $_FILES['photo'] ?? null;
         if (is_array($file) && ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
@@ -140,6 +212,26 @@ final class MemberCoverExportController
 
     private function download(int $tenantId, int $exportId, int $viewer, bool $manager, string $back, ?int $onlyUser = null): Response
     {
+        // Couverture préparée pour un membre : TRÈS SECRET (TS). Gérer les papiers des membres ne suffit pas pour lire celle d'un autre :
+        // titulaire, hiérarchie, habilitation « Très secret (TS) » avec droit « Identités de service » ou dérogation (SseMemberImageGate).
+        if ($onlyUser !== null && $onlyUser !== $viewer) {
+            $gate = \App\Services\Sse\SseMemberImageGate::forSession();
+            $access = $gate->forMember($tenantId, $onlyUser);
+            if (!$access['allowed']) {
+                $gate->recordDenied($tenantId, $viewer, 'cover_export', $exportId, $onlyUser);
+                Session::flash('error', 'Couverture TRÈS SECRET (TS) : réservée au titulaire et à sa hiérarchie.');
+
+                return Response::redirect($back);
+            }
+            try {
+                $gate->recordConsultation($tenantId, $viewer, 'cover_export', $exportId, $onlyUser, $access['reason']);
+            } catch (\Throwable $e) {
+                error_log('Couverture membre : consultation non journalisée, fichier refusé : ' . $e->getMessage());
+                Session::flash('error', 'Journal d’audit indisponible : fichier non remis.');
+
+                return Response::redirect($back);
+            }
+        }
         $res = $exportId > 0 ? $this->service->download($tenantId, $exportId, $viewer, $manager, null, $onlyUser) : null;
         if ($res === null) {
             Session::flash('error', 'Fichier de couverture introuvable.');

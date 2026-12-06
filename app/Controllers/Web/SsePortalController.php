@@ -15,6 +15,7 @@ use App\Repositories\SseCaseRepository;
 use App\Repositories\SseCaseMapRepository;
 use App\Repositories\SseCrossDecisionRepository;
 use App\Repositories\SseDocumentRepository;
+use App\Repositories\SseDocumentTemplateRepository;
 use App\Repositories\SseEntityIndexRepository;
 use App\Repositories\SseIntelEventRepository;
 use App\Repositories\SseInterestCaseRepository;
@@ -37,18 +38,33 @@ use App\Services\Sse\SseCaseBundleService;
 use App\Services\Sse\SseCasePdfService;
 use App\Services\Sse\SseClearanceService;
 use App\Services\Sse\SseCorrelationService;
+use App\Services\Sse\SseHomeBoard;
 use App\Services\Sse\SseCrossMatchService;
 use App\Services\Sse\SseMeshService;
+use App\Services\Sse\SsePersonRegistryLinkService;
+use App\Services\Sse\SseSheetAccess;
+use App\Services\Sse\SseSheetFactsService;
+use App\Services\Sse\SseSheetMenu;
+use App\Services\Sse\SseWantedAccess;
 use App\Services\Sse\SseRedactionService;
 use App\Services\Sse\SseReportService;
 use App\Services\Sse\SseTerrainService;
+use App\Services\Sse\SseTriageInbox;
 use App\Services\Sse\SseTransmissionDiscordService;
 use App\Services\Sse\SseTransmissionPdfService;
 use App\Services\Media\ImageCompressionService;
 use App\Services\Sse\SseWorkspaceService;
 use App\Services\Tactical\AtakActivityLogService;
 use App\Support\SseAnalyticalCatalog;
+use App\Support\SseCreationBrief;
+use App\Support\SseDocumentLocks;
+use App\Support\SseDocumentTemplates;
+use App\Support\SseSheetThemes;
+use App\Support\SseRichText;
 use App\Support\SseTextVariables;
+use App\Services\Sse\SseAccessPolicy;
+use App\Support\SseAccessCatalog;
+use App\Support\SsePortalNav;
 
 final class SsePortalController
 {
@@ -76,6 +92,8 @@ final class SsePortalController
         private ?SseCrossDecisionRepository $crossDecisions = null,
         private ?SseTextTemplateRepository $textLibrary = null,
         private ?SseDocumentPrefabRepository $documentPrefabs = null,
+        private ?\App\Repositories\SseDocumentDraftRepository $documentDrafts = null,
+        private ?SseDocumentTemplateRepository $documentTemplates = null,
         private ?SseCaseMapRepository $caseMaps = null,
         private ?SseAnalyticalRepository $analytical = null,
         private ?SseContextualMentionService $contextualMentions = null,
@@ -411,26 +429,6 @@ final class SsePortalController
         ]);
     }
 
-    public function interestCasesIndex(Request $request, array $params = []): Response
-    {
-        $filters = ['status' => (string) $request->query('status', ''), 'q' => (string) $request->query('q', '')];
-        $userId = (int) Session::get('user_id') ?: null;
-
-        return $this->portalView('atak.sse.interest_cases', [
-            'title' => 'Pré-SSE — investigations préparatoires',
-            'interestCases' => $this->interestCases->listVisibleForUser(
-                $this->tenantId(),
-                $userId,
-                $this->canBypassInterestAcl(),
-                $filters
-            ),
-            'filters' => $filters,
-            'statuses' => SseInterestCaseRepository::STATUSES,
-            'canManage' => $this->canManage(),
-            'activeNav' => 'interet',
-        ]);
-    }
-
     /**
      * Journal des transmissions terrain (Arma 3 / mods) — sse_intel_events.
      */
@@ -438,11 +436,18 @@ final class SsePortalController
     {
         $filters = $this->transmissionFilters($request);
         $events = $this->intelEvents->listForTenant($this->tenantId(), $filters['list']);
+        $sort = \App\Support\SseTransmissionIndex::normalizeSort((string) $request->query('tri', ''));
+        $events = \App\Support\SseTransmissionIndex::sort($events, $sort);
+        $now = new \DateTimeImmutable('now');
         $discord = new SseTransmissionDiscordService();
 
         return $this->portalView('atak.sse.transmissions', [
             'title' => 'Transmissions terrain',
             'events' => $events,
+            'sort' => $sort,
+            'counters' => \App\Support\SseTransmissionIndex::counters($events, $now),
+            'periods' => \App\Support\SseTransmissionIndex::periods($now),
+            'now' => $now,
             'filters' => $filters['ui'],
             'eventTypes' => SseIntelEventRepository::eventTypeOptions(),
             'sourceOptions' => array_merge(
@@ -624,7 +629,7 @@ final class SsePortalController
         );
         Session::flash($result['ok'] ? 'success' : 'error', $result['message']);
 
-        return Response::redirect(url('atak/sse/transmissions'));
+        return Response::redirect(url('atak/sse/transmissions') . '?onglet=relais');
     }
 
     public function transmissionDiscordCommunity(Request $request, array $params = []): Response
@@ -639,7 +644,7 @@ final class SsePortalController
         $result = (new SseTransmissionDiscordService())->setUseCommunityRelay($this->tenantId(), $enabled);
         Session::flash($result['ok'] ? 'success' : 'error', $result['message']);
 
-        return Response::redirect(url('atak/sse/transmissions'));
+        return Response::redirect(url('atak/sse/transmissions') . '?onglet=relais');
     }
 
     public function transmissionDiscordDelete(Request $request, array $params = []): Response
@@ -655,7 +660,7 @@ final class SsePortalController
         );
         Session::flash($result['ok'] ? 'success' : 'error', $result['message']);
 
-        return Response::redirect(url('atak/sse/transmissions'));
+        return Response::redirect(url('atak/sse/transmissions') . '?onglet=relais');
     }
 
     public function transmissionDiscordTest(Request $request, array $params = []): Response
@@ -671,7 +676,7 @@ final class SsePortalController
         );
         Session::flash($result['ok'] ? 'success' : 'error', $result['message']);
 
-        return Response::redirect(url('atak/sse/transmissions'));
+        return Response::redirect(url('atak/sse/transmissions') . '?onglet=relais');
     }
 
     public function transmissionDiscordSend(Request $request, array $params = []): Response
@@ -730,522 +735,6 @@ final class SsePortalController
         ];
     }
 
-    public function interestCaseCreateForm(Request $request, array $params = []): Response
-    {
-        if (!$this->canManage()) {
-            return Response::redirect(url('atak/sse/interet'));
-        }
-
-        $signerLabel = trim((string) (Session::get('sse_guest_label') ?? Session::get('display_name') ?? ''));
-        if ($signerLabel === '') {
-            $signerLabel = 'Analyste';
-        }
-
-        return $this->portalView('atak.sse.interest_case_form', [
-            'title' => 'Ouvrir un dossier d’intérêt',
-            'activeNav' => 'interet',
-            'canManage' => true,
-            'confidenceLevels' => SseInterestCaseRepository::CONFIDENCE,
-            'interestLevels' => SseInterestCaseRepository::INTEREST,
-            'signerLabel' => $signerLabel,
-        ]);
-    }
-
-    public function interestCaseStore(Request $request, array $params = []): Response
-    {
-        if (!$this->canManage() || !Csrf::validate((string) $request->input('_csrf_token', ''))) {
-            Session::flash('error', 'Action non autorisée.');
-            return Response::redirect(url('atak/sse/interet'));
-        }
-        $designation = trim((string) $request->input('temporary_designation', ''));
-        $reason = trim((string) $request->input('opening_reason', ''));
-        if ($designation === '' || $reason === '') {
-            Session::flash('error', 'La désignation temporaire et le motif d’ouverture sont obligatoires.');
-            return Response::redirect(url('atak/sse/interet/nouveau'));
-        }
-        if (!(bool) $request->input('digital_signature', false)) {
-            Session::flash('error', 'La signature numérique du signalement est obligatoire.');
-            return Response::redirect(url('atak/sse/interet/nouveau'));
-        }
-        $fields = ['temporary_designation','suspected_alias','apparent_sex','estimated_age_range','suspected_nationality','suspected_affiliation','confidence_level','interest_level','opening_reason','description','origin_operator','observed_elements','analysis_facts','analysis_assumptions','analysis_contradictions','analysis_questions','collection_needs','operational_risk','recommendations','source_label','source_reliability','acquisition_at','mission_label'];
-        $data = [];
-        foreach ($fields as $field) {
-            $data[$field] = trim((string) $request->input($field, '')) ?: null;
-        }
-        $data['temporary_designation'] = $designation;
-        $data['opening_reason'] = $reason;
-        $data['created_by'] = (int) Session::get('user_id') ?: null;
-        $signer = trim((string) $request->input('signed_by_label', ''));
-        if ($signer === '') {
-            $signer = trim((string) (Session::get('sse_guest_label') ?? Session::get('display_name') ?? 'Analyste'));
-        }
-        $data['signed_by_label'] = $signer !== '' ? $signer : 'Analyste';
-        $data['signed_at'] = date('Y-m-d H:i:s');
-        $id = $this->interestCases->create($this->tenantId(), $data);
-        Session::flash('success', 'Dossier d’intérêt ouvert et signé numériquement. Aucune identité n’a été déduite automatiquement.');
-        return Response::redirect(url('atak/sse/interet/' . $id));
-    }
-
-    public function interestCaseShow(Request $request, array $params = []): Response
-    {
-        $case = $this->interestCases->findForTenant((int) ($params['id'] ?? 0), $this->tenantId());
-        if (!$case) {
-            return Response::redirect(url('atak/sse/interet'));
-        }
-
-        $denied = $this->interestAccessDeniedResponse($case);
-        if ($denied !== null) {
-            return $denied;
-        }
-
-        $hypotheses = [];
-        $rawAssumptions = trim((string) ($case['analysis_assumptions'] ?? ''));
-        if ($rawAssumptions !== '') {
-            foreach (preg_split('/\R+/', $rawAssumptions) ?: [] as $i => $line) {
-                $line = trim((string) $line);
-                if ($line === '') {
-                    continue;
-                }
-                $hypotheses[] = [
-                    'code' => 'H' . ($i + 1),
-                    'text' => $line,
-                    'confidence' => max(40, min(88, 55 + ($i * 7))),
-                    'pros' => array_values(array_filter([
-                        trim((string) ($case['analysis_facts'] ?? '')) !== '' ? 'Éléments factuels consignés' : null,
-                        trim((string) ($case['observed_elements'] ?? '')) !== '' ? 'Observations terrain présentes' : null,
-                    ])),
-                    'cons' => array_values(array_filter([
-                        trim((string) ($case['analysis_contradictions'] ?? '')) !== '' ? 'Contradictions signalées' : null,
-                        trim((string) ($case['analysis_questions'] ?? '')) !== '' ? 'Questions ouvertes' : null,
-                    ])),
-                ];
-            }
-        }
-        if ($hypotheses === []) {
-            $hypotheses[] = [
-                'code' => 'H1',
-                'text' => 'La cible « ' . (string) ($case['temporary_designation'] ?? 'FALCON') . ' » correspond à une identité à consolider.',
-                'confidence' => 52,
-                'pros' => ['Désignation temporaire ouverte', 'Motif d’ouverture documenté'],
-                'cons' => ['Identité non confirmée', 'Biométrie non consolidée'],
-            ];
-        }
-
-        $tenantId = $this->tenantId();
-        $caseId = (int) $case['id'];
-        $acl = $this->interestCases->listAcl($tenantId, $caseId);
-        $members = [];
-        try {
-            $members = $this->users->listForTenant($tenantId, null, 'active', null, 200, 0);
-        } catch (\Throwable) {
-            $members = [];
-        }
-
-        return $this->portalView('atak.sse.interest_case_show', [
-            'title' => (string) ($case['reference_code'] ?? 'Pré-SSE'),
-            'interestCase' => $case,
-            'hypotheses' => $hypotheses,
-            'proposals' => $this->crossProposals($caseId),
-            'constitutedCase' => $this->cases->findByInterestCase($tenantId, $caseId),
-            'journalUpdates' => $this->interestCases->listUpdates($tenantId, $caseId),
-            'acl' => $acl,
-            'tenantMembers' => $members,
-            'statuses' => SseInterestCaseRepository::STATUSES,
-            'cooldowns' => $this->interestCases->allCooldownStates($tenantId, $caseId),
-            'activeNav' => 'interet',
-            'canManage' => $this->canManage(),
-        ]);
-    }
-
-    public function interestCaseDescription(Request $request, array $params = []): Response
-    {
-        $id = (int) ($params['id'] ?? 0);
-        $back = url('atak/sse/interet/' . $id);
-        $case = $this->requireInterestCaseManageable($id, $back, $request);
-        if ($case instanceof Response) {
-            return $case;
-        }
-
-        $description = trim((string) $request->input('description', ''));
-        $this->interestCases->updateDescription($id, $this->tenantId(), $description !== '' ? $description : null);
-        Session::flash('success', 'Description du dossier enregistrée.');
-
-        return Response::redirect($back . '#description');
-    }
-
-    public function interestCaseJournal(Request $request, array $params = []): Response
-    {
-        $id = (int) ($params['id'] ?? 0);
-        $back = url('atak/sse/interet/' . $id);
-        $case = $this->requireInterestCaseManageable($id, $back, $request);
-        if ($case instanceof Response) {
-            return $case;
-        }
-
-        $body = trim((string) $request->input('body', ''));
-        if ($body === '') {
-            Session::flash('error', 'Indiquez le contenu de la mise à jour.');
-
-            return Response::redirect($back . '#journal');
-        }
-
-        $author = (string) (Session::get('display_name') ?? Session::get('callsign') ?? 'Analyste');
-        $userId = (int) Session::get('user_id') ?: null;
-        $this->interestCases->addUpdate($this->tenantId(), $id, $body, $author, $userId);
-        Session::flash('success', 'Mise à jour consignée au dossier.');
-
-        return Response::redirect($back . '#journal');
-    }
-
-    public function interestCaseStatus(Request $request, array $params = []): Response
-    {
-        $id = (int) ($params['id'] ?? 0);
-        $back = url('atak/sse/interet/' . $id);
-        $case = $this->requireInterestCaseManageable($id, $back, $request);
-        if ($case instanceof Response) {
-            return $case;
-        }
-
-        $status = (string) $request->input('status', '');
-        $isPublish = $status === 'en_validation';
-        $actionKey = $isPublish ? 'publish' : 'status';
-        $cooldown = $this->interestCooldownBlock($this->tenantId(), $id, $actionKey, $back);
-        if ($cooldown !== null) {
-            return $cooldown;
-        }
-
-        if (!isset(SseInterestCaseRepository::STATUSES[$status])) {
-            Session::flash('error', 'Choisissez un état valable pour ce dossier.');
-
-            return Response::redirect($back);
-        }
-
-        $prev = (string) ($case['status'] ?? '');
-        if ($prev === $status) {
-            Session::flash('success', 'L’état du dossier est déjà à jour.');
-
-            return Response::redirect($back);
-        }
-
-        $this->interestCases->updateStatus($id, $this->tenantId(), $status);
-        $userId = (int) Session::get('user_id') ?: null;
-        $this->interestCases->touchCooldown($this->tenantId(), $id, $actionKey, $userId);
-
-        $author = (string) (Session::get('display_name') ?? Session::get('callsign') ?? 'Analyste');
-        $this->interestCases->addUpdate(
-            $this->tenantId(),
-            $id,
-            'État passé de « ' . (SseInterestCaseRepository::STATUSES[$prev] ?? $prev) . ' » à « '
-            . (SseInterestCaseRepository::STATUSES[$status] ?? $status) . ' ».',
-            $author,
-            $userId
-        );
-
-        Session::flash(
-            'success',
-            $isPublish
-                ? 'Dossier soumis à validation humaine.'
-                : 'État du dossier mis à jour.'
-        );
-
-        return Response::redirect($back);
-    }
-
-    public function interestCaseAcl(Request $request, array $params = []): Response
-    {
-        $id = (int) ($params['id'] ?? 0);
-        $back = url('atak/sse/interet/' . $id);
-        $case = $this->requireInterestCaseManageable($id, $back, $request);
-        if ($case instanceof Response) {
-            return $case;
-        }
-
-        $dest = $request->input('destinataires', []);
-        $deny = $request->input('interdits', []);
-        if (!is_array($dest)) {
-            $dest = [];
-        }
-        if (!is_array($deny)) {
-            $deny = [];
-        }
-
-        $userId = (int) Session::get('user_id') ?: null;
-        $ok = $this->interestCases->replaceAcl(
-            $this->tenantId(),
-            $id,
-            array_map('intval', $dest),
-            array_map('intval', $deny),
-            $userId
-        );
-
-        if (!$ok) {
-            Session::flash('error', 'La diffusion n’a pas pu être enregistrée. Réessayez.');
-
-            return Response::redirect($back . '#diffusion');
-        }
-
-        Session::flash('success', 'Destinataires et interdictions nominatives mis à jour.');
-
-        return Response::redirect($back . '#diffusion');
-    }
-
-    public function interestCaseOpenInvestigation(Request $request, array $params = []): Response
-    {
-        $id = (int) ($params['id'] ?? 0);
-        $back = url('atak/sse/interet/' . $id);
-        $case = $this->requireInterestCaseManageable($id, $back, $request);
-        if ($case instanceof Response) {
-            return $case;
-        }
-
-        $cooldown = $this->interestCooldownBlock($this->tenantId(), $id, 'open_mesh', $back);
-        if ($cooldown !== null) {
-            return $cooldown;
-        }
-
-        $userId = (int) Session::get('user_id') ?: null;
-        $this->interestCases->touchCooldown($this->tenantId(), $id, 'open_mesh', $userId);
-
-        return Response::redirect(url('atak/sse/toiles/nouveau'));
-    }
-    /**
-     * Constitue un dossier à partir d'un dossier d'intérêt instruit.
-     *
-     * C'est le passage qui manquait : le travail d'analyse reste au dossier
-     * d'intérêt, le dossier ouvert en reprend la substance et garde trace de son
-     * origine. Rien n'est déduit : seuls les éléments déjà écrits sont reportés.
-     */
-    public function interestCaseConstitute(Request $request, array $params = []): Response
-    {
-        $id = (int) ($params['id'] ?? 0);
-        $back = url('atak/sse/interet/' . $id);
-
-        if (!$this->canManage() || !Csrf::validate((string) $request->input('_csrf_token', ''))) {
-            Session::flash('error', 'Action non autorisée.');
-
-            return Response::redirect($back);
-        }
-
-        $interest = $this->interestCases->findForTenant($id, $this->tenantId());
-        if ($interest === null) {
-            return Response::redirect(url('atak/sse/interet'));
-        }
-
-        $denied = $this->interestAccessDeniedResponse($interest);
-        if ($denied !== null) {
-            return $denied;
-        }
-
-        $cooldown = $this->interestCooldownBlock($this->tenantId(), $id, 'constitute', $back);
-        if ($cooldown !== null) {
-            return $cooldown;
-        }
-
-        $existing = $this->cases->findByInterestCase($this->tenantId(), $id);
-        if ($existing !== null) {
-            Session::flash('error', 'Un dossier a déjà été constitué à partir de ce dossier d’intérêt.');
-
-            return Response::redirect(url('atak/sse/dossiers/' . (int) $existing['id']));
-        }
-
-        $summary = array_values(array_filter([
-            trim((string) ($interest['opening_reason'] ?? '')),
-            trim((string) ($interest['description'] ?? '')),
-            trim((string) ($interest['observed_elements'] ?? '')),
-            trim((string) ($interest['analysis_facts'] ?? '')),
-        ], static fn (string $s): bool => $s !== ''));
-
-        $origin = sprintf(
-            'Constitué à partir du dossier d’intérêt %s (%s).',
-            (string) ($interest['reference_code'] ?? ''),
-            (string) ($interest['temporary_designation'] ?? 'sujet non désigné')
-        );
-
-        $caseId = $this->cases->create([
-            'tenant_id' => $this->tenantId(),
-            'title' => (string) ($interest['temporary_designation'] ?? 'Dossier sans titre'),
-            'summary' => implode("\n\n", array_merge($summary, [$origin])),
-            'classification' => SseCaseRepository::CLASS_CONFIDENTIAL,
-            'status' => 'ouvert',
-            'interest_case_id' => $id,
-            'created_by' => (int) Session::get('user_id') ?: null,
-        ]);
-
-        $userId = (int) Session::get('user_id') ?: null;
-        $this->interestCases->touchCooldown($this->tenantId(), $id, 'constitute', $userId);
-
-        $this->activityLog->record(
-            $this->tenantId(),
-            1,
-            'SSE_CASE',
-            sprintf(
-                'Dossier constitué à partir du dossier d’intérêt %s.',
-                (string) ($interest['reference_code'] ?? $id)
-            ),
-            (string) (Session::get('display_name') ?? Session::get('callsign') ?? 'Analyste')
-        );
-
-        Session::flash('success', 'Dossier ouvert à partir du dossier d’intérêt. Rattachez-y au moins une identité pour le rendre exploitable.');
-
-        return Response::redirect(url('atak/sse/dossiers/' . $caseId));
-    }
-
-    /**
-     * Rapprochements proposés pour un dossier d'intérêt, enrichis de la décision déjà
-     * prise. Les propositions sont recalculées à chaque ouverture ; seule la décision
-     * humaine est conservée.
-     *
-     * @return list<array<string, mixed>>
-     */
-    private function crossProposals(int $interestCaseId): array
-    {
-        $tenantId = $this->tenantId();
-        $decisions = $this->crossDecisions->mapForCase($tenantId, $interestCaseId);
-        $proposals = [];
-
-        try {
-            $matches = $this->cross->matchPersonsAgainstWatchlist($tenantId);
-            foreach (array_slice(is_array($matches) ? $matches : [], 0, 5) as $row) {
-                if (!is_array($row)) {
-                    continue;
-                }
-                $person = is_array($row['person'] ?? null) ? $row['person'] : [];
-                $top = is_array($row['matches'][0] ?? null) ? $row['matches'][0] : [];
-                $entry = is_array($top['entry'] ?? null) ? $top['entry'] : [];
-                $personId = (int) ($person['id'] ?? 0);
-                $entryId = (int) ($entry['id'] ?? 0);
-                if ($personId < 1 || $entryId < 1) {
-                    continue;
-                }
-
-                $entryName = trim(
-                    (string) ($entry['last_name'] ?? '') . ' ' . (string) ($entry['first_name'] ?? '')
-                );
-                if ($entryName === '') {
-                    $entryName = (string) ($entry['alias'] ?? 'entrée surveillée');
-                }
-
-                $decision = $decisions[$personId . ':' . $entryId] ?? null;
-                $proposals[] = [
-                    'person_id' => $personId,
-                    'entry_id' => $entryId,
-                    'person_name' => (string) ($person['display_name'] ?? 'Identité'),
-                    'entry_name' => $entryName,
-                    'reason' => (string) ($top['reason'] ?? 'Rapprochement à confirmer'),
-                    'score' => (int) ($top['score'] ?? 0),
-                    'decision' => $decision,
-                ];
-            }
-        } catch (\Throwable) {
-            $proposals = [];
-        }
-
-        // Les rapprochements déjà tranchés passent en fin de liste : le travail restant
-        // se lit en premier.
-        usort($proposals, static function (array $a, array $b): int {
-            $pending = (int) ($a['decision'] === null) <=> (int) ($b['decision'] === null);
-            if ($pending !== 0) {
-                return -$pending;
-            }
-
-            return (int) $b['score'] <=> (int) $a['score'];
-        });
-
-        return $proposals;
-    }
-
-    /** Tranche un rapprochement proposé : confirmé, maintenu séparé, ou à approfondir. */
-    public function interestCrossDecide(Request $request, array $params = []): Response
-    {
-        $id = (int) ($params['id'] ?? 0);
-        $back = url('atak/sse/interet/' . $id);
-
-        if (!$this->canManage() || !Csrf::validate((string) $request->input('_csrf_token', ''))) {
-            Session::flash('error', 'Action non autorisée.');
-
-            return Response::redirect($back);
-        }
-
-        $case = $this->interestCases->findForTenant($id, $this->tenantId());
-        if ($case === null) {
-            return Response::redirect(url('atak/sse/interet'));
-        }
-
-        $denied = $this->interestAccessDeniedResponse($case);
-        if ($denied !== null) {
-            return $denied;
-        }
-
-        $cooldown = $this->interestCooldownBlock($this->tenantId(), $id, 'cross_decide', $back);
-        if ($cooldown !== null) {
-            return $cooldown;
-        }
-
-        $personId = (int) $request->input('person_id', 0);
-        $entryId = (int) $request->input('entry_id', 0);
-        $decision = (string) $request->input('decision', '');
-        $author = (string) (Session::get('display_name') ?? Session::get('callsign') ?? 'Analyste');
-
-        if ($personId < 1 || $entryId < 1) {
-            Session::flash('error', 'Rapprochement introuvable — rechargez la page.');
-
-            return Response::redirect($back);
-        }
-
-        if ($decision === 'reouvrir') {
-            $this->crossDecisions->clear($this->tenantId(), $id, $personId, $entryId);
-            $this->interestCases->touchCooldown($this->tenantId(), $id, 'cross_decide', (int) Session::get('user_id') ?: null);
-            Session::flash('success', 'Décision retirée — le rapprochement redevient à traiter.');
-
-            return Response::redirect($back);
-        }
-
-        if (!SseCrossDecisionRepository::isDecision($decision)) {
-            Session::flash('error', 'Choisissez une décision valable pour ce rapprochement.');
-
-            return Response::redirect($back);
-        }
-
-        $ok = $this->crossDecisions->record($this->tenantId(), $id, [
-            'person_id' => $personId,
-            'entry_id' => $entryId,
-            'decision' => $decision,
-            'score' => (int) $request->input('score', 0),
-            'reason' => (string) $request->input('reason', ''),
-            'note' => trim((string) $request->input('note', '')) ?: null,
-            'author_label' => $author,
-            'decided_by' => (int) Session::get('user_id') ?: null,
-        ]);
-
-        if (!$ok) {
-            Session::flash('error', 'La décision n’a pas pu être enregistrée.');
-
-            return Response::redirect($back);
-        }
-
-        $this->interestCases->touchCooldown($this->tenantId(), $id, 'cross_decide', (int) Session::get('user_id') ?: null);
-
-        $this->activityLog->record(
-            $this->tenantId(),
-            1,
-            'SSE_CROSS',
-            sprintf(
-                '%s sur le dossier %s.',
-                SseCrossDecisionRepository::decisionLabel($decision),
-                (string) ($case['reference_code'] ?? $id)
-            ),
-            $author
-        );
-
-        Session::flash('success', match ($decision) {
-            SseCrossDecisionRepository::CONFIRMED => 'Rapprochement confirmé et consigné au dossier.',
-            SseCrossDecisionRepository::SEPARATE => 'Rapprochement écarté : les deux identités restent distinctes.',
-            default => 'Analyse complémentaire demandée sur ce rapprochement.',
-        });
-
-        return Response::redirect($back);
-    }
-
     public function caseCreateForm(Request $request, array $params = []): Response
     {
         if (!$this->canManage()) {
@@ -1268,7 +757,7 @@ final class SsePortalController
             'canManage' => true,
             'canGrant' => $this->canGrant(),
             'canExport' => $this->canExport(),
-        ]);
+        ] + $this->creationLevels('encadrement'));
     }
 
     public function caseStore(Request $request, array $params = []): Response
@@ -1279,18 +768,44 @@ final class SsePortalController
             return Response::redirect(url('atak/sse/dossiers'));
         }
 
+        $title = trim((string) $request->input('title', ''));
+        if ($title === '') {
+            Session::flash('error', 'Indiquez un intitulé pour le dossier.');
+
+            return Response::redirect(url('atak/sse/dossiers/nouveau'));
+        }
+        $isFolder = (string) $request->input('case_type', 'affaire') === 'classeur';
+        $parentId = (int) $request->input('parent_id', 0);
+        if ($parentId > 0) {
+            $parent = $this->requireCase($parentId);
+            if ($parent === null || empty($parent['is_folder'])) {
+                Session::flash('error', 'Le classeur choisi est introuvable ou n’est pas un classeur.');
+
+                return Response::redirect(url('atak/sse/dossiers/nouveau'));
+            }
+        }
+        $marks = [];
+        if (!$isFolder) {
+            $theme = SseCreationBrief::pick((string) $request->input('theme', ''), SseCreationBrief::CASE_THEMES, '');
+            $urgency = SseCreationBrief::pick((string) $request->input('urgency', ''), SseCreationBrief::CASE_URGENCY, '');
+            $marks = [
+                'Thème' => $theme !== '' ? SseCreationBrief::CASE_THEMES[$theme]['label'] : '',
+                'Urgence' => $urgency !== '' ? SseCreationBrief::CASE_URGENCY[$urgency]['label'] : '',
+            ];
+        }
         $unlockPlain = trim((string) $request->input('unlock_code', ''));
         $id = $this->cases->create([
             'tenant_id' => $this->tenantId(),
-            'title' => (string) $request->input('title', ''),
-            'summary' => (string) $request->input('summary', ''),
-            'classification' => (string) $request->input('classification', 'encadrement'),
+            'title' => $title,
+            'summary' => SseCreationBrief::composeSummary($marks, (string) $request->input('summary', '')),
+            'classification' => $this->creationClassification($request, 'encadrement'),
             'status' => 'ouvert',
-            'parent_id' => (int) $request->input('parent_id', 0),
+            'is_folder' => $isFolder,
+            'parent_id' => $parentId,
             'created_by' => (int) Session::get('user_id') ?: null,
             'unlock_code_hash' => $unlockPlain !== '' ? hash('sha256', strtoupper($unlockPlain)) : null,
         ]);
-        Session::flash('success', 'Dossier ouvert.');
+        Session::flash('success', $isFolder ? 'Classeur créé.' : 'Dossier ouvert.');
 
         return Response::redirect(url('atak/sse/dossiers/' . $id));
     }
@@ -2085,7 +1600,7 @@ final class SsePortalController
         $caseFilter = $caseId > 0 ? $caseId : null;
 
         return $this->portalView('atak.sse.suggestions', [
-            'title' => 'Rapprochements moteur',
+            'title' => 'Propositions de Cerbère',
             'suggestions' => $this->suggestions->listSuggestions($tenantId, [
                 'case_id' => $caseFilter,
                 'status' => 'pending',
@@ -2174,7 +1689,7 @@ final class SsePortalController
         $tenantId = $this->tenantId();
         // Plus d'e-mail aux analystes après un passage manuel : les résultats sont dans la boîte du portail.
         $result = $this->engine->runForTenant($tenantId);
-        Session::flash('success', 'Passage moteur terminé — ' . ($result['summary'] ?? ''));
+        Session::flash('success', 'Passage de Cerbère terminé — ' . ($result['summary'] ?? ''));
 
         return Response::redirect(url('atak/sse/rapprochements'));
     }
@@ -2480,41 +1995,30 @@ final class SsePortalController
             (string) (Session::get('display_name') ?? Session::get('callsign') ?? 'Portail')
         );
 
-        return $this->pdf->export($tenantId, $id, $level);
+        return $this->pdf->export($tenantId, $id, $level, false, \App\Support\Pdf\SsePdfNotice::enabled($request->query('avec_notice')));
     }
 
     public function personsIndex(Request $request, array $params = []): Response
     {
-        $tenantId = $this->tenantId();
-        $list = $this->persons->listForContext($tenantId, 1, [
-            'status' => $request->query('status'),
-            'limit' => 100,
-        ]);
-
-        // Chaîne de possession : une seule requête pour tout le registre.
-        $custody = $this->persons->custodyEventsForPersons(
-            array_map(static fn (array $p): int => (int) ($p['id'] ?? 0), $list),
-            $tenantId
-        );
-
-        // Relevés biométriques simulés + croisement listes de surveillance.
-        foreach ($list as $i => $p) {
-            $pid = (int) ($p['id'] ?? 0);
-            $list[$i]['biometric_samples'] = $this->persons->listBiometricSamples($pid, $tenantId);
-            $list[$i]['watchlist'] = $this->cross->matchOne($p, $tenantId);
-            $list[$i]['custody'] = $custody[$pid] ?? [];
+        $viewer = \App\Services\Sse\SsePersonViewer::fromSession($this->access, $this->clearance);
+        $listing = (new \App\Services\Sse\SsePersonWorkService())->listing($viewer, $request->queryParams());
+        $caseOptions = [];
+        if ($viewer->canCases) {
+            try {
+                $caseOptions = array_slice($this->cases->listForTenant($viewer->tenantId, $this->access->caseScope(), ['is_folder' => 0]), 0, 150);
+            } catch (\Throwable) {
+                $caseOptions = [];
+            }
         }
-
-        // Écrans de travail : rabattus seulement si la communauté l'a décidé.
-        $list = $this->clearance->redactPeopleForScreens($list, $tenantId);
-
         $nav = (string) ($params['_nav'] ?? 'identites');
 
         return $this->portalView('atak.sse.persons', [
-            'title' => 'Identités — objets SSE',
-            'persons' => $list,
-            'screensRedacted' => $this->clearance->workingRedactionEnabled($tenantId),
-            'myClearance' => $this->clearance->maxLevel(),
+            'title' => 'Personnes',
+            'listing' => $listing,
+            'viewer' => $viewer,
+            'csrf' => Csrf::token(),
+            'caseOptions' => $caseOptions,
+            'now' => time(),
             'canManage' => $this->canManage(),
             'canGrant' => $this->canGrant(),
             'canExport' => $this->canExport(),
@@ -3206,7 +2710,7 @@ final class SsePortalController
         }
 
         return $this->portalView('atak.sse.cross', [
-            'title' => 'Croisements — listes de surveillance',
+            'title' => 'Croisements Cerbère — listes de surveillance',
             'matches' => $matches,
             'entries' => $entries,
             'searchQuery' => $q,
@@ -3555,7 +3059,7 @@ final class SsePortalController
             'seedCaseId' => (int) $request->query('case', 0),
             'canManage' => true,
             'activeNav' => 'toiles',
-        ]);
+        ] + $this->creationLevels('confidentiel'));
     }
 
     public function meshStore(Request $request, array $params = []): Response
@@ -3577,15 +3081,25 @@ final class SsePortalController
 
             return Response::redirect(url('atak/sse/toiles/nouveau'));
         }
+        $meshType = SseCreationBrief::pick((string) $request->input('mesh_type', ''), SseCreationBrief::MESH_TYPES, '');
+        $start = (string) $request->input('start', '');
+        if ($start === 'dossier' && $caseId < 1) {
+            Session::flash('error', 'Choisissez le dossier dont vous voulez reprendre les entités et les liens.');
+
+            return Response::redirect(url('atak/sse/toiles/nouveau'));
+        }
         $id = $this->meshes->create([
             'tenant_id' => $this->tenantId(),
             'title' => $title,
-            'summary' => (string) $request->input('summary', ''),
+            'summary' => SseCreationBrief::composeSummary(
+                ['Type de toile' => $meshType !== '' ? SseCreationBrief::MESH_TYPES[$meshType]['label'] : ''],
+                (string) $request->input('summary', '')
+            ),
             'case_id' => $caseId > 0 ? $caseId : null,
-            'classification' => (string) $request->input('classification', 'encadrement'),
+            'classification' => $this->creationClassification($request, 'confidentiel'),
             'created_by' => (int) Session::get('user_id') ?: null,
         ]);
-        $seed = !empty($request->input('seed_from_case')) && $caseId > 0;
+        $seed = ($start === 'dossier' || !empty($request->input('seed_from_case'))) && $caseId > 0;
         if ($seed) {
             $stats = $this->meshService->seedFromCase($id, $caseId, $this->tenantId());
             Session::flash(
@@ -3824,6 +3338,51 @@ final class SsePortalController
         ]);
     }
 
+    /**
+     * Accueil du bureau : l'état du bureau en une phrase, une bande par sujet (SseHomeBoard), puis les espaces et leurs pages.
+     * La boîte « À trier » et la liste des dossiers sont lues une seule fois et servent aussi à la barre latérale.
+     */
+    public function home(Request $request, array $params = []): Response
+    {
+        $canManage = $this->canManage();
+        $canGrant = $this->canGrant();
+        $isGuest = $this->access->isGuest();
+        $tenantId = $this->tenantId();
+        $nav = SsePortalNav::forSession($canManage, $canGrant, $isGuest);
+        $navIds = [];
+        foreach ($nav['sections'] as $section) {
+            foreach ($section['items'] as $item) {
+                $navIds[] = (string) $item['id'];
+            }
+        }
+        $snapshot = null;
+        try {
+            $snapshot = SseTriageInbox::forSession()->snapshot($tenantId, (int) Session::get('user_id'), $navIds);
+        } catch (\Throwable $e) {
+            error_log('[sse.home] À trier : ' . $e->getMessage());
+        }
+        $cases = $tenantId > 0 && $this->access->hasActiveClearance()
+            ? $this->cases->listForTenant($tenantId, $this->access->caseScope())
+            : null;
+
+        $data = [
+            'title' => 'Bureau SSE',
+            'canManage' => $canManage,
+            'canGrant' => $canGrant,
+            'activeNav' => 'accueil',
+            'sseNavData' => $nav,
+            'homeBoard' => SseHomeBoard::forSession($tenantId, (int) Session::get('user_id'), $snapshot ?? [], $cases ?? [], $navIds, $isGuest),
+        ];
+        if ($snapshot !== null) {
+            $data['sseTriageSnapshot'] = $snapshot;
+        }
+        if ($cases !== null) {
+            $data['sseAllCases'] = $cases;
+        }
+
+        return $this->portalView('atak.sse.home', $data);
+    }
+
     public function operations(Request $request, array $params = []): Response
     {
         $tower = $this->workspace->controlTower($this->tenantId(), $this->access->caseScope());
@@ -3842,7 +3401,7 @@ final class SsePortalController
         $q = trim((string) $request->query('q', ''));
         $results = [];
         try {
-            $results = $this->workspace->globalSearch($this->tenantId(), $q, $this->access->caseScope());
+            $results = $this->visibleResults($this->workspace->globalSearch($this->tenantId(), $q, $this->access->caseScope()));
         } catch (\Throwable $e) {
             error_log('[sse.search] ' . $e->getMessage() . ' — ' . $e->getFile() . ':' . $e->getLine());
             Session::flash('error', 'La recherche n’a pas pu aboutir. Réessayez dans un instant.');
@@ -3857,13 +3416,46 @@ final class SsePortalController
         ]);
     }
 
+    /**
+     * Retire des résultats de recherche ceux dont la section n'est pas lisible par la session (droits d'accès SSE) ; sans règle,
+     * rien n'est retiré. Une section se déduit de l'adresse du résultat.
+     *
+     * @param mixed $results
+     * @return list<array<string, mixed>>
+     */
+    private function visibleResults(mixed $results): array
+    {
+        if (!is_array($results)) {
+            return [];
+        }
+        $guest = $this->access->isGuest();
+        $tenant = $this->tenantId();
+        $memo = [];
+        $out = [];
+        foreach ($results as $r) {
+            if (!is_array($r)) {
+                continue;
+            }
+            $section = SseAccessCatalog::sectionForPath((string) ($r['href'] ?? ''));
+            if ($section !== null) {
+                $memo[$section] ??= SseAccessPolicy::sessionAllows($section, SseAccessCatalog::LEVEL_READ, ['guest' => $guest, 'tenant_id' => $tenant]);
+                if (!$memo[$section]) {
+                    continue;
+                }
+            }
+            $out[] = $r;
+        }
+
+        return $out;
+    }
+
     public function searchSuggest(Request $request, array $params = []): Response
     {
         $q = trim((string) $request->query('q', ''));
         $results = [];
         if (mb_strlen($q) >= 2) {
             try {
-                $results = $this->workspace->globalSearch($this->tenantId(), $q, $this->access->caseScope(), 12);
+                $results = $this->visibleResults($this->workspace->globalSearch($this->tenantId(), $q, $this->access->caseScope(), 12));
             } catch (\Throwable $e) {
                 error_log('[sse.searchSuggest] ' . $e->getMessage());
             }
@@ -3954,8 +3546,49 @@ final class SsePortalController
 
             return Response::redirect(url('atak/sse/identites'));
         }
+        // Fiche verrouillée au-dessus de l'habilitation, ou liée à l'identité d'un membre : même réponse qu'une fiche inexistante.
+        $workViewer = \App\Services\Sse\SsePersonViewer::fromSession($this->access, $this->clearance);
+        $workService = new \App\Services\Sse\SsePersonWorkService();
+        $workDetail = $workService->detail($workViewer, $id);
+        if ($workDetail === null) {
+            Session::flash('error', 'Cette personne est introuvable ou restreinte.');
+
+            return Response::redirect(url('atak/sse/identites'));
+        }
+        $workService->recordOpen($workViewer, $id);
+        // La fiche du registre (avis de recherche, notice PDF, historique, détections, images du sujet) est la fiche de référence :
+        // une personne qui en a une y mène ; « ?fiche=personne » garde la vue de la personne elle-même.
+        $registry = [];
+        try {
+            $wantedRights = SseWantedAccess::fromSession($this->access, $this->clearance);
+            $registryLinks = new SsePersonRegistryLinkService();
+            if ($request->queryString('fiche') !== 'personne') {
+                $target = $registryLinks->target($this->tenantId(), $id, $wantedRights->canSeeTruth());
+                if ($target !== null) {
+                    return Response::redirect(url('atak/sse/papiers/identites/' . (int) $target['id']));
+                }
+            }
+            $registry = $registryLinks->pageData($this->tenantId(), $person, $wantedRights, $this->access->isGuest());
+        } catch (\Throwable $e) {
+            error_log('Fiche personne : lien au registre indisponible : ' . $e->getMessage());
+        }
+        // Bloc « Émettre un document » : mêmes modèles et mêmes droits que sur la fiche du registre.
+        $sheetMenu = [];
+        try {
+            $sheetAccess = SseSheetAccess::fromSession($this->access, $this->clearance);
+            $sheetSubject = (new SseSheetFactsService())->subject($this->tenantId(), 'person', $id, $sheetAccess);
+            if ($sheetSubject !== null) {
+                $sheetMenu = SseSheetMenu::build($this->tenantId(), $sheetSubject, 'personne', $sheetAccess, $this->access->isGuest(), !function_exists('site_lang') || site_lang() === 'fr' ? 'fr' : 'en');
+            }
+        } catch (\Throwable $e) {
+            error_log('Fiche personne : documents à émettre indisponibles : ' . $e->getMessage());
+        }
         $people = $this->clearance->redactPeopleForScreens([$person], $this->tenantId(), null);
         $person = $people[0] ?? $person;
+        // Sans photo de la personne, le premier cliché SEEK II de son identité tient lieu de portrait.
+        if (empty($person['primary_photo']) && !empty($registry['seekImages'][0]['url'])) {
+            $person['primary_photo'] = ['url' => (string) $registry['seekImages'][0]['url']];
+        }
 
         $terrain = [];
         try {
@@ -4000,7 +3633,7 @@ final class SsePortalController
             'objectMeta' => [
                 'ref' => 'IDN-' . str_pad((string) $id, 5, '0', STR_PAD_LEFT),
                 'priority' => '—',
-                'classification' => '—',
+                'classification' => $workDetail['row']['classification'] !== null ? \App\Support\SsePersonWork::classificationBadge($workDetail['row']['classification']) : '—',
                 'last_seen' => (string) ($person['updated_at'] ?? $person['created_at'] ?? '—'),
                 'bio_prints' => SseTerrainService::biometricModalityLabel($samples, 'empreintes'),
                 'bio_iris' => SseTerrainService::biometricModalityLabel($samples, 'iris'),
@@ -4044,6 +3677,9 @@ final class SsePortalController
             'timeline' => $timeline,
             'provenance' => [],
             'idPapers' => SseIdentityRegistryController::personPapers($this->tenantId(), $id),
+            'registry' => $registry,
+            'sheetMenu' => $sheetMenu,
+            'work' => ['row' => $workDetail['row'], 'viewer' => $workViewer, 'csrf' => Csrf::token(), 'ready' => $workDetail['ready']],
             'canManage' => $this->canManage(),
             'activeNav' => 'identites',
         ]);
@@ -4114,12 +3750,38 @@ final class SsePortalController
         return $this->portalView('atak.sse.object_create', [
             'title' => 'Créer un objet',
             'type' => (string) $request->query('type', 'person'),
+            'typeSeeded' => (string) $request->query('type', '') !== '',
             'kinds' => SseMeshRepository::KIND_LABELS,
             'metaSchema' => SseMeshRepository::metaSchema(),
             'classifications' => SseCaseRepository::CLASSIFICATION_LABELS,
+            'meshes' => $this->attachableMeshes(),
+            'cases' => $this->cases->listForTenant($this->tenantId(), $this->access->caseScope(), ['is_folder' => false]),
             'canManage' => true,
             'activeNav' => 'objets',
-        ]);
+        ] + $this->creationLevels('confidentiel'));
+    }
+
+    /**
+     * Toiles ouvertes qui peuvent accueillir un nouvel objet : celles de la communauté, hors toiles closes,
+     * et sans les toiles liées à un dossier hors du périmètre de la session.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function attachableMeshes(): array
+    {
+        $scope = $this->access->caseScope();
+
+        return array_values(array_filter(
+            $this->meshes->listForTenant($this->tenantId()),
+            static function (array $m) use ($scope): bool {
+                if (in_array((string) ($m['status'] ?? ''), ['clos', 'archive'], true)) {
+                    return false;
+                }
+                $caseId = (int) ($m['case_id'] ?? 0);
+
+                return $caseId < 1 || $scope === null || in_array($caseId, $scope, true);
+            }
+        ));
     }
 
     public function objectStore(Request $request, array $params = []): Response
@@ -4145,9 +3807,31 @@ final class SsePortalController
                 $meta[(string) $k] = trim((string) $v);
             }
         }
+        if (isset($meta['etat'])) {
+            $meta['etat'] = SseCreationBrief::pick($meta['etat'], SseCreationBrief::OBJECT_STATES, '');
+            if (!in_array($kind, SseCreationBrief::PHYSICAL_KINDS, true)) {
+                unset($meta['etat']);
+            }
+        }
         $freeDetail = trim((string) $request->input('detail', ''));
         if ($freeDetail !== '') {
             $meta['precision'] = mb_substr($freeDetail, 0, 2000);
+        }
+
+        $targetMeshId = (int) $request->input('mesh_id', 0);
+        if ($targetMeshId > 0) {
+            $allowed = array_map(static fn (array $m): int => (int) ($m['id'] ?? 0), $this->attachableMeshes());
+            if (!in_array($targetMeshId, $allowed, true)) {
+                Session::flash('error', 'La toile choisie est introuvable, close ou hors de votre périmètre.');
+
+                return Response::redirect($back);
+            }
+        }
+        $caseId = (int) $request->input('case_id', 0);
+        if ($targetMeshId < 1 && $caseId > 0 && $this->requireCase($caseId) === null) {
+            Session::flash('error', 'Dossier introuvable ou hors périmètre.');
+
+            return Response::redirect($back);
         }
 
         $imageUpload = $this->storeObjectImageUpload();
@@ -4166,6 +3850,9 @@ final class SsePortalController
 
         $metaLines = SseMeshRepository::formatMetaLines($kind, $meta);
         $detailParts = $metaLines;
+        if (!empty($meta['etat']) && isset(SseCreationBrief::OBJECT_STATES[$meta['etat']])) {
+            $detailParts[] = 'État : ' . SseCreationBrief::OBJECT_STATES[$meta['etat']]['label'];
+        }
         if ($freeDetail !== '') {
             $detailParts[] = mb_strlen($freeDetail) > 100
                 ? mb_substr($freeDetail, 0, 97) . '…'
@@ -4176,30 +3863,57 @@ final class SsePortalController
             $detail = mb_substr($detail, 0, 247) . '…';
         }
 
+        $pdo = null;
         try {
-            $meshId = $this->meshes->create([
-                'tenant_id' => $this->tenantId(),
-                'title' => 'Investigation — ' . $label,
-                'summary' => 'Toile ouverte depuis la création d’objet « ' . $label . ' ».',
-                'classification' => (string) $request->input('classification', 'confidentiel'),
-                'created_by' => (int) Session::get('user_id') ?: null,
-            ]);
+            $pdo = \App\Core\Database::getPdo();
+            $pdo->beginTransaction();
+            $personId = null;
+            if ($kind === 'person') {
+                $personId = $this->persons->create(
+                    \App\Support\SseObjectPerson::fields($this->tenantId(), $label, $meta)
+                    + ['submitter_user_id' => (int) Session::get('user_id') ?: null]
+                );
+                if (!empty($meta['image_path'])) {
+                    $this->persons->addPhoto($personId, $this->tenantId(), ['image_path' => $meta['image_path']]);
+                }
+            }
+            $meshId = $targetMeshId > 0
+                ? $targetMeshId
+                : $this->meshes->create([
+                    'tenant_id' => $this->tenantId(),
+                    'title' => 'Investigation — ' . $label,
+                    'summary' => 'Toile ouverte depuis la création d’objet « ' . $label . ' ».',
+                    'case_id' => $caseId > 0 ? $caseId : null,
+                    'classification' => $this->creationClassification($request, 'confidentiel'),
+                    'created_by' => (int) Session::get('user_id') ?: null,
+                ]);
             $this->meshes->addNode($meshId, $this->tenantId(), [
                 'kind' => $kind,
                 'label' => $label,
                 'detail' => $detail,
                 'meta_json' => SseMeshRepository::encodeMetaJson($meta),
-                'pos_x' => 420,
-                'pos_y' => 260,
+                'ref_type' => $personId !== null ? 'person' : null,
+                'ref_id' => $personId,
+                'pos_x' => $targetMeshId > 0 ? random_int(120, 700) : 420,
+                'pos_y' => $targetMeshId > 0 ? random_int(120, 420) : 260,
             ]);
+            $pdo->commit();
         } catch (\Throwable $e) {
+            if ($pdo !== null && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             error_log('SSE objectStore: ' . $e->getMessage());
             Session::flash('error', 'Impossible de créer l’objet pour le moment. Réessayez dans un instant.');
 
             return Response::redirect($back);
         }
 
-        $okMsg = 'Objet créé avec ses caractéristiques, placé dans une nouvelle investigation.';
+        $okMsg = $targetMeshId > 0
+            ? 'Objet créé avec ses caractéristiques, ajouté à la toile choisie.'
+            : 'Objet créé avec ses caractéristiques, placé dans une nouvelle investigation.';
+        if ($kind === 'person') {
+            $okMsg .= ' Sa fiche est disponible au registre des personnes et peut être rattachée à un dossier.';
+        }
         if (!empty($imageUpload['compressed'])) {
             $okMsg .= ' L’image a été compressée automatiquement pour rester sous 5 Mo.';
         }
@@ -4370,8 +4084,33 @@ final class SsePortalController
 
         $type = SseDocumentRepository::normalizeType((string) $request->query('type', 'note_analyse'));
         $caseId = (int) $request->query('case_id', 0);
-        $body = SseDocumentRepository::bodyTemplate($type);
         $case = $caseId > 0 ? $this->requireCase($caseId) : null;
+        $modelCode = trim((string) $request->query('modele', ''));
+
+        if ($modelCode === '') {
+            return $this->portalView('atak.sse.document_templates', [
+                'title' => 'Nouveau document SSE',
+                'models' => $this->modelCards($case),
+                'groups' => SseDocumentTemplates::GROUPS,
+                'caseId' => $caseId,
+                'caseRef' => (string) ($case['reference_code'] ?? ''),
+                'preferredType' => $request->query('type') !== null ? $type : '',
+                'typeLabels' => SseDocumentRepository::TYPE_LABELS,
+                'canManage' => true,
+                'activeNav' => 'documents',
+            ]);
+        }
+
+        $model = $this->resolveModel($modelCode, $case);
+        if ($model === null) {
+            Session::flash('error', 'Ce modèle est introuvable.');
+
+            return Response::redirect(url('atak/sse/documents/nouveau' . ($caseId > 0 ? '?case_id=' . $caseId : '')));
+        }
+        $title = $model['code'] === SseDocumentTemplates::BLANK ? '' : $model['label'];
+        if ($title !== '' && $case !== null && trim((string) ($case['title'] ?? '')) !== '') {
+            $title = mb_substr($title . ' — ' . trim((string) $case['title']), 0, 240);
+        }
 
         return $this->portalView('atak.sse.document_form', [
             'title' => 'Nouveau document SSE',
@@ -4380,20 +4119,149 @@ final class SsePortalController
             'statusLabels' => SseDocumentRepository::STATUS_LABELS,
             'classifications' => SseCaseRepository::CLASSIFICATION_LABELS,
             'cases' => $this->cases->listForTenant($this->tenantId(), $this->access->caseScope()),
-            'bodyTemplates' => SseDocumentRepository::bodyTemplatesByType(),
+            'bodyTemplates' => [],
             'libraryEntries' => $this->libraryForEditor($case),
             'libraryCategories' => SseTextTemplateRepository::categories(),
             'contextualSuggestions' => $this->contextualSuggestionsForCase($case),
-            'prefillType' => $type,
+            'prefillType' => $model['document_type'],
             'prefillCaseId' => $caseId,
-            'prefillTitle' => '',
-            'prefillBody' => $body,
-            'prefillClass' => 'confidentiel',
+            'prefillTitle' => $title,
+            'prefillBody' => SseRichText::MARK . $model['body'],
+            'prefillClass' => $model['classification'],
             'prefillStatus' => 'brouillon',
+            'modelLabel' => $model['label'],
+            'modelCode' => SseDocumentTemplates::exists((string) $model['code']) ? (string) $model['code'] : '',
+            'prefillTheme' => SseSheetThemes::defaultForTemplate((string) $model['code']),
+            'canUnlock' => $this->canUnlock(),
             'canManage' => true,
+            'editorContext' => $this->editorContext(0, $case),
             'documentChrome' => $this->documentPrefabs->activeChrome($this->tenantId()),
             'activeNav' => 'documents',
         ]);
+    }
+
+    /** Enregistre le document en cours comme modèle personnel (JSON). */
+    public function documentTemplateStore(Request $request, array $params = []): Response
+    {
+        if (!$this->canManage() || !Csrf::validate((string) $request->input('_csrf_token', ''))) {
+            return Response::json(['ok' => false, 'error' => 'Action non autorisée.'], 403);
+        }
+        $id = $this->templates()->create($this->tenantId(), (int) (Session::get('user_id') ?: 0), $this->draftGuestKey(), [
+            'title' => (string) $request->input('title', ''),
+            'description' => (string) $request->input('description', ''),
+            'body' => (string) $request->input('body', ''),
+            'document_type' => (string) $request->input('document_type', 'note_analyse'),
+            'classification' => (string) $request->input('classification', 'confidentiel'),
+            'shared' => (string) $request->input('shared', '') === '1',
+        ]);
+        if ($id === null) {
+            return Response::json(['ok' => false, 'error' => 'Modèle non enregistré : intitulé et contenu sont requis, et le nombre de modèles par rédacteur est limité à ' . SseDocumentTemplateRepository::MAX_PER_USER . '.'], 422);
+        }
+
+        return Response::json(['ok' => true, 'id' => $id]);
+    }
+
+    public function documentTemplateDelete(Request $request, array $params = []): Response
+    {
+        $back = Response::redirect(url('atak/sse/documents/nouveau'));
+        if (!$this->canManage() || !Csrf::validate((string) $request->input('_csrf_token', ''))) {
+            Session::flash('error', 'Action non autorisée.');
+
+            return $back;
+        }
+        $ok = $this->templates()->delete((int) ($params['id'] ?? 0), $this->tenantId(), (int) (Session::get('user_id') ?: 0), $this->draftGuestKey());
+        Session::flash($ok ? 'success' : 'error', $ok ? 'Modèle supprimé.' : 'Seul l’auteur d’un modèle peut le supprimer.');
+
+        return $back;
+    }
+
+    private function templates(): SseDocumentTemplateRepository
+    {
+        return $this->documentTemplates ??= new SseDocumentTemplateRepository();
+    }
+
+    /**
+     * Champs dynamiques posés dans un modèle : rédacteur, grade, date du jour, dossier, classification, référence.
+     *
+     * @param array<string,mixed>|null $case
+     * @return array<string,string>
+     */
+    private function modelContext(?array $case, string $classification = 'confidentiel', string $reference = ''): array
+    {
+        $author = $this->editorAuthor();
+
+        return [
+            'nom' => $author['nom'], 'grade' => $author['grade'], 'date' => date('d/m/Y'),
+            'dossier' => (string) ($case['reference_code'] ?? ''),
+            'classification' => SseCaseRepository::CLASSIFICATION_LABELS[$classification] ?? '',
+            'reference' => $reference,
+        ];
+    }
+
+    /**
+     * Modèle choisi : catalogue (code) ou modèle personnel (« perso-12 »), corps prêt pour l'éditeur.
+     *
+     * @param array<string,mixed>|null $case
+     * @return array{code:string,label:string,description:string,document_type:string,classification:string,body:string}|null
+     */
+    private function resolveModel(string $code, ?array $case): ?array
+    {
+        if (preg_match('/^perso-(\d{1,9})$/', $code, $m) === 1) {
+            $row = $this->templates()->findVisible((int) $m[1], $this->tenantId(), (int) (Session::get('user_id') ?: 0), $this->draftGuestKey());
+            if ($row === null) {
+                return null;
+            }
+
+            return [
+                'code' => $code, 'label' => (string) $row['title'], 'description' => (string) $row['description'],
+                'document_type' => SseDocumentRepository::normalizeType((string) $row['document_type']),
+                'classification' => SseCaseRepository::normalizeClassification((string) $row['classification']),
+                'body' => SseRichText::htmlOf((string) $row['body']),
+            ];
+        }
+        if (!SseDocumentTemplates::exists($code)) {
+            return null;
+        }
+        $meta = SseDocumentTemplates::CATALOGUE[$code];
+
+        return [
+            'code' => $code, 'label' => $meta['label'], 'description' => $meta['description'],
+            'document_type' => $meta['document_type'], 'classification' => $meta['classification'],
+            'body' => SseDocumentTemplates::body($code, $this->modelContext($case, $meta['classification'])),
+        ];
+    }
+
+    /**
+     * Cartes de la galerie : catalogue puis modèles personnels et partagés, avec l'aperçu réel de chaque modèle.
+     *
+     * @param array<string,mixed>|null $case
+     * @return list<array<string,mixed>>
+     */
+    private function modelCards(?array $case): array
+    {
+        $cards = [];
+        $caseFields = ['dossier' => (string) ($case['reference_code'] ?? '')];
+        foreach (SseDocumentTemplates::CATALOGUE as $code => $meta) {
+            $body = SseDocumentTemplates::body($code, $this->modelContext($case, $meta['classification']));
+            $cards[] = [
+                'code' => $code, 'label' => $meta['label'], 'description' => $meta['description'], 'group' => $meta['group'],
+                'icon' => $meta['icon'], 'document_type' => $meta['document_type'], 'classification' => $meta['classification'],
+                'preview' => SseRichText::toPreviewHtml(SseRichText::MARK . $body, $caseFields),
+                'own' => false, 'deletable' => false, 'id' => 0, 'shared' => false,
+            ];
+        }
+        $uid = (int) (Session::get('user_id') ?: 0);
+        foreach ($this->templates()->listVisible($this->tenantId(), $uid, $this->draftGuestKey()) as $row) {
+            $cards[] = [
+                'code' => 'perso-' . $row['id'], 'label' => (string) $row['title'], 'description' => (string) $row['description'],
+                'group' => $row['mine'] ? 'perso' : 'communaute', 'icon' => 'M8 2l1.8 3.7 4 .6-2.9 2.8.7 4L8 11.2 4.4 13.1l.7-4L2.2 6.3l4-.6z',
+                'document_type' => (string) $row['document_type'], 'classification' => (string) $row['classification'],
+                'preview' => SseRichText::toPreviewHtml((string) $row['body'], $caseFields),
+                'own' => (bool) $row['mine'], 'deletable' => (bool) $row['mine'], 'id' => (int) $row['id'], 'shared' => (bool) $row['shared'],
+            ];
+        }
+
+        return $cards;
     }
 
     public function documentStore(Request $request, array $params = []): Response
@@ -4405,9 +4273,14 @@ final class SsePortalController
         }
 
         $title = trim((string) $request->input('title', ''));
-        $body = trim((string) $request->input('body', ''));
-        if ($title === '' || $body === '') {
+        $body = $this->normalizeBodyInput((string) $request->input('body', ''));
+        if ($title === '' || SseRichText::plainText($body) === '') {
             Session::flash('error', 'Indiquez un intitulé et un corps de document.');
+
+            return Response::redirect(url('atak/sse/documents/nouveau'));
+        }
+        if (strlen($body) > SseRichText::MAX_BYTES) {
+            Session::flash('error', 'Le document est trop volumineux.');
 
             return Response::redirect(url('atak/sse/documents/nouveau'));
         }
@@ -4418,27 +4291,38 @@ final class SsePortalController
 
             return Response::redirect(url('atak/sse/documents/nouveau'));
         }
+        // Texte verrouillé du modèle choisi : il doit arriver intact (le client ne fait que le rendre non modifiable).
+        $modelCode = (string) $request->input('model_code', '');
+        if (!$this->canUnlock() && SseDocumentTemplates::exists($modelCode)
+            && SseDocumentLocks::violations(SseDocumentTemplates::body($modelCode), SseRichText::htmlOf($body)) !== []) {
+            Session::flash('error', 'Le texte verrouillé du modèle (en-tête, mentions obligatoires) a été modifié : enregistrement refusé.');
+
+            return Response::redirect(url('atak/sse/documents/nouveau'));
+        }
 
         $userId = (int) Session::get('user_id') ?: null;
         $author = (string) (Session::get('sse_guest_label') ?? Session::get('display_name') ?? 'Opérateur');
+        $classification = $this->raisedClassification($body, (string) $request->input('classification', 'confidentiel'));
         $docId = $this->documents->create([
             'tenant_id' => $this->tenantId(),
             'case_id' => $caseId > 0 ? $caseId : null,
             'document_type' => (string) $request->input('document_type', 'note_analyse'),
             'title' => $title,
             'body' => $body,
-            'classification' => (string) $request->input('classification', 'confidentiel'),
+            'classification' => $classification,
             'status' => (string) $request->input('status', 'brouillon'),
+            'sheet_theme' => (string) $request->input('sheet_theme', ''),
             'created_by' => $userId,
             'updated_by' => $userId,
             'author_label' => $author,
         ]);
 
         $mentions = $this->recordLibraryUses($request, (int) $docId, $caseId, $author, $userId);
+        $this->drafts()->discard($this->tenantId(), (int) $userId, $this->draftGuestKey(), 0);
 
-        Session::flash('success', 'Document créé et placé en atelier.' . $mentions);
+        Session::flash('success', 'Document créé et placé en atelier.' . $mentions . $this->classWarning);
 
-        return Response::redirect(url('atak/sse/documents/' . $docId));
+        return Response::redirect(url('atak/sse/documents/' . $docId) . ((string) $request->input('after', '') === 'sign' ? '#sse-doc-sign-title' : ''));
     }
 
     public function documentShow(Request $request, array $params = []): Response
@@ -4456,9 +4340,21 @@ final class SsePortalController
             return Response::redirect(url('atak/sse/documents'));
         }
 
+        $sigs = (new \App\Services\Sse\SseDocumentSignatureService())->forDocument($this->tenantId(), $id);
+        $userId = (int) (Session::get('user_id') ?: 0);
+        $already = false;
+        foreach ($sigs as $sg) {
+            $already = $already || (int) $sg['user_id'] === $userId;
+        }
+        $signer = $this->editorAuthor();
+
         return $this->portalView('atak.sse.document_show', [
             'title' => (string) ($doc['title'] ?? 'Document'),
             'document' => $doc,
+            'signatures' => $sigs,
+            'signatureChecks' => \App\Services\Sse\SseDocumentSignatureService::verify($doc, $sigs),
+            'canSign' => $this->canManage() && $userId > 0 && !$already,
+            'signerName' => trim(implode(' ', array_filter([$signer['grade'], $signer['nom']]))),
             'canManage' => $this->canManage(),
             'documentChrome' => $this->documentPrefabs->activeChrome($this->tenantId()),
             'activeNav' => 'documents',
@@ -4480,6 +4376,11 @@ final class SsePortalController
 
             return Response::redirect(url('atak/sse/documents'));
         }
+        if ((new \App\Services\Sse\SseDocumentSignatureService())->isSigned($this->tenantId(), $id)) {
+            Session::flash('error', 'Ce document est signé : il est verrouillé en lecture seule.');
+
+            return Response::redirect(url('atak/sse/documents/' . $id));
+        }
         if (in_array((string) $doc['status'], ['valide', 'archive'], true)) {
             Session::flash('error', 'Ce document est figé. Ouvrez une nouvelle version si besoin.');
 
@@ -4500,6 +4401,8 @@ final class SsePortalController
             'libraryCategories' => SseTextTemplateRepository::categories(),
             'contextualSuggestions' => $this->contextualSuggestionsForCase($case),
             'canManage' => true,
+            'canUnlock' => $this->canUnlock(),
+            'editorContext' => $this->editorContext($id, $case, (string) ($doc['reference_code'] ?? '')),
             'documentChrome' => $this->documentPrefabs->activeChrome($this->tenantId()),
             'activeNav' => 'documents',
         ]);
@@ -4520,6 +4423,11 @@ final class SsePortalController
 
             return Response::redirect(url('atak/sse/documents'));
         }
+        if ((new \App\Services\Sse\SseDocumentSignatureService())->isSigned($this->tenantId(), $id)) {
+            Session::flash('error', 'Ce document est signé : il est verrouillé en lecture seule.');
+
+            return Response::redirect(url('atak/sse/documents/' . $id));
+        }
         if (in_array((string) $doc['status'], ['valide', 'archive'], true)) {
             Session::flash('error', 'Ce document est figé et ne peut plus être modifié.');
 
@@ -4527,9 +4435,9 @@ final class SsePortalController
         }
 
         $title = trim((string) $request->input('title', ''));
-        $body = trim((string) $request->input('body', ''));
-        if ($title === '' || $body === '') {
-            Session::flash('error', 'Indiquez un intitulé et un corps de document.');
+        $body = $this->normalizeBodyInput((string) $request->input('body', ''));
+        if ($title === '' || SseRichText::plainText($body) === '' || strlen($body) > SseRichText::MAX_BYTES) {
+            Session::flash('error', 'Indiquez un intitulé et un corps de document (taille raisonnable).');
 
             return Response::redirect(url('atak/sse/documents/' . $id . '/modifier'));
         }
@@ -4541,12 +4449,18 @@ final class SsePortalController
             return Response::redirect(url('atak/sse/documents/' . $id . '/modifier'));
         }
 
+        if (!$this->canUnlock() && SseDocumentLocks::violations(SseRichText::htmlOf((string) ($doc['body'] ?? '')), SseRichText::htmlOf($body)) !== []) {
+            Session::flash('error', 'Un texte verrouillé ne peut être modifié que par un administrateur SSE : enregistrement refusé.');
+
+            return Response::redirect(url('atak/sse/documents/' . $id . '/modifier'));
+        }
+
         $status = SseDocumentRepository::normalizeStatus((string) $request->input('status', $doc['status']));
         $payload = [
             'title' => $title,
             'body' => $body,
             'document_type' => (string) $request->input('document_type', $doc['document_type']),
-            'classification' => (string) $request->input('classification', $doc['classification']),
+            'classification' => $this->raisedClassification($body, (string) $request->input('classification', $doc['classification'])),
             'status' => $status,
             'case_id' => $caseId > 0 ? $caseId : null,
             'updated_by' => (int) Session::get('user_id') ?: null,
@@ -4557,11 +4471,15 @@ final class SsePortalController
         }
 
         $this->documents->update($id, $this->tenantId(), $payload);
+        if ($request->input('sheet_theme', null) !== null) {
+            $this->documents->setTheme($id, $this->tenantId(), (string) $request->input('sheet_theme', ''));
+        }
         $author = (string) (Session::get('sse_guest_label') ?? Session::get('display_name') ?? 'Opérateur');
         $mentions = $this->recordLibraryUses($request, $id, $caseId, $author, (int) Session::get('user_id') ?: null);
-        Session::flash('success', 'Document enregistré.' . $mentions);
+        $this->drafts()->discard($this->tenantId(), (int) (Session::get('user_id') ?: 0), $this->draftGuestKey(), $id);
+        Session::flash('success', 'Document enregistré.' . $mentions . $this->classWarning);
 
-        return Response::redirect(url('atak/sse/documents/' . $id));
+        return Response::redirect(url('atak/sse/documents/' . $id) . ((string) $request->input('after', '') === 'sign' ? '#sse-doc-sign-title' : ''));
     }
 
     /**
@@ -4695,6 +4613,333 @@ final class SsePortalController
         return $saved > 0
             ? sprintf(' %d mention%s de la bibliothèque tracée%s.', $saved, $saved > 1 ? 's' : '', $saved > 1 ? 's' : '')
             : '';
+    }
+
+    /** Brouillon automatique de l'éditeur (JSON) : lecture du brouillon du rédacteur pour un document (0 : nouveau). */
+    public function documentDraftShow(Request $request, array $params = []): Response
+    {
+        $docId = (int) $request->query('doc_id', 0);
+        if (!$this->canManage() || !$this->draftTargetAllowed($docId)) {
+            return Response::json(['ok' => false, 'error' => 'Action non autorisée.'], 403);
+        }
+        $row = $this->drafts()->find($this->tenantId(), (int) (Session::get('user_id') ?: 0), $this->draftGuestKey(), $docId);
+
+        return Response::json(['ok' => true, 'draft' => $row]);
+    }
+
+    /** Brouillon automatique de l'éditeur (JSON) : enregistrement ; refusé pour un document figé ou hors périmètre. */
+    public function documentDraftSave(Request $request, array $params = []): Response
+    {
+        $docId = (int) $request->input('doc_id', 0);
+        if (!$this->canManage() || !Csrf::validate((string) $request->input('_csrf_token', '')) || !$this->draftTargetAllowed($docId)) {
+            return Response::json(['ok' => false, 'error' => 'Action non autorisée.'], 403);
+        }
+        $caseId = (int) $request->input('case_id', 0);
+        if ($caseId > 0 && $this->requireCase($caseId) === null) {
+            $caseId = 0;
+        }
+        $savedAt = $this->drafts()->save($this->tenantId(), (int) (Session::get('user_id') ?: 0), $this->draftGuestKey(), $docId, [
+            'title' => (string) $request->input('title', ''),
+            'body' => (string) $request->input('body', ''),
+            'document_type' => (string) $request->input('document_type', 'note_analyse'),
+            'classification' => (string) $request->input('classification', 'confidentiel'),
+            'case_id' => $caseId,
+        ]);
+
+        return Response::json(['ok' => $savedAt !== null, 'saved_at' => $savedAt]);
+    }
+
+    public function documentPdf(Request $request, array $params = []): Response
+    {
+        $id = (int) ($params['id'] ?? 0);
+        $doc = $this->documents->findById($id, $this->tenantId());
+        if ($doc === null || (!empty($doc['case_id']) && $this->requireCase((int) $doc['case_id']) === null)) {
+            Session::flash('error', 'Document introuvable.');
+
+            return Response::redirect(url('atak/sse/documents'));
+        }
+        // Un PDF circule ensuite tout seul : l'export est tracé comme celui d'un dossier.
+        $this->activityLog->record(
+            $this->tenantId(),
+            1,
+            'SSE_CLEARANCE',
+            sprintf('Export PDF du document %s (%s).', (string) $doc['reference_code'], (string) $doc['classification_label']),
+            (string) (Session::get('display_name') ?? Session::get('callsign') ?? 'Portail')
+        );
+
+        return (new \App\Services\Sse\SseDocumentPdfService())->export($doc, $this->tenantId(), (string) $request->query('lecture', '') === '1', \App\Support\Pdf\SsePdfNotice::enabled($request->query('avec_notice')));
+    }
+
+    /** Signature au pad de l'utilisateur connecté : toujours la sienne (identité prise dans la session, jamais dans le formulaire). */
+    public function documentSign(Request $request, array $params = []): Response
+    {
+        $id = (int) ($params['id'] ?? 0);
+        $back = Response::redirect(url('atak/sse/documents/' . $id));
+        if (!$this->canManage() || !Csrf::validate((string) $request->input('_csrf_token', ''))) {
+            Session::flash('error', 'Action non autorisée.');
+
+            return $back;
+        }
+        $doc = $this->documents->findById($id, $this->tenantId());
+        if ($doc === null || (!empty($doc['case_id']) && $this->requireCase((int) $doc['case_id']) === null)) {
+            Session::flash('error', 'Document introuvable.');
+
+            return Response::redirect(url('atak/sse/documents'));
+        }
+        $userId = (int) (Session::get('user_id') ?: 0);
+        $author = $this->editorAuthor();
+        $label = trim(implode(' ', array_filter([$author['grade'], $author['nom']])));
+        $r = (new \App\Services\Sse\SseDocumentSignatureService())->sign($doc, $this->tenantId(), $userId, $label, (string) $request->input('signature_data_url', ''));
+        Session::flash(!empty($r['ok']) ? 'success' : 'error', !empty($r['ok']) ? 'Document signé et verrouillé en lecture seule.' : (string) ($r['error'] ?? 'Signature refusée.'));
+
+        return $back;
+    }
+
+    /** Image d'une signature, servie aux seuls lecteurs du document (même communauté, même périmètre de dossier). */
+    public function documentSignatureImage(Request $request, array $params = []): Response
+    {
+        $notFound = static fn (): Response => (new Response())->setStatusCode(404)->header('Cache-Control', 'no-store')->setBody('Not found');
+        $id = (int) ($params['id'] ?? 0);
+        $doc = $this->documents->findById($id, $this->tenantId());
+        if ($doc === null || (!empty($doc['case_id']) && $this->requireCase((int) $doc['case_id']) === null)) {
+            return $notFound();
+        }
+        $svc = new \App\Services\Sse\SseDocumentSignatureService();
+        foreach ($svc->forDocument($this->tenantId(), $id) as $sig) {
+            if ((int) $sig['id'] !== (int) ($params['sig'] ?? 0)) {
+                continue;
+            }
+            $abs = $svc->imageFile($sig, $this->tenantId());
+            $mime = $abs !== null ? \App\Support\SseImageStorage::verifiedMime($abs) : null;
+            if ($abs === null || $mime === null) {
+                return $notFound();
+            }
+
+            return (new Response())->header('Content-Type', $mime)->header('Content-Length', (string) filesize($abs))
+                ->header('Cache-Control', 'private, no-store')->header('X-Content-Type-Options', 'nosniff')
+                ->setBody((string) file_get_contents($abs));
+        }
+
+        return $notFound();
+    }
+
+    /** Envoi d'une image ou d'un logo pour un document (JSON : jeton à poser dans le corps). */
+    public function documentMediaUpload(Request $request, array $params = []): Response
+    {
+        if (!$this->canManage() || !Csrf::validate((string) $request->input('_csrf_token', ''))) {
+            return Response::json(['ok' => false, 'error' => 'Action non autorisée.'], 403);
+        }
+        $r = (new \App\Services\Sse\SseDocumentMedia())->storeUpload($_FILES['image'] ?? null, $this->tenantId());
+        if (empty($r['ok']) || !isset($r['token'])) {
+            return Response::json(['ok' => false, 'error' => !empty($r['none']) ? 'Choisissez une image.' : (string) ($r['error'] ?? 'Image refusée.')], 422);
+        }
+
+        return Response::json(['ok' => true, 'token' => $r['token'], 'url' => url('atak/sse/documents/medias/' . $r['token'])]);
+    }
+
+    /** Image jointe : réservée à la communauté qui l'a envoyée, derrière la connexion au portail SSE. */
+    public function documentMediaImage(Request $request, array $params = []): Response
+    {
+        $abs = \App\Services\Sse\SseDocumentMedia::fileFor((string) ($params['token'] ?? ''), $this->tenantId());
+        $mime = $abs !== null ? \App\Support\SseImageStorage::verifiedMime($abs) : null;
+        if ($abs === null || $mime === null) {
+            return (new Response())->setStatusCode(404)->header('Cache-Control', 'no-store')->setBody('Not found');
+        }
+
+        return (new Response())->header('Content-Type', $mime)->header('Content-Length', (string) filesize($abs))
+            ->header('Cache-Control', 'private, no-store')->header('X-Content-Type-Options', 'nosniff')->header('Referrer-Policy', 'no-referrer')
+            ->setBody((string) file_get_contents($abs));
+    }
+
+    /**
+     * Classification imposée par les données insérées : le serveur recalcule le minimum depuis data-src (jamais depuis le client)
+     * et relève la classification du document s'il le faut, avec un avertissement.
+     */
+    private string $classWarning = '';
+
+    private function raisedClassification(string $body, string $requested): string
+    {
+        $requested = SseCaseRepository::normalizeClassification($requested);
+        $html = SseRichText::htmlOf($body);
+        if (!str_contains($html, 'data-src="')) {
+            return $requested;
+        }
+        try {
+            $min = \App\Services\Sse\SseDocumentDataService::forSession($this->tenantId())->minimumFor($html);
+        } catch (\Throwable $e) {
+            error_log('[sse.donnees] classification non calculée : ' . $e->getMessage());
+
+            return $requested;
+        }
+        $final = \App\Services\Sse\SseDocumentDataService::maxClassification($requested, $min);
+        if ($final !== $requested) {
+            $this->classWarning = ' Classification relevée à « ' . SseCaseRepository::classificationLabel($final) . ' » : le document contient des données d’ORBAT ou de membres de ce niveau.';
+        }
+
+        return $final;
+    }
+
+    /** Menu « Insérer des données » : unités et membres que le rédacteur peut voir (règles de confidentialité de l'ORBAT). */
+    public function documentDataIndex(Request $request, array $params = []): Response
+    {
+        if (!$this->canManage() || (int) (Session::get('user_id') ?: 0) < 1) {
+            return Response::json(['ok' => false, 'error' => 'Action non autorisée.'], 403);
+        }
+        try {
+            $svc = \App\Services\Sse\SseDocumentDataService::forSession($this->tenantId());
+
+            return Response::json(['ok' => true, 'units' => $svc->selectableUnits(), 'members' => $svc->selectableMembers()]);
+        } catch (\Throwable $e) {
+            error_log('[sse.donnees] ' . $e->getMessage());
+
+            return Response::json(['ok' => false, 'error' => 'Données indisponibles.'], 500);
+        }
+    }
+
+    /** Bloc de données prêt à insérer : orbat, effectif (unité) ou membre. Refus si hors périmètre. */
+    public function documentDataInsert(Request $request, array $params = []): Response
+    {
+        if (!$this->canManage() || (int) (Session::get('user_id') ?: 0) < 1) {
+            return Response::json(['ok' => false, 'error' => 'Action non autorisée.'], 403);
+        }
+        $id = (int) ($params['id'] ?? 0);
+        try {
+            $svc = \App\Services\Sse\SseDocumentDataService::forSession($this->tenantId());
+            $r = match ((string) ($params['type'] ?? '')) {
+                'orbat' => $svc->orbatExtract($id),
+                'effectif' => $svc->unitRosterTable($id),
+                'membre' => $svc->memberCard($id),
+                default => ['ok' => false, 'error' => 'Type de données inconnu.'],
+            };
+        } catch (\Throwable $e) {
+            error_log('[sse.donnees] ' . $e->getMessage());
+
+            return Response::json(['ok' => false, 'error' => 'Données indisponibles.'], 500);
+        }
+        if (empty($r['ok'])) {
+            return Response::json(['ok' => false, 'error' => (string) ($r['error'] ?? 'Hors de votre périmètre.')], 403);
+        }
+
+        return Response::json(['ok' => true, 'html' => SseRichText::sanitize((string) $r['html']), 'classification' => $r['classification'], 'label' => $r['label']]);
+    }
+
+    /** Logo de la communauté, copié dans le stockage privé des images de documents (mêmes contrôles qu'un envoi). */
+    public function documentMediaLogo(Request $request, array $params = []): Response
+    {
+        if (!$this->canManage() || !Csrf::validate((string) $request->input('_csrf_token', ''))) {
+            return Response::json(['ok' => false, 'error' => 'Action non autorisée.'], 403);
+        }
+        $file = \App\Support\Pdf\AthenaPdfTheme::meta(['tenant_id' => $this->tenantId()])['logo'] ?? null;
+        $bytes = is_string($file) && is_file($file) ? (string) @file_get_contents($file) : '';
+        if ($bytes === '') {
+            return Response::json(['ok' => false, 'error' => 'Aucun logo enregistré pour cette communauté : envoyez une image.'], 404);
+        }
+        $r = (new \App\Services\Sse\SseDocumentMedia())->storeBytes($bytes, $this->tenantId());
+        if (empty($r['ok']) || !isset($r['token'])) {
+            return Response::json(['ok' => false, 'error' => (string) ($r['error'] ?? 'Logo refusé.')], 422);
+        }
+
+        return Response::json(['ok' => true, 'token' => $r['token'], 'url' => url('atak/sse/documents/medias/' . $r['token'])]);
+    }
+
+    private function drafts(): \App\Repositories\SseDocumentDraftRepository
+    {
+        return $this->documentDrafts ??= new \App\Repositories\SseDocumentDraftRepository();
+    }
+
+    private function draftGuestKey(): string
+    {
+        $label = (string) (Session::get('sse_guest_label') ?? '');
+
+        return (int) (Session::get('user_id') ?: 0) > 0 || $label === '' ? '' : substr(sha1($label), 0, 32);
+    }
+
+    /** Un brouillon ne s'écrit que pour un nouveau document, ou un document modifiable et dans le périmètre du rédacteur. */
+    private function draftTargetAllowed(int $docId): bool
+    {
+        if ($docId <= 0) {
+            return true;
+        }
+        $doc = $this->documents->findById($docId, $this->tenantId());
+        if ($doc === null || in_array((string) $doc['status'], ['valide', 'archive'], true)) {
+            return false;
+        }
+
+        return empty($doc['case_id']) || $this->requireCase((int) $doc['case_id']) !== null;
+    }
+
+    /** Corps reçu du formulaire : HTML riche assaini, ou texte brut (secours sans JavaScript) laissé tel quel. */
+    private function normalizeBodyInput(string $raw): string
+    {
+        $raw = trim($raw);
+        if (SseRichText::isRich($raw)) {
+            return SseRichText::wrap(substr(ltrim($raw), strlen(SseRichText::MARK)));
+        }
+
+        return $raw;
+    }
+
+    /**
+     * Données de l'éditeur : modèles convertis, valeurs des champs dynamiques, brouillon serveur du rédacteur.
+     *
+     * @return array<string,mixed>
+     */
+    private function editorContext(int $docId, ?array $case = null, string $reference = ''): array
+    {
+        $userId = (int) (Session::get('user_id') ?: 0);
+        $author = $this->editorAuthor();
+        $draft = $this->drafts()->find($this->tenantId(), $userId, $this->draftGuestKey(), $docId);
+        if (is_array($draft)) {
+            $draft['body'] = SseRichText::htmlOf((string) ($draft['body'] ?? ''));
+        }
+
+        $models = [];
+        foreach (SseDocumentTemplates::CATALOGUE as $code => $meta) {
+            $models[] = [
+                'code' => $code, 'label' => $meta['label'], 'description' => $meta['description'], 'own' => false,
+                'document_type' => $meta['document_type'], 'classification' => $meta['classification'],
+                'theme' => SseSheetThemes::defaultForTemplate($code),
+                'body' => SseDocumentTemplates::body($code, $this->modelContext($case, $meta['classification'], $reference)),
+            ];
+        }
+        foreach ($this->templates()->listVisible($this->tenantId(), $userId, $this->draftGuestKey()) as $row) {
+            $models[] = [
+                'code' => 'perso-' . $row['id'], 'label' => (string) $row['title'], 'description' => (string) $row['description'],
+                'own' => (bool) $row['mine'], 'document_type' => (string) $row['document_type'],
+                'classification' => (string) $row['classification'], 'body' => SseRichText::htmlOf((string) $row['body']),
+            ];
+        }
+
+        return [
+            'models' => $models,
+            'fields' => [
+                'nom' => $author['nom'], 'grade' => $author['grade'], 'date' => date('d/m/Y'),
+                'reference' => $reference !== '' ? $reference : 'Attribuée à l’enregistrement',
+            ] + \App\Services\Sse\SseDocumentFieldValues::identifiers($this->tenantId(), $docId),
+            'serverDraft' => $draft,
+            'draftUrl' => url('atak/sse/documents/brouillon'),
+            'templateUrl' => url('atak/sse/documents/modeles'),
+        ];
+    }
+
+    /** @return array{nom:string,grade:string} rédacteur courant */
+    private function editorAuthor(): array
+    {
+        $userId = (int) (Session::get('user_id') ?: 0);
+        $name = (string) (Session::get('sse_guest_label') ?? Session::get('display_name') ?? '');
+        $grade = '';
+        if ($userId > 0) {
+            try {
+                $row = (new UserRepository())->findById($userId, $this->tenantId());
+                $gid = (int) ($row['grade_id'] ?? 0);
+                $g = $gid > 0 ? (new \App\Repositories\GradeRepository())->findById($gid, $this->tenantId()) : null;
+                $grade = is_array($g) ? (string) \App\Support\GradeSelectOptions::label($g) : '';
+            } catch (\Throwable) {
+                $grade = '';
+            }
+        }
+
+        return ['nom' => $name, 'grade' => $grade];
     }
 
     public function documentStatus(Request $request, array $params = []): Response
@@ -5017,7 +5262,7 @@ final class SsePortalController
             (string) (Session::get('display_name') ?? Session::get('callsign') ?? 'Portail')
         );
 
-        return $this->pdf->export($tenantId, $id, $level, true);
+        return $this->pdf->export($tenantId, $id, $level, true, \App\Support\Pdf\SsePdfNotice::enabled($request->query('avec_notice')));
     }
 
     public function collecteHub(Request $request, array $params = []): Response
@@ -5058,7 +5303,9 @@ final class SsePortalController
         $tenantId = $this->tenantId();
         if ($tenantId > 0 && $this->access->hasActiveClearance()) {
             $scope = $this->access->caseScope();
-            $allForRail = $this->cases->listForTenant($tenantId, $scope);
+            // L'accueil a déjà lu les dossiers du périmètre : la barre latérale reprend la même liste.
+            $allForRail = is_array($data['sseAllCases'] ?? null) ? $data['sseAllCases'] : $this->cases->listForTenant($tenantId, $scope);
+            unset($data['sseAllCases']);
             $data['sseFolderTree'] = $this->cases->buildTree($allForRail);
             $data['sseFolderParents'] = array_values(array_filter(
                 $allForRail,
@@ -5340,71 +5587,33 @@ final class SsePortalController
         return $case;
     }
 
+    /** Niveau de diffusion d'une création : valeur connue, jamais au-dessus de l'habilitation de la session. */
+    private function creationClassification(Request $request, string $fallback): string
+    {
+        return SseCreationBrief::capClassification(
+            (string) $request->input('classification', ''),
+            $fallback,
+            $this->clearance->maxLevel()
+        );
+    }
+
+    /** @return array{maxLevel:string, classDefault:string} plafond de la session et niveau coché par défaut */
+    private function creationLevels(string $fallback): array
+    {
+        $max = $this->clearance->maxLevel();
+
+        return ['maxLevel' => $max, 'classDefault' => SseCreationBrief::capClassification($fallback, $fallback, $max)];
+    }
+
     private function canManage(): bool
     {
-        if ($this->access->isGuest()) {
-            return false;
-        }
-
-        return function_exists('can') && (can('atak.sse.case.manage') || can('atak.sse.grant') || can('admin.access'));
+        return SseAccessPolicy::sessionAllows('dossiers', SseAccessCatalog::LEVEL_WRITE, ['guest' => $this->access->isGuest(), 'tenant_id' => $this->tenantId()]);
     }
 
-    private function canBypassInterestAcl(): bool
+    /** Déverrouiller ou modifier un texte verrouillé : rédacteur habilité ET administrateur SSE (droit de délégation). */
+    private function canUnlock(): bool
     {
-        if ($this->access->isGuest()) {
-            return false;
-        }
-
-        return function_exists('can') && (can('atak.sse.grant') || can('admin.access'));
-    }
-
-    /** @param array<string, mixed> $case */
-    private function interestAccessDeniedResponse(array $case): ?Response
-    {
-        $userId = (int) Session::get('user_id') ?: null;
-        if ($this->interestCases->userCanAccessCase($case, $userId, $this->canBypassInterestAcl())) {
-            return null;
-        }
-
-        Session::flash('error', 'Vous n’êtes pas autorisé à consulter ce dossier d’intérêt.');
-
-        return Response::redirect(url('atak/sse/interet'));
-    }
-
-    /**
-     * @return array<string, mixed>|Response
-     */
-    private function requireInterestCaseManageable(int $id, string $back, Request $request): array|Response
-    {
-        if (!$this->canManage() || !Csrf::validate((string) $request->input('_csrf_token', ''))) {
-            Session::flash('error', 'Action non autorisée.');
-
-            return Response::redirect($back);
-        }
-
-        $case = $this->interestCases->findForTenant($id, $this->tenantId());
-        if ($case === null) {
-            return Response::redirect(url('atak/sse/interet'));
-        }
-
-        $denied = $this->interestAccessDeniedResponse($case);
-        if ($denied !== null) {
-            return $denied;
-        }
-
-        return $case;
-    }
-
-    private function interestCooldownBlock(int $tenantId, int $caseId, string $actionKey, string $back): ?Response
-    {
-        $state = $this->interestCases->cooldownState($tenantId, $caseId, $actionKey);
-        if (empty($state['blocked'])) {
-            return null;
-        }
-
-        Session::flash('error', $this->interestCases->formatCooldownHuman($state));
-
-        return Response::redirect($back);
+        return $this->canManage() && $this->canGrant();
     }
 
     private function canGrant(): bool
@@ -5418,12 +5627,8 @@ final class SsePortalController
 
     private function canExport(): bool
     {
-        if ($this->access->isGuest()) {
-            // Invité : export interdit par défaut (périmètre lecture)
-            return false;
-        }
-
-        return function_exists('can') && (can('atak.sse.export') || can('admin.access'));
+        // Invité : export interdit par défaut (périmètre lecture), comme avant.
+        return SseAccessPolicy::sessionAllows('dossiers', SseAccessCatalog::LEVEL_EXPORT, ['guest' => $this->access->isGuest(), 'tenant_id' => $this->tenantId()]);
     }
 
     /**

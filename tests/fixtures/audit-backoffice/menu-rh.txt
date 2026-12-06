@@ -1,0 +1,57 @@
+# TABLEAU DE BORD ET SUIVI
+Accueil | /back-office
+Mon service | /mon-service
+# MEMBRES ET SUIVI RH
+Effectifs | /back-office/ressources/effectifs
+  Liste des membres | /back-office/ressources/effectifs
+  Affectations | /back-office/ressources/effectifs/affectations
+  Chaîne de commandement
+    Vue de la chaîne | /back-office/ressources/effectifs/chaine
+    Adéquation de l’organisation | /back-office/ressources/effectifs/chaine/adequation
+    Échelons attendus | /back-office/ressources/effectifs/chaine/adequation?onglet=echelons
+  Qualifications des membres | /back-office/ressources/effectifs/qualifications
+  Anciens membres | /back-office/ressources/effectifs/departs
+  Sans compte | /back-office/ressources/effectifs/sans-comptes
+  Tableaux de données | /back-office/ressources/effectifs/tableaux
+Dossiers RH | /back-office/ressources/effectifs/a-traiter
+  Suivi des dossiers
+    À traiter | /back-office/ressources/effectifs/a-traiter
+    Demandes RH | /back-office/demandes-rh
+    Documents RH | /back-office/ressources/effectifs/documents-rh
+  Vivier | /back-office/ressources/effectifs/vivier
+Référentiels | /back-office/ressources/effectifs/fonctions
+  Fonctions et emplois | /back-office/ressources/effectifs/fonctions
+  Positions administratives | /back-office/ressources/effectifs/positions
+Droits et accès | /back-office/ressources/effectifs/registre-droits
+  Registre des droits | /back-office/ressources/effectifs/registre-droits
+  Circuits de validation | /back-office/ressources/effectifs/circuits
+# ATAK · CARTE ET TERMINAUX
+Overwatch | /atak
+Supervision | /9-line
+  9-LINE et 5-LINE | /9-line
+Matériel | /equipment
+  Arsenal et tenues | /equipment
+# CONFIGURATION
+Réglages RH | /back-office/ressources/effectifs/reglages
+# MA SITUATION
+Ma fiche | /jnet/moi/ma-fiche
+Mon unité | /jnet/moi/unite
+Mes qualifications | /jnet/moi/qualifications
+Mon carnet de vol | /jnet/moi/carnet-de-vol
+Mon avancement | /jnet/moi/avancement
+Dossier de carrière | /jnet/moi/carriere
+Décorations | /jnet/moi/decorations
+Ma dotation | /jnet/moi/dotation
+Mon suivi | /jnet/moi/ma-fiche?onglet=suivi
+Mon coffre | /jnet/moi/coffre
+Mes papiers | /jnet/moi/mes-papiers
+Musique | /jnet/moi/musique
+Mon compte | /account
+# TERRAIN
+Ma liaison ATAK | /jnet/moi/liaison-atak
+Événements | /jnet/moi/evenements
+# ADMINISTRATIF
+Mes démarches | /jnet/moi/mes-demarches
+Boîte de réception | /boite-reception
+# RÉGLAGES ET INTÉGRATIONS
+Paramètres | /account/preferences

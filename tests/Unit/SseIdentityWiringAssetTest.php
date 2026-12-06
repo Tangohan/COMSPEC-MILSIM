@@ -30,7 +30,7 @@ final class SseIdentityWiringAssetTest extends TestCase
             self::assertStringContainsString($needle, $routes);
         }
         // Pages du portail derrière les deux gardes du portail SSE, « nouvelle » / « nouveau » avant /{id}.
-        self::assertSame(24, preg_match_all("#'/atak/sse/papiers[^']*', \\[\\\\App\\\\Controllers\\\\Web\\\\SseIdentityRegistryController::class, '\\w+'\\], \\\$mwSsePortal\\)#", $routes));
+        self::assertSame(29, preg_match_all("#'/atak/sse/papiers[^']*', \\[\\\\App\\\\Controllers\\\\Web\\\\SseIdentityRegistryController::class, '\\w+'\\], \\\$mwSsePortal\\)#", $routes));
         self::assertLessThan(strpos($routes, "'/atak/sse/papiers/identites/{id}'"), strpos($routes, "'/atak/sse/papiers/identites/nouvelle'"));
         self::assertLessThan(strpos($routes, "'/atak/sse/papiers/documents/{id}'"), strpos($routes, "'/atak/sse/papiers/documents/nouveau'"));
         // Pays réels stylisés (univers réaliste-simulation) : import avant /pays/{id}.
@@ -48,14 +48,16 @@ final class SseIdentityWiringAssetTest extends TestCase
         self::assertStringContainsString("'idPapers' => SseIdentityRegistryController::personPapers(", self::read('app/Controllers/Web/SsePortalController.php'));
         self::assertStringContainsString("require __DIR__ . '/papers/_person_block.php';", self::read('views/atak/sse/person_show.php'));
         $sub = self::read('views/atak/sse/papers/_subnav.php');
-        self::assertStringContainsString('SIMULATION', $sub);
-        self::assertStringContainsString('content: "SIMULATION"', self::read('public/assets/css/sse-papers.css'));
+        // Une seule mention sobre par écran, sans filigrane ni majuscules répétées.
+        self::assertStringContainsString('Papiers fictifs pour le jeu de rôle, sans valeur réelle.', $sub);
+        self::assertStringNotContainsString('SIMULATION', $sub);
+        self::assertStringNotContainsString('content: "SIMULATION"', self::read('public/assets/css/sse-papers.css'));
     }
 
     public function testLinkDllServesTheFourCommandsAndAnnouncesThem(): void
     {
         $ext = self::read('mod/UptoDate/COMSPECExtension/Extension.cs');
-        self::assertMatchesRegularExpression('/MobileLink,GetIdentityPack,GetIdentityPackChunk,QueryIdDocument,SubmitIdCheck"/', $ext);
+        self::assertMatchesRegularExpression('/MobileLink,GetIdentityPack,GetIdentityPackChunk,QueryIdDocument,SubmitIdCheck,UploadIdCheckPhoto"/', $ext);
         self::assertStringContainsString("if (function == \"GetIdentityPackChunk\")\n            return IdentityPackChunk(args);", str_replace("\r\n", "\n", $ext));
         self::assertStringContainsString('if (function is "GetIdentityPack" or "QueryIdDocument" or "SubmitIdCheck")', $ext);
 

@@ -265,7 +265,7 @@ $navTiles[] = $tile('effectifs', 'Effectifs', 'Annuaire et structure', 'default'
         ? ['label' => 'Organisation (ORBAT)', 'href' => url('orbat'), 'hint' => 'Vue hiérarchique', 'lms_module' => 'effectifs']
         : null,
     ['label' => 'Ma fiche', 'href' => url('personnel/me'), 'hint' => 'Identité et grade', 'lms_module' => 'effectifs'],
-    ['label' => 'Mes démarches', 'href' => url('back-office/ma-situation/mes-demarches'), 'hint' => 'Absences, élévation, documents', 'lms_module' => 'effectifs'],
+    ['label' => 'Mes démarches', 'href' => url('jnet/moi/mes-demarches'), 'hint' => 'Absences, élévation, documents', 'lms_module' => 'effectifs'],
     ['label' => 'Mon intégration', 'href' => url('mon-integration'), 'hint' => 'Étapes d’arrivée et rendez-vous', 'lms_module' => 'effectifs'],
     ['label' => 'Mon personnage (RP)', 'href' => url('roleplay'), 'hint' => 'Identité RP, suivi, bilans', 'lms_module' => 'effectifs'],
     ['label' => 'Distinctions', 'href' => url('distinctions'), 'hint' => 'Reconnaissances', 'lms_module' => 'effectifs'],
@@ -383,9 +383,9 @@ if ($canIntelIntake) {
         'bo',
         $intelIntakeBadge,
         $links([
-            ['label' => 'À traiter', 'href' => url('back-office/remontees'), 'hint' => 'Comptes rendus et fiches ouverts'],
-            ['label' => 'Par joueur', 'href' => url('back-office/remontees/joueurs'), 'hint' => 'Tout ce que chaque joueur a remonté'],
-            ['label' => 'Traitées', 'href' => url('back-office/remontees') . '?etat=closed', 'hint' => 'Exploitées, transmises, doublons, closes'],
+            ['label' => 'À traiter', 'href' => url('atak/sse/remontees'), 'hint' => 'Comptes rendus et fiches ouverts, au bureau SSE'],
+            ['label' => 'Par joueur', 'href' => url('atak/sse/remontees/joueurs'), 'hint' => 'Tout ce que chaque joueur a remonté'],
+            ['label' => 'Traitées', 'href' => url('atak/sse/remontees') . '?etat=closed', 'hint' => 'Exploitées, transmises, doublons, closes'],
         ]),
         'documents'
     );
@@ -632,7 +632,7 @@ $renderTile = static function (array $item) use ($num, $h, $renderLinks, $icon):
         <div class="dash-rail__panel">
             <div class="dash-rail__view dash-rail__view--root" data-dash-rail-root>
                 <div class="dash-rail__brand">
-                    <span class="dash-rail__brand-mark" aria-hidden="true"><span class="dash-rail__brand-emblem"></span></span>
+                    <?php $athSeasonal = athena_seasonal_logo_img(); ?><span class="dash-rail__brand-mark"<?= $athSeasonal !== '' ? ' style="background:transparent"' : '' ?> aria-hidden="true"><?= $athSeasonal !== '' ? $athSeasonal : '<span class="dash-rail__brand-emblem"></span>' ?></span>
                     <span class="dash-rail__brand-text">
                         <p class="dash-rail__eyebrow">Athena · Commandement</p>
                         <h2 class="dash-rail__title">Tableau de bord</h2>

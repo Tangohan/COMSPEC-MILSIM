@@ -151,8 +151,8 @@ final class PlatformStorageCatalog
             ],
             [
                 'key' => 'sse_checks',
-                'title' => 'Contrôles d’identité (SSE)',
-                'blurb' => 'Journal des contrôles d’identité faits en jeu. Les papiers émis ne sont pas touchés.',
+                'title' => 'Vérifications d’identité sur le terrain (SSE)',
+                'blurb' => 'Journal des vérifications d’identité faites en jeu. Les papiers émis ne sont pas touchés.',
                 'sources' => [
                     ['table' => 'sse_id_checks', 'id' => 'id', 'tenant_sql' => 't.tenant_id = :t', 'file_columns' => [], 'roots' => []],
                 ],
@@ -196,6 +196,10 @@ final class PlatformStorageCatalog
             ['path' => 'storage/private/recon', 'label' => 'Photos de reconnaissance confidentielles', 'purgeable' => true],
             ['path' => 'public/uploads/intel', 'label' => 'Photos du poste', 'purgeable' => true],
             ['path' => 'public/uploads/sse', 'label' => 'Pièces SSE', 'purgeable' => false],
+            ['path' => 'storage/private/sse-images', 'label' => 'Portraits, signatures et fonds des papiers SSE (hors dossier public)', 'purgeable' => false],
+            ['path' => 'public/uploads/sse-id-photos', 'label' => 'Portraits SSE (emplacement hérité, à migrer)', 'purgeable' => false],
+            ['path' => 'public/uploads/sse-id-signatures', 'label' => 'Signatures SSE (emplacement hérité, à migrer)', 'purgeable' => false],
+            ['path' => 'public/uploads/sse-id-backgrounds', 'label' => 'Fonds de papiers SSE (emplacement hérité, à migrer)', 'purgeable' => false],
             ['path' => 'public/uploads/login-accueil', 'label' => 'Photos d’accueil après connexion', 'purgeable' => false],
             ['path' => 'storage/documents', 'label' => 'Documents des communautés', 'purgeable' => false],
             ['path' => 'storage/private/partage', 'label' => 'Fichiers partagés des communautés', 'purgeable' => false],

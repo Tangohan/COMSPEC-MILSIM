@@ -19,7 +19,8 @@
       ["slider", libellé, valeur 0-100, code, aide, actif, icône, code de l'icône, aide de l'icône, [min, max], id]
           curseur 0-100 (ou [min, max], valeur affichée en %) au cran de 1 : code appelé avec [valeur] pendant le glissé (sans redessiner la page) ; icône
           (data\nom) cliquable à gauche, valeur à droite (0 = MUET) ; actif = liseré et icône en couleur d'accent
-      ["segment", libellé, [[texte, code, actif, aide]...], aide]   ["info", libellé, valeur]   ["image", chemin]
+      ["segment", libellé, [[texte, code, actif, aide]...], aide]   ["info", libellé, valeur, id]   ["image", chemin]
+          (id de « info », facultatif : valeur réécrite sur place par fn_formSet)
       ["line", numéro, libellé, valeur, genre, clé, aide]   ligne de formulaire type 9-LINE, hauteur fixe :
           numéro en pastille, libellé à gauche, valeur à droite. genre "auto" (valeur calculée, en couleur d'accent ;
           vide ou "-" : l'aide en gris), "warn" (valeur en rouge), "edit" (champ de saisie clé dans la colonne valeur,
@@ -55,6 +56,10 @@
           code (facultatif) : clic sur la carte
       ["check", niveau, libellé, valeur, aide]   étape d'une chaîne (liaison) : pastille d'icône (niveau "ok" | "now" |
           "warn" | "ko" | "todo" | "off"), libellé à gauche, valeur à droite, aide en petit dessous ; hauteur au contenu
+      ["meter", titre, détail, pourcentage (-1 : sans jauge), [étiquettes], code, choisie]   ligne à jauge de qualité (app Wave Relay)
+      ["qrcard", image du QR, [texte avant le code, après], [texte court avant, après], code, [[libellé, code, principal, actif, aide]...]]
+          carte « code + QR » de l'app Athena, dimensionnée sur la hauteur visible (fn_qrCardGeom) ; toute la largeur
+      ["graph", modèle (fn_meshGraphView "model"), options, hauteur en rangées]   graphe du réseau dessiné dans le formulaire
     Composants partagés 3.1.0 (système de design, docs/ui/atak-design-system.md) :
       ["header", titre, sous-titre, [[libellé, code, principal]...], code retour]   en-tête d'app : grand titre, actions à
           droite, bouton « retour » quand un sous-écran est ouvert
@@ -140,9 +145,14 @@ private _click = {
         }, [_c, _c getVariable ["comspec_click", {}], [false]]] call comspec_atak_native_fnc_nextFrame;
     }];
 };
+// Contrôles créés par la ligne en cours de dessin : décalés ensuite vers leur colonne (mise en page en colonnes, plus bas).
+private _flMade = [];
+// Vrai pendant le dessin d'une case de grille (mise en page en colonnes, plus bas) : « info » s'y empile.
+private _flInGrid = false;
 private _mk = {
     params ["_class", "_pos", ["_text", ""]];
     private _c = _d ctrlCreate [_class, -1, _grp];
+    _flMade pushBack _c;
     [_c, _class] call comspec_atak_native_fnc_fontApply;
     _c ctrlSetPosition _pos;
     if (_text isNotEqualTo "") then { _c ctrlSetText ((_text) call comspec_atak_native_fnc_tr); };
@@ -189,8 +199,9 @@ private _estH = {
 // paraissaient minuscules et empâtés à côté du texte de la page ; presque la taille du corps, rétrécis par _fit si trop longs.
 private _btnFs = _font * 0.92;
 private _lineIdx = 0; // lignes "line" : fond alterné
-{
-    private _row = _x;
+// Dessin d'une ligne à la place courante : de _pad à _pad + _w, à partir de _y (avancé de sa hauteur).
+private _renderRow = {
+    private _row = _this;
     switch (_row select 0) do {
         case "title": {
             private _t = ["COMSPEC_RscText", [_pad, _y, _w, _rowH], toUpper (_row select 1)] call _mk;
@@ -243,7 +254,7 @@ private _lineIdx = 0; // lignes "line" : fond alterné
         };
         case "squad": {
             _row params ["", "_cells", ["_left", ""], ["_right", ""], ["_onCell", ""]];
-            private _sqH = _fs * 1.35;
+            private _sqH = _fs * 1.15;
             if (_left isNotEqualTo "" || {_right isNotEqualTo ""}) then {
                 private _st1 = ["COMSPEC_RscStructuredText", [_pad, _y, _w, _fs * 1.25]] call _mk;
                 _st1 ctrlSetStructuredText parseText ((format ["%1<t align='right'>%2</t>", _left, _right]) call comspec_atak_native_fnc_tr);
@@ -289,6 +300,13 @@ private _lineIdx = 0; // lignes "line" : fond alterné
         case "banner": {
             // Bandeau d'état : la situation de la mission en gros, centrée, sur la couleur de l'état.
             _row params ["", "_txt", ["_bbg", (_th get "surface")]];
+            // Bandeau sans texte visible (filet de couleur d'une notice) : un trait fin, jamais une bande pleine vide qu'on
+            // prendrait pour un bandeau de classification sans libellé (retour de jeu : barre bleue vide au-dessus de « CUI »).
+            if ((trim (_txt regexReplace ["<[^>]*>", ""])) isEqualTo "") exitWith {
+                private _rule = ["COMSPEC_RscText", [_pad, _y, _w, _pad * 0.3]] call _mk;
+                _rule ctrlSetBackgroundColor _bbg;
+                _y = _y + _pad * 0.3 + _pad / 2;
+            };
             private _bb = ["COMSPEC_RscText", [_pad, _y, _w, _rowH]] call _mk;
             _bb ctrlSetBackgroundColor _bbg;
             private _t = ["COMSPEC_RscStructuredText", [_pad * 1.5, _y + _pad / 3, _w - _pad, _rowH]] call _mk;
@@ -311,11 +329,14 @@ private _lineIdx = 0; // lignes "line" : fond alterné
             { _bigLon = _bigLon max (count (((_x select 0) call comspec_atak_native_fnc_tr) splitString "")); } forEach _btns;
             private _bigNeed = _bigLon * _bigF * 0.62 * pixelW / pixelH;
             private _bigPer = _n max 1;
-            while { _bigPer > 1 && {_bigNeed > ((_w - (_bigPer - 1) * _pad / 2) / _bigPer)} } do { _bigPer = _bigPer - 1; };
-            private _bw2 = (_w - (_bigPer - 1) * _pad / 2) / _bigPer;
+            // Écart entre deux gros boutons : sp2 (avant sp1, deux boutons pleins côte à côte se lisaient comme un seul : JE L'AI VU
+            // contre LECTURE ACCUSÉE grisé).
+            private _bigGap = _pad * 0.75;
+            while { _bigPer > 1 && {_bigNeed > ((_w - (_bigPer - 1) * _bigGap) / _bigPer)} } do { _bigPer = _bigPer - 1; };
+            private _bw2 = (_w - (_bigPer - 1) * _bigGap) / _bigPer;
             {
                 _x params ["_label", "_code", ["_col", ""], ["_enabled", true], ["_tip", ""]];
-                private _b = ["COMSPEC_RscButton", [_pad + (_forEachIndex mod _bigPer) * (_bw2 + _pad / 2), _y + (floor (_forEachIndex / _bigPer)) * (_bh2 + _pad / 2), _bw2, _bh2], _label] call _mk;
+                private _b = ["COMSPEC_RscButton", [_pad + (_forEachIndex mod _bigPer) * (_bw2 + _bigGap), _y + (floor (_forEachIndex / _bigPer)) * (_bh2 + _bigGap), _bw2, _bh2], _label] call _mk;
                 _b ctrlSetFont "EtelkaMonospaceProBold";
                 _b ctrlSetFontHeight _bigF;
                 private _bgc = switch (_col) do {
@@ -331,7 +352,7 @@ private _lineIdx = 0; // lignes "line" : fond alterné
                 _b ctrlEnable _enabled;
                 [_b, _code] call _click;
             } forEach _btns;
-            _y = _y + (ceil (_n / _bigPer)) * (_bh2 + _pad / 2);
+            _y = _y + (ceil (_n / _bigPer)) * (_bh2 + _bigGap) - _bigGap + _pad / 2;
         };
         case "edit";
         case "memo": {
@@ -447,9 +468,18 @@ private _lineIdx = 0; // lignes "line" : fond alterné
                 private _bt = _badge;
                 if (_bt isEqualType 0) then { _bt = [str _bt, ""] select (_bt <= 0); };
                 private _lbl = ["COMSPEC_RscStructuredText", [_tx, _ty, _tw - pixelW, _tabH]] call _mk;
-                _lbl ctrlSetStructuredText parseText ((format ["<t align='center' font='COMSPEC_BarlowBold' color='%1'>%2</t>%3",
+                // 4.2.1 : libellé réduit jusqu'à la taille plancher quand il dépasse l'onglet. La répartition ci-dessus
+                // compte à la taille plancher, le dessin se faisait à la taille normale : un libellé long passait sur
+                // deux lignes, coupé par la hauteur de l'onglet.
+                private _fh = ctrlFontHeight _lbl;
+                if (_fh <= 0) then { _fh = _font; };
+                private _chars = (count (((_text call comspec_atak_native_fnc_tr) splitString ""))) + ([0, 1 + 0.78 * (count (str _bt))] select (_bt isNotEqualTo ""));
+                private _drawW = _chars * _fh * 0.55 * pixelW / pixelH;
+                private _sz = 1;
+                if (_drawW > _tw * 0.9) then { _sz = ((_tw * 0.9) / _drawW) max (_minF / _fh) min 1; };
+                _lbl ctrlSetStructuredText parseText ((format ["<t align='center' font='COMSPEC_BarlowBold' size='%4' color='%1'>%2</t>%3",
                     [_hTD, _accHex] select _active, toUpper _text,
-                    ["", format [" <t size='0.78' color='%1'>%2</t>", [_hTM, _hWA] select _active, _bt]] select (_bt isNotEqualTo "")]) call comspec_atak_native_fnc_tr);
+                    ["", format [" <t size='%3' color='%1'>%2</t>", [_hTM, _hWA] select _active, _bt, 0.78 * _sz]] select (_bt isNotEqualTo ""), _sz]) call comspec_atak_native_fnc_tr);
                 private _lh = (ctrlTextHeight _lbl) min _tabH;
                 _lbl ctrlSetPosition [_tx, _ty + (_tabH - _lh) / 2 - pixelH, _tw - pixelW, _lh];
                 _lbl ctrlCommit 0;
@@ -588,31 +618,56 @@ private _lineIdx = 0; // lignes "line" : fond alterné
                 _bx = _pad + _bw0 + _pad * 0.6;
             };
             // Actions à droite : largeur au texte, de droite à gauche.
-            private _ax = _pad + _w;
             private _m = ["COMSPEC_RscTextCenter", [0, 0, _w, _hh]] call _mk;
             _m ctrlSetFontHeight (_fs * 0.9);
             _m ctrlShow false;
+            private _aws = _acts apply {
+                _m ctrlSetText ((_x select 0) call comspec_atak_native_fnc_tr); // i18n:brut (déjà traduit)
+                ((ctrlTextWidth _m) + _pad * 1.6) max (_font * 1.7 * _ratioG)
+            };
+            ctrlDelete _m;
+            private _awAll = 0;
+            { _awAll = _awAll + _x + _pad * 0.4; } forEach _aws;
+            // 4.2.1 : colonne étroite (petit téléphone en portrait) : le titre garde toute la largeur et les actions passent
+            // dessous, à droite ; avant, le titre se serrait entre le retour et les actions, un mot (ou une syllabe) par ligne.
+            private _stack = _acts isNotEqualTo [] && {(_pad + _w - _bx - _awAll) < (_w * 0.55)};
+            private _tw = [((_pad + _w - _awAll) - _bx) max (_w * 0.3), _pad + _w - _bx] select _stack;
+            private _t = ["COMSPEC_RscStructuredText", [_bx, _y, _tw, _hh]] call _mk;
+            // Colonne étroite : titre réduit jusqu'à ce que son mot le plus long tienne (« troubleshooting » coupé en deux).
+            private _tsz = 1.25;
+            if (_stack) then {
+                // Taille de base des balises <t> : celle du contrôle, au moins celle de sa classe (0,024 × safeZoneH).
+                private _fh0 = (ctrlFontHeight _t) max (0.024 * safeZoneH);
+                private _mw = ["COMSPEC_RscText", [0, 0, _w, _hh]] call _mk;
+                _mw ctrlSetFont "COMSPEC_BarlowBold";
+                _mw ctrlSetFontHeight (_fh0 * 1.25);
+                _mw ctrlShow false;
+                private _lw = 0;
+                { _mw ctrlSetText _x; _lw = _lw max (ctrlTextWidth _mw); } forEach (((_title) call comspec_atak_native_fnc_tr) splitString " "); // i18n:brut
+                ctrlDelete _mw;
+                // Marge large : le texte structuré coupe un mot avant la largeur mesurée par ctrlTextWidth.
+                if (_lw > _tw * 0.8) then { _tsz = ((1.25 * _tw * 0.8 / _lw) max 0.7) min 1.25; };
+            };
+            _t ctrlSetStructuredText parseText ((format ["<t size='%3' font='COMSPEC_BarlowBold' color='" + _hT + "'>%1</t>%2", _title,
+                ["", format ["<br/><t size='0.82' color='" + _hTD + "'>%1</t>", _sub]] select (_sub isNotEqualTo ""), _tsz]) call comspec_atak_native_fnc_tr);
+            private _h = (ctrlTextHeight _t) max _hh;
+            _t ctrlSetPosition [_bx, _y + ((_hh - (ctrlTextHeight _t)) / 2) max 0, _tw, ctrlTextHeight _t];
+            _t ctrlCommit 0;
+            private _ay = [_y + (_hh - _font * 1.7) / 2, _y + _h + _pad * 0.3] select _stack;
+            if (_stack) then { _h = _h + _font * 1.7 + _pad * 0.3; };
+            private _ax = _pad + _w;
             {
                 _x params ["_label", "_code", ["_pri", false]];
                 private _tr = (_label) call comspec_atak_native_fnc_tr;
-                _m ctrlSetText _tr; // i18n:brut (déjà traduit)
-                private _aw = ((ctrlTextWidth _m) + _pad * 1.6) max (_font * 1.7 * _ratioG);
+                private _aw = _aws select _forEachIndex;
                 _ax = _ax - _aw;
-                private _ab = [["COMSPEC_RscButton", "COMSPEC_RscButtonPrimary"] select _pri, [_ax, _y + (_hh - _font * 1.7) / 2, _aw, _font * 1.7]] call _mk;
+                private _ab = [["COMSPEC_RscButton", "COMSPEC_RscButtonPrimary"] select _pri, [_ax, _ay, _aw, _font * 1.7]] call _mk;
                 _ab ctrlSetText _tr; // i18n:brut (déjà traduit)
                 _ab ctrlSetFontHeight (_fs * 0.9);
                 if (!_pri) then { _ab ctrlSetBackgroundColor (_th get "surface2"); _ab ctrlSetTextColor (_th get "text"); };
                 [_ab, _code] call _click;
                 _ax = _ax - _pad * 0.4;
             } forEach _acts;
-            ctrlDelete _m;
-            private _tw = (_ax - _bx - _pad * 0.4) max (_w * 0.3);
-            private _t = ["COMSPEC_RscStructuredText", [_bx, _y, _tw, _hh]] call _mk;
-            _t ctrlSetStructuredText parseText ((format ["<t size='1.25' font='COMSPEC_BarlowBold' color='" + _hT + "'>%1</t>%2", _title,
-                ["", format ["<br/><t size='0.82' color='" + _hTD + "'>%1</t>", _sub]] select (_sub isNotEqualTo "")]) call comspec_atak_native_fnc_tr);
-            private _h = (ctrlTextHeight _t) max _hh;
-            _t ctrlSetPosition [_bx, _y + ((_hh - (ctrlTextHeight _t)) / 2) max 0, _tw, ctrlTextHeight _t];
-            _t ctrlCommit 0;
             private _ln = ["COMSPEC_RscText", [_pad, _y + _h + _pad * 0.3, _w, pixelH]] call _mk;
             _ln ctrlSetBackgroundColor (_th get "border");
             _y = _y + _h + _pad * 0.8;
@@ -635,22 +690,37 @@ private _lineIdx = 0; // lignes "line" : fond alterné
         };
         case "switch": {
             // Ligne réglage : libellé + aide à gauche, interrupteur à droite ; « IMPOSÉ » si la communauté fixe la valeur.
-            _row params ["", "_label", "_on", "_code", ["_help", ""], ["_locked", false], ["_id", ""]];
+            // 8e élément (facultatif) : aide dépliable, [ouverte, code]. La ligne reste compacte (libellé + interrupteur), un
+            // chevron précède le libellé et un toucher sur le libellé appelle le code ; la page ajoute elle-même le texte
+            // d'aide dessous, sur toute la largeur, quand il est ouvert (volet SITUATION de la carte, fn_pageMap).
+            _row params ["", "_label", "_on", "_code", ["_help", ""], ["_locked", false], ["_id", ""], ["_swFold", []]];
+            private _swFoldOn = _swFold isEqualType [] && {(count _swFold) >= 2};
             // Pastille plafonnée au tiers de la ligne : dans le volet étroit de la carte, elle prenait toute la largeur
             // et le libellé disparaissait (on ne voyait que des « OUI »).
             private _pillW = (_font * 3.6 * (uiNamespace getVariable ["COMSPEC_ATAK_Ratio", pixelH / pixelW])) min (_w * 0.3);
             private _card = ["COMSPEC_RscText", [_pad, _y, _w, _rowH]] call _mk;
             _card ctrlSetBackgroundColor (_th get "surface");
-            private _t = ["COMSPEC_RscStructuredText", [_pad * 1.5, _y + _pad / 4, _w - _pillW - _pad * 2.5, _rowH]] call _mk;
+            private _swCs = _rowH * 0.5;
+            private _swCw = [0, _swCs / (uiNamespace getVariable ["COMSPEC_ATAK_Ratio", pixelH / pixelW]) + _pad * 0.3] select _swFoldOn;
+            private _t = ["COMSPEC_RscStructuredText", [_pad * 1.5 + _swCw, _y + _pad / 4, _w - _pillW - _pad * 2.5 - _swCw, _rowH]] call _mk;
             // Libellé en blanc franc, aide en gris clair (retour de jeu : les lignes semblaient grisées).
             _t ctrlSetStructuredText parseText ((format ["<t size='0.95' color='" + _hT + "'>%1</t>%2", _label, ["", format ["<br/><t size='0.75' color='" + _hTD + "'>%1</t>", _help]] select (_help isNotEqualTo "")]) call comspec_atak_native_fnc_tr);
-            private _tw = _w - _pillW - _pad * 2.5;
+            private _tw = _w - _pillW - _pad * 2.5 - _swCw;
             private _h = (((ctrlTextHeight _t) max (([(_label) call comspec_atak_native_fnc_tr, _tw, 0.95] call _estH)
                 + ([0, [(_help) call comspec_atak_native_fnc_tr, _tw, 0.75] call _estH] select (_help isNotEqualTo "")))) + _pad / 2) max _rowH;
-            _t ctrlSetPosition [_pad * 1.5, _y + _pad / 4, _tw, _h - _pad / 2];
+            _t ctrlSetPosition [_pad * 1.5 + _swCw, _y + _pad / 4, _tw, _h - _pad / 2];
             _t ctrlCommit 0;
             _card ctrlSetPosition [_pad, _y, _w, _h];
             _card ctrlCommit 0;
+            if (_swFoldOn) then {
+                _swFold params [["_swOpen", false], ["_swCode", {}]];
+                private _swCh = ["COMSPEC_RscPicture", [_pad * 1.5, _y + (_h - _swCs) / 2, _swCw - _pad * 0.3, _swCs], format ["\z\comspec_atak_native\addons\main\data\%1.paa", ["ui_chevron_down", "ui_chevron_up"] select _swOpen]] call _mk;
+                _swCh ctrlSetTextColor ([(_th get "text"), _accInk] select _swOpen);
+                // Zone de toucher : le libellé seul, jamais la pastille (elle garde son propre clic).
+                private _swB = ["COMSPEC_RscButtonOverlay", [_pad, _y, _w - _pillW - _pad, _h]] call _mk;
+                _swB ctrlSetTooltip ((["Afficher l'explication", "Masquer l'explication"] select _swOpen) call comspec_atak_native_fnc_tr);
+                [_swB, _swCode] call _click;
+            };
             private _ph = _fs * 1.35;
             // Interrupteur libre : la pastille est le bouton. Un bouton transparent posé sur toute la ligne l'assombrissait en jeu, malgré ses couleurs à 0 :
             // les lignes libres paraissaient grisées et les lignes imposées, sans lui, claires (l'inverse du sens).
@@ -806,12 +876,32 @@ private _lineIdx = 0; // lignes "line" : fond alterné
             _y = _y + _segRows * _rowH * 0.9 + (_segRows - 1) * _pad / 4 + _pad / 2;
         };
         case "info": {
-            _row params ["", "_label", "_value"];
+            // 4e élément (facultatif, 4.2.1) : id, pour réécrire la valeur sur place (fn_formSet « info » : distance, « il y a X s »).
+            _row params ["", "_label", "_value", ["_iid", ""]];
+            // Case étroite d'une grille (mise en page en colonnes, plus bas) : libellé au-dessus, valeur dessous sur toute la
+            // largeur de la case. À 38 % d'une case, « 2026-11-15 20:40 » ou « Sans échéance » passaient sur deux lignes et
+            // les filets des cases voisines ne s'alignaient plus (retour de jeu, bloc Validité de l'app Avis et vigilance).
+            if (_flInGrid && {_w < (_l get "colChar") * 34}) exitWith {
+                private _a = ["COMSPEC_RscStructuredText", [_pad, _y, _w, _fs * 1.1]] call _mk;
+                _a ctrlSetStructuredText parseText ((format ["<t size='0.8' color='" + _hTD + "'>%1</t>", _label]) call comspec_atak_native_fnc_tr);
+                private _ah = (ctrlTextHeight _a) max (_fs * 1.1);
+                _a ctrlSetPositionH _ah; _a ctrlCommit 0;
+                private _b = ["COMSPEC_RscStructuredText", [_pad, _y + _ah, _w, _fs * 1.3]] call _mk;
+                _b ctrlSetStructuredText parseText ((format ["<t size='0.85'>%1</t>", _value]) call comspec_atak_native_fnc_tr);
+                if (_iid isEqualType "" && {_iid isNotEqualTo ""}) then { _ids set [_iid, createHashMapFromArray [["kind", "info"], ["value", _b]]]; };
+                private _bh3 = (ctrlTextHeight _b) max (_fs * 1.3);
+                _b ctrlSetPositionH _bh3; _b ctrlCommit 0;
+                private _ln = ["COMSPEC_RscText", [_pad, _y + _ah + _bh3 + pixelH, _w, pixelH]] call _mk;
+                _ln ctrlSetBackgroundColor (_th get "border");
+                _ln setVariable ["cs_rule", true];
+                _y = _y + _ah + _bh3 + pixelH * 3;
+            };
             // Libellé à gauche (62 %, retour à la ligne), valeur à droite (38 %) : les deux colonnes ne se recouvrent plus.
             private _a = ["COMSPEC_RscStructuredText", [_pad, _y, _w * 0.62 - _pad * 0.5, _fs * 1.3]] call _mk;
             _a ctrlSetStructuredText parseText ((format ["<t size='0.85' color='" + _hTD + "'>%1</t>", _label]) call comspec_atak_native_fnc_tr);
             private _b = ["COMSPEC_RscStructuredText", [_pad + _w * 0.62, _y, _w * 0.38 - _pad * 0.5, _fs * 1.3]] call _mk;
             _b ctrlSetStructuredText parseText ((format ["<t size='0.85' align='right'>%1</t>", _value]) call comspec_atak_native_fnc_tr);
+            if (_iid isEqualType "" && {_iid isNotEqualTo ""}) then { _ids set [_iid, createHashMapFromArray [["kind", "info"], ["value", _b]]]; };
             private _ih2 = ((ctrlTextHeight _a) max (ctrlTextHeight _b)) max (_fs * 1.45);
             if (_ih2 > _fs * 1.3) then {
                 _a ctrlSetPosition [_pad, _y, _w * 0.62 - _pad * 0.5, _ih2]; _a ctrlCommit 0;
@@ -820,6 +910,7 @@ private _lineIdx = 0; // lignes "line" : fond alterné
             // Filet discret sous chaque ligne : les fiches denses (Profil, Réseau, Debug) se lisent ligne par ligne.
             private _ln = ["COMSPEC_RscText", [_pad, _y + _ih2 - pixelH, _w, pixelH]] call _mk;
             _ln ctrlSetBackgroundColor (_th get "border");
+            _ln setVariable ["cs_rule", true];
             _y = _y + _ih2;
         };
         case "line": {
@@ -1175,6 +1266,40 @@ private _lineIdx = 0; // lignes "line" : fond alterné
             _ln ctrlSetBackgroundColor [1, 1, 1, 0.07];
             _y = _y + pixelH * 6;
         };
+        case "meter": {
+            // Ligne à jauge (voisins du maillage, relais) : nom en gras, pourcentage et barre à droite, détail dessous, étiquettes
+            // (ce qui limite le lien) en ambre à droite du détail. Carte cliquable si un code est donné ; choisie : liseré d'accent.
+            _row params ["", ["_mTitle", ""], ["_mSub", ""], ["_mPct", 0], ["_mTags", []], ["_mCode", {}], ["_mSel", false]];
+            private _mCol = [(_th get "alert"), (_th get "warn"), (_th get "ok")] select (([0, 1] select (_mPct >= 30)) + ([0, 1] select (_mPct >= 60)));
+            private _mHex = [_hAL, _hWA, _hOK] select (([0, 1] select (_mPct >= 30)) + ([0, 1] select (_mPct >= 60)));
+            private _mH = _fs * 2.75;
+            private _mCard = ["COMSPEC_RscText", [_pad, _y, _w, _mH]] call _mk;
+            _mCard ctrlSetBackgroundColor ([(_th get "surface"), (_th get "surfaceHi")] select _mSel);
+            if (_mSel) then { (["COMSPEC_RscText", [_pad, _y, pixelW * 6, _mH]] call _mk) ctrlSetBackgroundColor _acc; };
+            private _mPw = _fs * 3.2 * pixelW / pixelH;
+            private _mBw = (_w * 0.26) min (_fs * 9 * pixelW / pixelH);
+            private _mT = ["COMSPEC_RscStructuredText", [_pad * 1.8, _y + _fs * 0.15, _w - _pad * 1.6, _fs * 1.3]] call _mk;
+            _mT ctrlSetStructuredText parseText ((format ["<t font='COMSPEC_BarlowBold' color='" + _hT + "'>%1</t><t align='right' font='COMSPEC_BarlowBold' color='%2'>%3</t>", _mTitle, _mHex,
+                [format ["%1 %%", _mPct], "-"] select (_mPct < 0)]) call comspec_atak_native_fnc_tr);
+            if (_mPct >= 0) then {
+                private _mBx = _pad + _w - _pad * 0.8 - _mPw - _mBw;
+                (["COMSPEC_RscText", [_mBx, _y + _fs * 0.62, _mBw, pixelH * 5]] call _mk) ctrlSetBackgroundColor (_th get "surface2");
+                (["COMSPEC_RscText", [_mBx, _y + _fs * 0.62, _mBw * ((_mPct max 2) min 100) / 100, pixelH * 5]] call _mk) ctrlSetBackgroundColor _mCol;
+            };
+            private _mS = ["COMSPEC_RscStructuredText", [_pad * 1.8, _y + _fs * 1.42, _w - _pad * 1.6, _fs * 1.2]] call _mk;
+            _mS ctrlSetStructuredText parseText ((format ["<t size='0.82' color='" + _hTD + "'>%1</t>%2", _mSub,
+                ["", format ["<t align='right' size='0.74' font='COMSPEC_BarlowBold' color='" + _hWA + "'>%1</t>", (_mTags apply { toUpper (_x call comspec_atak_native_fnc_tr) }) joinString " · "]] select (_mTags isNotEqualTo [])]) call comspec_atak_native_fnc_tr);
+            if (_mCode isNotEqualTo {}) then { [["COMSPEC_RscButtonInvisible", [_pad, _y, _w, _mH]] call _mk, _mCode] call _click; };
+            _y = _y + _mH + pixelH * 3;
+        };
+        case "graph": {
+            // Graphe du réseau (fn_meshGraphView "draw") : même mise en page et même dessin que la fenêtre de Zeus et le TOC.
+            _row params ["", ["_gModel", createHashMap], ["_gOpt", createHashMap], ["_gRows", 5]];
+            private _gH = _rowH * _gRows;
+            _gOpt set ["fs", _fs];
+            ["draw", [_d, _grp, [_pad, _y, _w, _gH], _gModel, _gOpt]] call comspec_atak_native_fnc_meshGraphView;
+            _y = _y + _gH + _pad / 2;
+        };
         case "gap": { _y = _y + _pad; };
         case "person": {
             // 6e paramètre : lettre montrée dans une pastille teintée (_picColor) quand il n'y a pas d'image (_pic "") :
@@ -1210,6 +1335,11 @@ private _lineIdx = 0; // lignes "line" : fond alterné
             if (_rowIh > _ih) then {
                 _t ctrlSetPosition [_pad * 2 + _iw, _y + _pad / 4, _tw, _rowIh]; _t ctrlCommit 0;
                 _bg ctrlSetPosition [_pad, _y, _w, _rowIh + _pad / 2]; _bg ctrlCommit 0;
+            } else {
+                // Texte plus court que la vignette : centré sur sa hauteur (avant, collé en haut avec un vide sous le nom,
+                // bloc sujet de l'app Avis et vigilance). Ligne réécrite sur place (_pid) : laissée en haut, son texte peut grandir.
+                private _tH = ctrlTextHeight _t;
+                if (_pid isEqualTo "" && {_tH > 0}) then { _t ctrlSetPosition [_pad * 2 + _iw, _y + _pad / 4 + (_ih - _tH) / 2, _tw, _tH]; _t ctrlCommit 0; };
             };
             if ((count _edge) isEqualTo 4) then {
                 private _rim = ["COMSPEC_RscText", [_pad, _y, pixelW * 4, _rowIh + _pad / 2]] call _mk;
@@ -1330,9 +1460,15 @@ private _lineIdx = 0; // lignes "line" : fond alterné
             if (_n >= 21) then {
                 private _ratio = uiNamespace getVariable ["COMSPEC_ATAK_Ratio", pixelH / pixelW];
                 private _side = _w * ((_frac max 0.2) min 1);
+                // QR entier dans la zone visible : sa hauteur ne dépasse jamais celle du formulaire moins les marges et la
+                // ligne d'explication qui le suit (retour de jeu : QR coupé par le haut de la zone de défilement en plein
+                // écran paysage, petit format et texte agrandi). Un QR plus petit mais entier se scanne ; au moins 2 px par
+                // module pour rester lisible.
+                _side = (_side min ((_rh - _pad * 3 - _fs * 2.6) / _ratio)) max ((_n + 8) * pixelW * 2);
                 private _m = _side / (_n + 8);
                 private _mh = _m * _ratio;
                 private _x0 = _pad + (_w - _side) / 2;
+                _y = _y + _pad / 2;
                 private _y0 = _y;
                 private _q = ["COMSPEC_RscText", [_x0, _y0, _side, _side * _ratio]] call _mk;
                 _q ctrlSetBackgroundColor [1, 1, 1, 1];
@@ -1354,8 +1490,79 @@ private _lineIdx = 0; // lignes "line" : fond alterné
                         };
                     };
                 } forEach _qrRows;
-                _y = _y0 + _side * _ratio + _pad;
+                _y = _y0 + _side * _ratio + _pad * 0.75;
             };
+        };
+        case "qrcard": {
+            // Carte « code + QR » (onglet CODE de l'app Athena) : étapes, adresse, code, état et boutons d'un côté, QR
+            // code carré de l'autre (dessous dans une colonne étroite). Tout est dimensionné d'après la hauteur encore
+            // visible sous la ligne (fn_qrCardGeom) : rien à faire défiler pour lire le code et toucher les boutons.
+            // Params : [image du QR, [texte complet avant le code, après], [texte court avant, après], code, boutons].
+            // Dans les textes, @S@ est remplacé par la taille des étapes et @U@ par celle de l'adresse.
+            _row params ["", "_pic", ["_fullT", ["", ""]], ["_shortT", ["", ""]], ["_code", ""], ["_btns", []]];
+            private _ratio = uiNamespace getVariable ["COMSPEC_ATAK_Ratio", pixelH / pixelW];
+            private _ip = _pad / 2;
+            private _fb = (missionNamespace getVariable ["COMSPEC_ATAK_FontBody", 0]) max _fs;
+            private _nl = toString [10];
+            private _trT = { (_this apply { ((_x regexReplace ["@S@", "1"]) regexReplace ["@U@", "1"]) call comspec_atak_native_fnc_tr }) };
+            private _cnt = { _this apply { ((((_x regexReplace ["<br ?/?>", _nl]) regexReplace ["<[^>]*>", ""]) splitString _nl) apply { count _x }) } };
+            private _g = [_w, (_rh - _y - _pad) max (_rowH * 3), _fb, _rowH, _ip, _ratio, COMSPEC_ATAK_FontMin, (_fullT call _trT) call _cnt, (_shortT call _trT) call _cnt] call comspec_atak_native_fnc_qrCardGeom;
+            _g params ["_wide", "_isShort", "", "_fh", "_fCode", "_side", "_tw"];
+            private _sz = { (_this / _fb) toFixed 2 };
+            private _texts = ([_fullT, _shortT] select _isShort) apply { (((_x regexReplace ["@S@", _fh call _sz]) regexReplace ["@U@", (_fh * 1.15) call _sz]) call comspec_atak_native_fnc_tr) };
+            private _card = ["COMSPEC_RscText", [_pad, _y, _w, _rowH]] call _mk;
+            _card ctrlSetBackgroundColor (_th get "surface");
+            private _tx = _pad + _ip;
+            private _cy = _y + _ip;
+            // Un bloc de texte structuré posé à _cy, hauteur au contenu (jamais sous l'estimation).
+            private _put = {
+                params ["_html", "_rel"];
+                private _c = ["COMSPEC_RscStructuredText", [_tx, _cy, _tw, _rowH]] call _mk;
+                _c ctrlSetStructuredText parseText _html;
+                private _h = (ctrlTextHeight _c) max ([_html, _tw, _rel] call _estH);
+                _c ctrlSetPosition [_tx, _cy, _tw, _h];
+                _c ctrlCommit 0;
+                _cy = _cy + _h;
+            };
+            if ((_texts select 0) isNotEqualTo "") then { [_texts select 0, _fh / _fb] call _put; };
+            [format ["<t align='center'>%1<t size='%2' font='COMSPEC_BarlowBold' color='%3'>%4</t></t>", ["", format ["<t size='%1' color='%2'>2.  </t>", _fh call _sz, _hTD]] select _isShort, _fCode call _sz, _hT, _code], _fCode / _fb] call _put;
+            if ((_texts select 1) isNotEqualTo "") then { [_texts select 1, _fh / _fb] call _put; };
+            _cy = _cy + _ip;
+            private _nb = (count _btns) max 1;
+            private _bw = (_tw - (_nb - 1) * _ip) / _nb;
+            {
+                _x params ["_label", "_bcode", ["_primary", false], ["_enabled", true], ["_tip", ""]];
+                private _bpos = [_tx + _forEachIndex * (_bw + _ip), _cy, _bw, _rowH];
+                private _b = if (_primary) then { ["COMSPEC_RscButtonPrimary", _bpos, _label] call _mk } else { [_bpos, _label] call _flat };
+                if (_tip isNotEqualTo "") then { _b ctrlSetTooltip ((_tip) call comspec_atak_native_fnc_tr); };
+                _b ctrlSetFontHeight _btnFs;
+                [_b, _bw, _btnFs] call _fit;
+                if (!_primary) then { [_b, _th get "surface2"] call _face; _b ctrlSetTextColor (_th get "text"); };
+                _b ctrlEnable _enabled;
+                [_b, _bcode] call _click;
+            } forEach _btns;
+            _cy = _cy + _rowH;
+            // QR code : carré blanc (marge de lecture) et image aux proportions gardées, à droite du texte ou dessous.
+            private _qw = _side / _ratio;
+            private _textH = _cy - (_y + _ip);
+            private _cardH = 0;
+            private _qx = 0;
+            private _qy = 0;
+            if (_wide) then {
+                _cardH = (_textH max _side) + 2 * _ip;
+                _qx = _pad + _w - _ip - _qw;
+                _qy = _y + (_cardH - _side) / 2;
+            } else {
+                _cardH = _textH + _side + 3 * _ip;
+                _qx = _pad + (_w - _qw) / 2;
+                _qy = _cy + _ip;
+            };
+            private _qb = ["COMSPEC_RscText", [_qx, _qy, _qw, _side]] call _mk;
+            _qb ctrlSetBackgroundColor [1, 1, 1, 1];
+            ["COMSPEC_RscSlide", [_qx, _qy, _qw, _side], _pic] call _mk;
+            _card ctrlSetPosition [_pad, _y, _w, _cardH];
+            _card ctrlCommit 0;
+            _y = _y + _cardH + _pad / 2;
         };
         case "password": {
             // Mot de passe masqué : on garde la vraie valeur à part et on n'affiche que des points.
@@ -1488,7 +1695,155 @@ private _lineIdx = 0; // lignes "line" : fond alterné
             } forEach _lines;
         };
     };
-} forEach _rows;
+};
+// 4.2.2 : mise en page « paysage d'abord ». Le téléphone est surtout tenu à l'horizontale ; avant, chaque app était
+// une seule colonne pleine largeur (lignes de 90 caractères, grands vides, réglages et fiches les uns sous les autres).
+// Quand la largeur tient deux colonnes lisibles (trois sur une tablette), d'après fn_layoutCols (le seul endroit des
+// seuils, en caractères du texte courant), le formulaire se dispose de lui-même :
+//   - les sections (« section » et ce qui la suit ; « fold » hors d'une section) se rangent en colonnes, chacune dans
+//     la plus courte ;
+//   - une suite d'au moins trois lignes de même genre (info, switch, toggle, row, person, notif, check, status,
+//     slider) se range en grille, dans l'ordre de lecture (gauche à droite, puis rangée suivante) ;
+//   - en-têtes, onglets, bandeaux, frises, états vides, barres de boutons groupés et gros boutons restent sur toute la
+//     largeur et ferment la rangée de colonnes en cours.
+// Portrait, petit téléphone, colonne étroite d'un volet : une colonne, comme avant (même dessin, mêmes hauteurs).
+// Lignes de pilotage (pas dessinées) : ["flow", false] n'importe où : pas de colonnes dans ce formulaire (fil de
+// messages, fiche à lire dans l'ordre) ; ["break"] : fin de la rangée de colonnes, la suite sur toute la largeur.
+private _flW0 = _w;
+// Carte : volets et menus déjà pensés pour le paysage (functions/map), laissés tels quels.
+private _flOn = (_rows findIf { (_x param [0, ""]) isEqualTo "flow" && {!(_x param [1, true])} }) < 0
+    && {((uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) getOrDefault ["activePage", ""]) isNotEqualTo "MAP"};
+// « qr » n'est plus une barrière : il reste dans la colonne de sa section, sous l'adresse qu'il code (Service à informer).
+private _flBarrier = ["header", "tabs", "strip", "banner", "steps", "squad", "empty", "skeleton", "image", "qrcard", "bar", "big", "title", "break", "hero"];
+private _flTiles = ["info", "switch", "toggle", "row", "person", "notif", "check", "status", "slider"];
+// Lignes qui finissent au ras de leur filet, sans marge dessous (fiches, listes) : la ligne d'un autre genre qui les suit
+// (boutons, texte, bandeau, QR) reçoit une marge haute. Retour de jeu : RETOUR / PARTAGER / RENOUVELER / LEVER collés au
+// dernier filet du bloc Validité de l'app Avis et vigilance. Les sections et sections repliables ont déjà la leur.
+private _flFlushK = ["info", "line", "lineseg", "linecombo", "row", "check"];
+private _flPrevK = "";
+// Une ligne dessinée en (_flX, _flY), largeur _flW ; renvoie le bas de la ligne.
+private _flPut = {
+    params ["_flR", "_flX", "_flW", "_flY"];
+    private _flK0 = _flR param [0, ""];
+    if (_flPrevK in _flFlushK && {!(_flK0 in _flFlushK)} && {!(_flK0 in ["section", "fold", "gap"])}) then { _flY = _flY + _pad / 2; };
+    _flPrevK = _flK0;
+    _w = _flW;
+    _y = _flY;
+    _flMade = [];
+    _flR call _renderRow;
+    if (_flX isNotEqualTo 0) then {
+        { _x ctrlSetPositionX ((ctrlPosition _x select 0) + _flX); _x ctrlCommit 0; } forEach _flMade;
+    };
+    _y
+};
+// Suite de lignes dans une colonne : grilles des suites de lignes de même genre quand la colonne est assez large.
+private _flSeq = {
+    params ["_flList", "_flX", "_flW", "_flY"];
+    private _flI = 0;
+    private _flN = count _flList;
+    while { _flI < _flN } do {
+        private _flR = _flList select _flI;
+        private _flK = _flR select 0;
+        private _flJ = _flI + 1;
+        if (_flOn && {_flK in _flTiles}) then { while { _flJ < _flN && {((_flList select _flJ) select 0) isEqualTo _flK} } do { _flJ = _flJ + 1; }; };
+        private _flRun = _flJ - _flI;
+        private _flNc = if (_flRun >= 3) then { ([_flW, _flK] call comspec_atak_native_fnc_layoutCols) min _flRun } else { 1 };
+        // Grille équilibrée : le moins de colonnes pour le même nombre de rangées (4 cases sur 3 colonnes laissaient une case
+        // seule sur la seconde rangée, « Signalements reçus » à part : 2 x 2).
+        while { _flNc > 2 && {(ceil (_flRun / (_flNc - 1))) isEqualTo (ceil (_flRun / _flNc))} } do { _flNc = _flNc - 1; };
+        if (_flNc >= 2) then {
+            private _flCw = (_flW - (_flNc - 1) * _pad) / _flNc;
+            // Marge haute après des lignes au ras (voir _flPut) posée une fois pour toute la rangée : toutes les cases partent
+            // de la même hauteur.
+            if (_flPrevK in _flFlushK && {!(_flK in _flFlushK)}) then { _flY = _flY + _pad / 2; };
+            _flPrevK = _flK;
+            private _flRowY = _flY;
+            private _flEnd = _flY;
+            // Filets d'une rangée de la grille posés à la même hauteur (celle de la case la plus haute) : une valeur sur
+            // deux lignes ne décale plus le filet de sa case par rapport à ses voisines.
+            private _flRowMade = [];
+            private _flAlign = {
+                params ["_cs", "_yb"];
+                { if (_x getVariable ["cs_rule", false]) then { _x ctrlSetPositionY (_yb - pixelH); _x ctrlCommit 0; }; } forEach _cs;
+            };
+            _flInGrid = true;
+            for "_flQ" from 0 to (_flRun - 1) do {
+                if (_flQ > 0 && {(_flQ mod _flNc) isEqualTo 0}) then { [_flRowMade, _flEnd] call _flAlign; _flRowMade = []; _flRowY = _flEnd; };
+                _flEnd = _flEnd max ([_flList select (_flI + _flQ), _flX + (_flQ mod _flNc) * (_flCw + _pad), _flCw, _flRowY] call _flPut);
+                _flRowMade append _flMade;
+            };
+            _flInGrid = false;
+            [_flRowMade, _flEnd] call _flAlign;
+            _flY = _flEnd;
+        } else {
+            for "_flQ" from 0 to (_flRun - 1) do { _flY = [_flList select (_flI + _flQ), _flX, _flW, _flY] call _flPut; };
+        };
+        _flI = _flJ;
+    };
+    _flY
+};
+if (!_flOn) then {
+    { if !((_x param [0, ""]) in ["flow", "break"]) then { _y = [_x, 0, _flW0, _y] call _flPut; }; } forEach _rows;
+} else {
+    // Rangées : lignes de tête (avant la première section), puis blocs (une section et ce qui la suit).
+    private _flLead = [];
+    private _flBlocks = [];
+    private _flCur = [];
+    private _flFlush = {
+        if ((count _flCur) > 0) then { _flBlocks pushBack _flCur; _flCur = []; };
+        private _flYY = [_flLead, 0, _flW0, _y] call _flSeq;
+        _flLead = [];
+        private _flNc = ([_flW0, "section"] call comspec_atak_native_fnc_layoutCols) min (count _flBlocks);
+        if (_flNc >= 2) then {
+            private _flCw = (_flW0 - (_flNc - 1) * _pad) / _flNc;
+            private _flCols = [];
+            for "_flQ" from 1 to _flNc do { _flCols pushBack _flYY; };
+            {
+                // Colonne la plus courte (la plus à gauche à égalité).
+                private _flC = 0;
+                { if (_x < (_flCols select _flC) - pixelH) then { _flC = _forEachIndex; }; } forEach _flCols;
+                _flCols set [_flC, [_x, _flC * (_flCw + _pad), _flCw, _flCols select _flC] call _flSeq];
+            } forEach _flBlocks;
+            { _flYY = _flYY max _x; } forEach _flCols;
+            // La ligne pleine largeur qui suit part sous la colonne la plus longue, quelle qu'en soit la dernière ligne.
+            _flPrevK = "info";
+        } else {
+            { _flYY = [_x, 0, _flW0, _flYY] call _flSeq; } forEach _flBlocks;
+        };
+        _flBlocks = [];
+        _y = _flYY;
+    };
+    {
+        private _flK = _x param [0, ""];
+        switch (true) do {
+            case (_flK isEqualTo "flow"): {};
+            case (_flK in _flBarrier): {
+                call _flFlush;
+                if (_flK isNotEqualTo "break") then { _y = [_x, 0, _flW0, _y] call _flPut; };
+            };
+            // Section repliable : nouveau bloc seulement entre sections repliables (sous-menus des Réglages) ; dans une
+            // section ou une carte (« Texte complet » d'un ordre de l'app Tâches), elle reste avec ce qui la précède.
+            case (_flK isEqualTo "section" || {_flK isEqualTo "fold" && {(count _flCur) isEqualTo 0 || {((_flCur select 0) select 0) isEqualTo "fold"}}}): {
+                if ((count _flCur) > 0) then { _flBlocks pushBack _flCur; };
+                _flCur = [_x];
+            };
+            default {
+                if ((count _flCur) > 0) then { _flCur pushBack _x; } else { _flLead pushBack _x; };
+            };
+        };
+    } forEach _rows;
+    call _flFlush;
+};
+_w = _flW0;
+// Marge basse dans la zone de défilement : le groupe défile jusqu'au bas de son dernier contrôle, donc la dernière ligne
+// (pied de page « Les alertes viennent du portail… ») finissait au ras du bord bas, coupée par l'arrondi de l'écran.
+// Un contrôle vide d'un rembourrage sous la dernière ligne réserve cette marge, comme la console d'analyse (fn_pageSse).
+// Seulement quand le contenu défile déjà : un formulaire qui tient dans sa zone (barre d'onglets de la coque SSE) ne
+// gagne pas une barre de défilement pour quelques pixels.
+if (_y > _rh) then {
+    private _flEndPad = ["COMSPEC_RscText", [0, _y, pixelW, _pad]] call _mk;
+    _flEndPad ctrlSetBackgroundColor [0, 0, 0, 0];
+};
 uiNamespace setVariable ["COMSPEC_ATAK_Form", _fields];
 uiNamespace setVariable ["COMSPEC_ATAK_FormH", _y + _pad];
 // Défilement gardé quand la même page se redessine (retour de jeu 2.9.27 : un clic sur un réglage ramenait la liste en

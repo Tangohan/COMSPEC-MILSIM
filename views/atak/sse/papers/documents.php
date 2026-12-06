@@ -11,15 +11,12 @@ $h = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, '
 $canSeeTruth = !empty($canSeeTruth);
 require __DIR__ . '/_subnav.php';
 ?>
-<div class="breadcrumb">Athena / SSE / Référentiel / <strong>Identités &amp; documents</strong></div>
 
 <div class="page-heading">
     <div>
-        <div class="page-heading-overline">Référentiel // Papiers d’identité</div>
-        <h1>Identités &amp; documents</h1>
+        <h1>Papiers d’identité</h1>
         <p>Cartes d’identité, passeports et permis des pays fictifs. Seuls les papiers émis sont chargés par le serveur de jeu et reconnus lors des contrôles.</p>
     </div>
-    <div class="page-reference"><strong>Vue // Registre</strong> Réf. ATH-SSE-IDENT</div>
 </div>
 
 <div class="metrics-grid">
@@ -97,10 +94,42 @@ require __DIR__ . '/_subnav.php';
                         <td><?= $h($d['doc_type_label']) ?></td>
                         <td><?= $h($d['country_code']) ?></td>
                         <td><code><?= $h($d['doc_number']) ?></code></td>
-                        <td><?= $h(trim(mb_strtoupper((string) $d['identity']['last_name']) . ' ' . $d['identity']['first_name'])) ?></td>
+                        <td>
+                            <?= $h(trim(mb_strtoupper((string) $d['identity']['last_name']) . ' ' . $d['identity']['first_name'])) ?>
+                            <?php $holder = is_array($d['holder'] ?? null) ? $d['holder'] : []; ?>
+                            <?php if (($holder['kind_label'] ?? '') !== ''): ?><span class="badge badge--gray"><?= $h($holder['kind_label']) ?></span><?php endif; ?>
+                            <?php if (!empty($holder['member_id'])): ?>
+                                <div class="civil-holder">
+                                <small class="muted">Membre : <?= $h($holder['member_name'] !== '' ? $holder['member_name'] : 'état civil non renseigné') ?></small>
+                                <?php if (!empty($holder['differs'])): ?>
+                                    <span class="badge badge--amber">Nom différent de l’état civil du membre</span>
+                                    <?php if (!empty($civilManage) && !empty($holder['align'])): ?>
+                                        <?php
+                                        $cal = [
+                                            'dom' => 'civil-align-' . (int) $holder['member_id'] . '-' . (int) $d['id'],
+                                            'post' => url('atak/sse/papiers/membres/' . (int) $holder['member_id'] . '/etat-civil'),
+                                            'csrf' => (string) ($civilCsrf ?? ''),
+                                            'identity_id' => (int) $holder['align']['identity_id'],
+                                            'name' => trim(mb_strtoupper((string) $d['identity']['last_name']) . ' ' . $d['identity']['first_name']),
+                                            'member' => (string) $holder['member_name'],
+                                            'changes' => $holder['align']['changes'],
+                                            'documents' => $holder['align']['documents'],
+                                            'back' => 'documents',
+                                            'class' => 'btn-open',
+                                        ];
+                                        require dirname(__DIR__, 3) . '/partials/sse_civil_align.php';
+                                        ?>
+                                    <?php endif; ?>
+                                    <a class="btn-open" href="<?= $h(url('atak/sse/papiers/membres/' . (int) $holder['member_id'])) ?>">Voir la fiche du membre</a>
+                                <?php elseif (!empty($holder['override'])): ?>
+                                    <span class="badge badge--gray">Nom volontairement différent</span>
+                                <?php endif; ?>
+                                </div>
+                            <?php endif; ?>
+                        </td>
                         <td><span class="badge<?= $d['workflow'] === 'issued' ? '' : ' badge--gray' ?>"><?= $h($d['workflow_label']) ?></span><?php if ($d['expired']): ?> <span class="badge badge--amber">Expiré</span><?php endif; ?></td>
                         <?php if ($canSeeTruth): ?><td><?= $h(C::label(C::ORIGINS, $d['st_origin'])) ?></td><?php endif; ?>
-                        <td><a class="btn-open" href="<?= $h(url('atak/sse/papiers/documents/' . (int) $d['id'])) ?>">Ouvrir</a></td>
+                        <td><a class="btn-open" href="<?= $h(url('atak/sse/papiers/documents/' . (int) $d['id'])) ?>">Ouvrir</a><?php if ($canSeeTruth || !in_array($d['st_origin'], ['alias', 'cover', 'forged'], true) && !in_array($d['identity']['kind'] ?? '', ['alias', 'cover', 'forged'], true)): ?> <a class="btn-open" href="<?= $h(url('atak/sse/papiers/documents/' . (int) $d['id'] . '/telecharger/pdf')) ?>" aria-label="Télécharger la pièce complète <?= $h($d['ref']) ?> (PDF)">Télécharger</a><?php endif; ?></td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>

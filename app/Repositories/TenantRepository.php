@@ -93,9 +93,18 @@ class TenantRepository
      */
     private array $findByIdCache = [];
 
+    /** Compteur commun : une écriture faite par n’importe quelle instance vide le cache de toutes les autres. */
+    private static int $cacheGeneration = 0;
+
+    private int $cacheGenerationSeen = 0;
+
     public function findById(int $id): ?array
     {
         $useCache = PHP_SAPI !== 'cli';
+        if ($this->cacheGenerationSeen !== self::$cacheGeneration) {
+            $this->findByIdCache = [];
+            $this->cacheGenerationSeen = self::$cacheGeneration;
+        }
         if ($useCache && array_key_exists($id, $this->findByIdCache)) {
             return $this->findByIdCache[$id];
         }
@@ -114,6 +123,13 @@ class TenantRepository
     public function forgetCache(): void
     {
         $this->findByIdCache = [];
+        self::$cacheGeneration++;
+    }
+
+    /** Après une écriture directe sur tenants hors de ce dépôt : vide le cache de findById() de toutes les instances. */
+    public static function forgetAllCaches(): void
+    {
+        self::$cacheGeneration++;
     }
 
     /**
@@ -397,6 +413,14 @@ class TenantRepository
         }
         $stmt = $this->pdo()->prepare('UPDATE tenants SET logo_url = ?, updated_at = NOW() WHERE id = ?');
         $stmt->execute([$url, $tenantId]);
+        $this->forgetCache();
+    }
+
+    /** Fuseau horaire par défaut de la communauté (colonne default_timezone ; valeur déjà validée par l'appelant). */
+    public function updateTimezone(int $tenantId, string $timezone): void
+    {
+        $stmt = $this->pdo()->prepare('UPDATE tenants SET default_timezone = ?, updated_at = NOW() WHERE id = ?');
+        $stmt->execute([substr($timezone, 0, 64), $tenantId]);
         $this->forgetCache();
     }
 
@@ -700,7 +724,8 @@ class TenantRepository
      */
     public function listOverviewForPlatform(): array
     {
-        $humanUsers = UserRepository::sqlLiteralExcludeTechnicalInternalEmails('u');
+        // Même définition que la liste cliquée (UserRepository::listPlatformAccounts).
+        $humanUsers = UserRepository::sqlPlatformAccountFilter('u', 'all');
         $humanLogin = UserRepository::sqlLiteralExcludeTechnicalInternalEmails('u2');
         $typeSelect = $this->hasTenantTypeColumn() ? 't.tenant_type,' : "'full' AS tenant_type,";
         $lastLogin = $this->scalarIfTable('users', "SELECT MAX(u2.last_login_at) FROM users u2 WHERE u2.tenant_id = t.id AND {$humanLogin}", 'NULL');

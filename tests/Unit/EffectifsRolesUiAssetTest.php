@@ -15,10 +15,13 @@ final class EffectifsRolesUiAssetTest extends TestCase
         $member = (string) file_get_contents($root . '/views/admin/effectifs_workspace/member.php');
 
         self::assertStringContainsString('Niveaux d’accès', $view);
-        self::assertStringContainsString('Comme un rôle Discord', $view);
+        self::assertStringContainsString('Un niveau regroupe des droits', $view);
         self::assertStringContainsString('permission_ids[]', $view);
-        self::assertStringContainsString('Nouveau niveau', $view);
-        self::assertStringContainsString('toujours requis', $view);
+        self::assertStringContainsString('Créer un niveau', $view);
+        self::assertStringContainsString('data-rl-fold', $view);
+        self::assertStringContainsString('aria-expanded', $view);
+        self::assertStringContainsString('Copier la sélection', $view);
+        self::assertStringContainsString('Requis', $view);
         self::assertStringContainsString('data-perm-locked', $view);
         self::assertStringContainsString('clés de la communauté', $view);
         self::assertStringNotContainsString('endpoint', $view);
@@ -39,8 +42,8 @@ final class EffectifsRolesUiAssetTest extends TestCase
         self::assertStringContainsString('Accès<em>Niveaux et droits de la communauté</em>', $rail);
         self::assertStringContainsString('Emplois<em>Libellés du dossier, pas des droits</em>', $rail);
         self::assertStringNotContainsString('Droits d’accès<em>', $rail);
-        self::assertStringContainsString("['roles', 'Accès', 'roles', 0, 'Organisation']", $shell);
-        self::assertStringContainsString("['fonctions', 'Emplois', 'fonctions', 0, 'Organisation']", $shell);
+        self::assertStringContainsString("['roles', 'Rôles et accès', 'roles', 0, 'Organisation']", $shell);
+        self::assertStringContainsString("['fonctions', 'Fonctions et emplois', 'fonctions', 0, 'Organisation']", $shell);
         self::assertStringNotContainsString("'droits'", $shell);
     }
 

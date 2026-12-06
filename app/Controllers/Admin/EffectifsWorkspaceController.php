@@ -34,6 +34,7 @@ use App\Repositories\MemberLanguageRepository;
 use App\Services\Admin\AdminAuditService;
 use App\Services\Effectifs\EffectifsStaffAlertService;
 use App\Services\Effectifs\ElevationApprovalService;
+use App\Services\Effectifs\MemberChronology;
 use App\Services\Effectifs\MemberOffboardingService;
 use App\Services\Effectifs\PersonnelCommandChainService;
 use App\Services\Effectifs\UnitCodeService;
@@ -47,12 +48,20 @@ use App\Services\Personnel\PersonnelJobRoleStructureService;
 use App\Services\Personnel\PersonnelStructureChangeNotificationService;
 use App\Authorization\SystemReservedPermissions;
 use App\Services\Admin\RolePermissionService;
+use App\Services\Rbac\AccessRightsCatalog;
+use App\Services\Rbac\AccessRoleColor;
+use App\Services\Rbac\AccessRoleProfileForm;
+use App\Services\Rbac\AccessRoleProfileService;
+use App\Services\Rbac\AccessRoleProfileView;
+use App\Services\Rbac\AccessRoleRules;
+use App\Services\Audit\AuditAction;
 use App\Services\Rbac\CommunityAccessProfiles;
 use App\Repositories\TenantAdminSettingsRepository;
 use App\Services\Export\TablePdfExportService;
 use App\Support\CommunityLanguages;
 use App\Support\EffectifsLmsAccess;
 use App\Support\GradeSelectOptions;
+use App\Support\MemberFicheTabs;
 use App\Support\OrganizationRoleLabels;
 use App\Support\PlanFeatureDenial;
 use App\Support\PersonnelJobCategoryTree;
@@ -137,7 +146,7 @@ class EffectifsWorkspaceController
             'effectifsNav' => 'qualifications',
             'qualificationMatrix' => $matrix,
             'qualificationsExpiringCount' => (int) $matrix['counts']['soon'] + (int) $matrix['counts']['exp'],
-            'backOfficePageCss' => ['effectifs_lms.css', 'personnel-dossier.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'back-office-effectifs-roster.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-invitations.css', 'qualifications-matrix.css'],
+            'backOfficePageCss' => ['effectifs_lms.css', 'personnel-dossier.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'back-office-effectifs-roster.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-bureau.css', 'back-office-effectifs-invitations.css', 'qualifications-matrix.css'],
         ]);
     }
 
@@ -202,8 +211,8 @@ class EffectifsWorkspaceController
             return $denied;
         }
         $tenantId = (int) Session::get('tenant_id');
-        // Comptes créés sur le site avant l’attribution automatique : ils reçoivent leur matricule ici.
-        \App\Services\Personnel\NewMemberNumbers::assignMissing($tenantId);
+        // Les matricules manquants (comptes d'avant l'attribution automatique) sont attribués par la tâche
+        // planifiée « tenant_data_upkeep » : afficher cette page n'écrit plus rien.
 
         $search = trim((string) $request->query('q', ''));
         $status = trim((string) $request->query('status', ''));
@@ -268,7 +277,11 @@ class EffectifsWorkspaceController
 
         $languageCommunity = $this->communitySettingsFor($tenantId);
         $languageFilter = CommunityLanguages::normalize($request->query('langue', '')) ?? '';
-        $needsFullLoad = $sort !== 'nom' || $languageFilter !== '' || $jobFilter !== '' || $jobTagFilter > 0 || $unitFilter > 0 || $gradeCategoryFilter !== '';
+        // Filtre « Actif : sessions de plus d'1 h » : au moins une session qui compte sur 30 jours (ou aucune).
+        $sessionsRaw = $request->query('sessions', '');
+        // « À vérifier » (verifierN) : aucune session qui compte et aucune vérification enregistrée depuis N jours.
+        $sessionsFilter = is_string($sessionsRaw) && in_array($sessionsRaw, array_merge(['actif', 'inactif'], \App\Support\RosterAvailabilityFilter::values()), true) ? $sessionsRaw : '';
+        $needsFullLoad = $sort !== 'nom' || $languageFilter !== '' || $jobFilter !== '' || $jobTagFilter > 0 || $unitFilter > 0 || $gradeCategoryFilter !== '' || $sessionsFilter !== '';
         if ($needsFullLoad) {
             $fetchLimit = min(2000, max($total, 1));
             $baseUsers = $this->userRepository->listForTenant(
@@ -283,42 +296,21 @@ class EffectifsWorkspaceController
                 $onlyWithoutRole
             );
             $allRows = $this->enrichRosterRows($tenantId, $baseUsers);
-            if ($languageFilter !== '') {
-                // Filtre « langue » : principale ou comprise, calculé après chargement (pas de colonne SQL dédiée).
-                $resolvedAll = $this->memberLanguages()->resolvedForUsers(
-                    $tenantId,
-                    array_map(static fn (array $r): int => (int) ($r['id'] ?? 0), $allRows),
-                    $languageCommunity
-                );
-                $allRows = array_values(array_filter($allRows, static function (array $r) use ($resolvedAll, $languageFilter): bool {
-                    $lang = $resolvedAll[(int) ($r['id'] ?? 0)] ?? null;
-
-                    return is_array($lang) && ($lang['primary'] === $languageFilter || in_array($languageFilter, $lang['others'], true));
-                }));
+            if ($languageFilter !== '' || $jobFilter !== '' || $jobTagFilter > 0 || $unitFilter > 0 || $gradeCategoryFilter !== '') {
+                $allRows = $this->applyRosterExtraFilters($tenantId, $allRows, $languageFilter, $jobFilter, $jobTagFilter, $unitFilter, $gradeCategoryFilter);
                 $total = count($allRows);
             }
-            if ($jobFilter !== '') {
-                // Filtre « fonction » : la fonction principale commence par l'emploi choisi (ex. « Medic — CLS »).
-                $allRows = array_values(array_filter($allRows, static fn (array $r): bool => mb_stripos(trim((string) ($r['job_role_display'] ?? '')), $jobFilter, 0, 'UTF-8') === 0));
-                $total = count($allRows);
-            }
-            if ($jobTagFilter > 0) {
-                $taggedUsers = (new JobRoleEnrichmentService())->userIdsWithTag($tenantId, $jobTagFilter);
-                $allRows = array_values(array_filter($allRows, static fn (array $r): bool => isset($taggedUsers[(int) ($r['id'] ?? 0)])));
-                $total = count($allRows);
-            }
-            if ($unitFilter > 0) {
-                // Filtre « unité » : l'unité choisie et toutes ses sous-unités.
-                $unitScope = array_flip($this->unitRepository->expandUnitIdsWithDescendants($tenantId, [$unitFilter]));
-                $allRows = array_values(array_filter($allRows, static fn (array $r): bool => isset($unitScope[(int) ($r['unit_id'] ?? 0)])));
-                $total = count($allRows);
-            }
-            if ($gradeCategoryFilter !== '') {
-                $allRows = array_values(array_filter($allRows, static fn (array $r): bool => ($gradeCategories[(int) ($r['grade_id'] ?? 0)] ?? '') === $gradeCategoryFilter));
-                $total = count($allRows);
-            }
-            if (in_array($sort, ['heures_vol', 'temps_mission'], true)) {
+            if (in_array($sort, ['heures_vol', 'temps_mission'], true) || $sessionsFilter !== '') {
                 $allRows = $this->attachRosterFieldData($tenantId, $allRows, false);
+            }
+            if (\App\Support\RosterAvailabilityFilter::days($sessionsFilter) > 0) {
+                $latest = (new \App\Repositories\MemberAvailabilityCheckRepository())->latestForUsers($tenantId, array_map(static fn (array $r): int => (int) ($r['id'] ?? 0), $allRows));
+                $allRows = \App\Support\RosterAvailabilityFilter::apply($allRows, $latest, \App\Support\RosterAvailabilityFilter::days($sessionsFilter), time());
+                $total = count($allRows);
+            } elseif ($sessionsFilter !== '') {
+                $wantActive = $sessionsFilter === 'actif';
+                $allRows = array_values(array_filter($allRows, static fn (array $r): bool => (!empty($r['server_sessions']['active']) || ($r['playtime_availability']['key'] ?? null) === \App\Services\Effectifs\Availability\AvailabilityCheck::AVAILABLE) === $wantActive));
+                $total = count($allRows);
             }
             $allRows = $this->sortRosterRows($allRows, $sort);
             $offset = ($page - 1) * $perPage;
@@ -375,8 +367,25 @@ class EffectifsWorkspaceController
             $viewerId
         );
         $jobEdit = $this->rosterJobEditData($tenantId, $rowIds, EffectifsLmsAccess::canManageAssignments($gate));
+        // Vérification de disponibilité : bouton par ligne et groupé (gérer le suivi), dernière vérification (le consulter).
+        $canCheckAvailability = MemberAvailabilityCheckController::canCheck($gate);
+        $availabilityLatest = [];
+        $availabilityReady = false;
+        if ($canCheckAvailability || MemberAvailabilityCheckController::canView($gate)) {
+            try {
+                $checkRepo = new \App\Repositories\MemberAvailabilityCheckRepository();
+                $availabilityReady = $checkRepo->schemaReady();
+                $availabilityLatest = $checkRepo->latestForUsers($tenantId, $rowIds);
+            } catch (\Throwable $e) {
+                error_log('Effectifs roster: vérifications de disponibilité : ' . $e->getMessage());
+            }
+        }
 
         return $this->shell('admin.effectifs_workspace.roster', [
+            'canCheckAvailability' => $canCheckAvailability,
+            'rosterAvailabilityChecks' => $availabilityLatest,
+            'availabilityChecksReady' => $availabilityReady,
+            'availabilitySettingsUrl' => \App\Support\BackOfficeRightGuard::allows(\App\Support\BackOfficeRightGuard::MANAGERS) ? url('back-office/roleplay/sessions') . '#regles' : '',
             'title' => 'Tableur des effectifs',
             'effectifsNav' => 'roster',
             'rosterRows' => $rows,
@@ -393,10 +402,12 @@ class EffectifsWorkspaceController
                 'sans_role' => $onlyNoRole,
                 'tri' => $sort,
                 'langue' => $languageFilter,
+                'sessions' => $sessionsFilter,
                 'vue' => $rosterView,
                 'fonction' => $jobFilter,
                 'etiquette_fonction' => $jobTagFilter,
             ],
+            'rosterSessionRules' => \App\Services\Personnel\RoleplayGameSessionSettings::playerSessionRules($tenantId),
             'rosterJobTags' => (new JobRoleEnrichmentService())->tags($tenantId),
             'rosterView' => $rosterView,
             'canExportPdf' => self::pdfExportsAllowed($tenantId),
@@ -653,6 +664,49 @@ class EffectifsWorkspaceController
         return Response::redirect(url('back-office/ressources/effectifs/doublons'));
     }
 
+    /**
+     * Filtres du tableur calculés après chargement (pas de colonne SQL dédiée) : langue, fonction, étiquette de fonction,
+     * unité (et sous-unités), catégorie de grade. Partagés par roster() et exportCsv() pour qu'ils restent identiques.
+     *
+     * @param list<array<string,mixed>> $rows
+     * @return list<array<string,mixed>>
+     */
+    private function applyRosterExtraFilters(int $tenantId, array $rows, string $languageFilter, string $jobFilter, int $jobTagFilter, int $unitFilter, string $gradeCategoryFilter): array
+    {
+        if ($languageFilter !== '') {
+            // Filtre « langue » : principale ou comprise.
+            $resolvedAll = $this->memberLanguages()->resolvedForUsers(
+                $tenantId,
+                array_map(static fn (array $r): int => (int) ($r['id'] ?? 0), $rows),
+                $this->communitySettingsFor($tenantId)
+            );
+            $rows = array_values(array_filter($rows, static function (array $r) use ($resolvedAll, $languageFilter): bool {
+                $lang = $resolvedAll[(int) ($r['id'] ?? 0)] ?? null;
+
+                return is_array($lang) && ($lang['primary'] === $languageFilter || in_array($languageFilter, $lang['others'], true));
+            }));
+        }
+        if ($jobFilter !== '') {
+            // Filtre « fonction » : la fonction principale commence par l'emploi choisi (ex. « Medic — CLS »).
+            $rows = array_values(array_filter($rows, static fn (array $r): bool => mb_stripos(trim((string) ($r['job_role_display'] ?? '')), $jobFilter, 0, 'UTF-8') === 0));
+        }
+        if ($jobTagFilter > 0) {
+            $taggedUsers = (new JobRoleEnrichmentService())->userIdsWithTag($tenantId, $jobTagFilter);
+            $rows = array_values(array_filter($rows, static fn (array $r): bool => isset($taggedUsers[(int) ($r['id'] ?? 0)])));
+        }
+        if ($unitFilter > 0) {
+            // Filtre « unité » : l'unité choisie et toutes ses sous-unités.
+            $unitScope = array_flip($this->unitRepository->expandUnitIdsWithDescendants($tenantId, [$unitFilter]));
+            $rows = array_values(array_filter($rows, static fn (array $r): bool => isset($unitScope[(int) ($r['unit_id'] ?? 0)])));
+        }
+        if ($gradeCategoryFilter !== '') {
+            $gradeCategories = $this->gradeCategoriesById($tenantId);
+            $rows = array_values(array_filter($rows, static fn (array $r): bool => ($gradeCategories[(int) ($r['grade_id'] ?? 0)] ?? '') === $gradeCategoryFilter));
+        }
+
+        return $rows;
+    }
+
     /** Export CSV du tableur, avec les mêmes filtres que roster() mais sans pagination (borné à 5000 lignes). */
     public function exportCsv(Request $request, array $params = []): Response
     {
@@ -670,6 +724,15 @@ class EffectifsWorkspaceController
         $roleId = max(0, (int) $request->query('role_id', 0));
         $onlyNoUnit = $request->query('sans_affectation') === '1';
         $onlyNoRole = $request->query('sans_role') === '1';
+        // Mêmes filtres calculés après chargement que le tableur (langue, fonction, étiquette, unité, catégorie de grade).
+        $jobFilter = mb_substr(trim((string) $request->query('fonction', '')), 0, 120, 'UTF-8');
+        $jobTagFilter = max(0, (int) $request->query('etiquette_fonction', 0));
+        $unitFilter = max(0, (int) $request->query('unite', 0));
+        $gradeCategoryFilter = (string) $request->query('categorie', '');
+        if (!in_array($gradeCategoryFilter, ['off', 'nco', 'enl'], true)) {
+            $gradeCategoryFilter = '';
+        }
+        $languageFilter = CommunityLanguages::normalize($request->query('langue', '')) ?? '';
 
         $statusFilter = $status !== '' ? $status : null;
         $roleFilter = $roleId > 0 ? $roleId : null;
@@ -699,6 +762,7 @@ class EffectifsWorkspaceController
             $onlyWithoutRole
         );
         $rows = $this->enrichRosterRows($tenantId, $baseUsers);
+        $rows = $this->applyRosterExtraFilters($tenantId, $rows, $languageFilter, $jobFilter, $jobTagFilter, $unitFilter, $gradeCategoryFilter);
         $rows = $this->sortRosterRows($rows, 'nom');
         $csvLanguages = $this->memberLanguages()->resolvedForUsers(
             $tenantId,
@@ -1041,48 +1105,50 @@ class EffectifsWorkspaceController
         if ($denied !== null) {
             return $denied;
         }
+        // Depuis le Bureau des effectifs plein écran, on y revient (le rapport d'import s'y affiche).
+        $back = (string) $request->input('return_to', '') === 'bureau-effectifs' ? effectifs_desk_url() : effectifs_workspace_url();
         $tenantId = (int) Session::get('tenant_id');
         $actorId = (int) Session::get('user_id');
         if (!Csrf::validate((string) $request->input('_csrf_token', ''))) {
             Session::flash('error', 'Session expirée. Réessayez.');
 
-            return Response::redirect(effectifs_workspace_url());
+            return Response::redirect($back);
         }
         $tenant = $this->tenantRepository->findById($tenantId);
-        if (!\App\Services\Community\TenantTypeConfig::rosterWithoutAccounts((string) ($tenant['tenant_type'] ?? 'full'))) {
-            Session::flash('error', 'L’import de tableur est réservé au profil « Bureau des effectifs ».');
+        if (!\App\Services\Community\TenantTypeConfig::rosterBureauMode((string) ($tenant['tenant_type'] ?? 'full'))) {
+            Session::flash('error', 'L’import de tableur est réservé aux profils « Bureau des effectifs » et « Complet ».');
 
-            return Response::redirect(effectifs_workspace_url());
+            return Response::redirect($back);
         }
         if (!EffectifsLmsAccess::canEditProfiles(Gate::getInstance())) {
             Session::flash('error', 'Il faut le droit de modifier les fiches pour importer un tableur.');
 
-            return Response::redirect(effectifs_workspace_url());
+            return Response::redirect($back);
         }
         $file = $_FILES['roster_file'] ?? null;
         if (!is_array($file) || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
             Session::flash('error', 'Choisissez un fichier CSV (dans Excel : Fichier → Enregistrer sous → CSV).');
 
-            return Response::redirect(effectifs_workspace_url());
+            return Response::redirect($back);
         }
         $tmp = (string) ($file['tmp_name'] ?? '');
         $content = $tmp !== '' && is_readable($tmp) && (int) ($file['size'] ?? 0) <= 2 * 1024 * 1024 ? (string) file_get_contents($tmp) : '';
         if ($content === '') {
             Session::flash('error', 'Fichier illisible ou trop lourd (2 Mo au plus).');
 
-            return Response::redirect(effectifs_workspace_url());
+            return Response::redirect($back);
         }
         $parsed = \App\Services\Effectifs\RosterOnlyMemberService::parseCsv($content);
         if ($parsed['error'] !== null) {
             Session::flash('error', $parsed['error']);
 
-            return Response::redirect(effectifs_workspace_url());
+            return Response::redirect($back);
         }
         $gate = \App\Core\Container::get(\App\Services\Platform\FeatureGateService::class);
         if (!$gate->canAddMember($tenantId)) {
             Session::flash('error', 'Limite de membres du plan atteinte.');
 
-            return Response::redirect(effectifs_workspace_url());
+            return Response::redirect($back);
         }
         $service = new \App\Services\Effectifs\RosterOnlyMemberService(
             $this->userRepository,
@@ -1091,10 +1157,11 @@ class EffectifsWorkspaceController
             $this->personnelAssignmentRepository,
             $this->gradeRepository,
             $this->unitRepository,
+            \App\Services\Effectifs\RosterFicheEmailService::forUsers($this->userRepository),
         );
         $result = $service->import($tenantId, $actorId, $parsed['rows']);
 
-        $msg = $result['created'] . ' fiche(s) créée(s).';
+        $msg = $result['created'] . ' fiche(s) créée(s)' . ($result['updated'] > 0 ? ', ' . $result['updated'] . ' mise(s) à jour' : '') . '.';
         if ($result['skipped'] !== []) {
             $msg .= ' ' . count($result['skipped']) . ' ligne(s) ignorée(s) : ' . implode(' ', array_slice($result['skipped'], 0, 5));
             if (count($result['skipped']) > 5) {
@@ -1107,13 +1174,13 @@ class EffectifsWorkspaceController
         if ($result['unknown_units'] !== []) {
             $msg .= ' Unités inconnues (créez-les dans l’organigramme, puis réimportez ou affectez à la main) : ' . implode(', ', array_slice($result['unknown_units'], 0, 8)) . '.';
         }
-        Session::flash($result['created'] > 0 ? 'success' : 'error', $msg);
+        Session::flash($result['created'] + $result['updated'] > 0 ? 'success' : 'error', $msg);
         try {
             $this->adminAuditService->logUserUpdated($tenantId, $actorId, $actorId, 'import_tableur', (string) $result['created']);
         } catch (\Throwable) {
         }
 
-        return Response::redirect(effectifs_workspace_url());
+        return Response::redirect($back);
     }
 
     /** Modèle CSV vierge pour l’import du Bureau des effectifs (s’ouvre dans Excel). */
@@ -1123,12 +1190,7 @@ class EffectifsWorkspaceController
         if ($denied !== null) {
             return $denied;
         }
-        $fh = fopen('php://temp', 'r+');
-        fputcsv($fh, ['Prénom', 'Nom', 'Indicatif', 'Grade', 'Affectation', 'Steam ID'], ';', '"', '\\');
-        fputcsv($fh, ['Jean', 'Martin', 'Alpha 1-1', 'SGT', '1re Section', ''], ';', '"', '\\');
-        rewind($fh);
-        $csv = "\xEF\xBB\xBF" . (stream_get_contents($fh) ?: '');
-        fclose($fh);
+        $csv = \App\Services\Effectifs\RosterOnlyMemberService::templateCsv();
 
         return (new Response())
             ->setStatusCode(200)
@@ -1193,7 +1255,8 @@ class EffectifsWorkspaceController
         return $this->shell('admin.effectifs_workspace.new_member', [
             'title' => 'Ajouter un membre',
             'effectifsNav' => 'nouveau',
-            'nmRosterOnly' => \App\Services\Community\TenantTypeConfig::rosterWithoutAccounts((string) ($tenant['tenant_type'] ?? 'full')),
+            'nmRosterDefault' => \App\Services\Community\TenantTypeConfig::recruitsOnDiscordOnly((string) ($tenant['tenant_type'] ?? 'full')),
+            'nmRosterOnly' => \App\Services\Community\TenantTypeConfig::rosterBureauMode((string) ($tenant['tenant_type'] ?? 'full')),
             'nmGradeGroups' => GradeSelectOptions::groups($grades, CommunityLanguages::preferredGradeCountry($this->tenantRepository->getSettings($tenantId))),
             'nmUnits' => $units,
             'nmAccessRoles' => $this->roleRepository->forTenantAccessProfiles($tenantId),
@@ -1205,6 +1268,7 @@ class EffectifsWorkspaceController
             'nmCanAssign' => EffectifsLmsAccess::canManageAssignments($gate),
             'nmCanRoles' => EffectifsLmsAccess::canManageRoles($gate),
             'nmCanProfiles' => EffectifsLmsAccess::canEditProfiles($gate),
+            'nmAccessStatus' => (new \App\Services\Effectifs\NewMemberAccessStatus())->form($tenantId, (int) Session::get('user_id'), EffectifsLmsAccess::canManageStatus($gate)),
             'nmInvitesReady' => $invites->available(),
             'nmDestinations' => $destinations,
             'nmOld' => is_array($old) ? $old : [],
@@ -1250,22 +1314,12 @@ class EffectifsWorkspaceController
         $tenantId = (int) Session::get('tenant_id');
         $gate = Gate::getInstance();
         $directory = new \App\Services\Effectifs\NoAccountDirectory($this->userRepository);
-        $all = $directory->list($tenantId);
-        $filters = [
-            'q' => mb_substr(trim((string) $request->query('q', '')), 0, 80, 'UTF-8'),
-            'status' => (string) $request->query('statut', ''),
-            'source' => (string) $request->query('origine', ''),
-            'sort' => (string) $request->query('tri', 'activite'),
-        ];
-        if (!isset(\App\Services\Effectifs\NoAccountDirectory::STATUSES[$filters['status']])) {
-            $filters['status'] = '';
-        }
-        if (!isset(\App\Services\Effectifs\NoAccountDirectory::SOURCES[$filters['source']])) {
-            $filters['source'] = '';
-        }
+        $everyone = $directory->list($tenantId, true);
+        $all = array_values(array_filter($everyone, static fn (array $r): bool => $r['status'] !== \App\Services\Effectifs\NoAccountDirectory::STATUS_ACCOUNT));
+        $filters = $this->sansComptesFilters($request);
         $ficheId = (int) $request->query('fiche', 0);
         $selected = null;
-        foreach ($all as $r) {
+        foreach ($everyone as $r) {
             if ($r['id'] === $ficheId) {
                 $selected = $r;
                 break;
@@ -1275,9 +1329,11 @@ class EffectifsWorkspaceController
         $accounts = [];
         if ($selected !== null) {
             $history = (new \App\Repositories\RosterFicheEventRepository())->listForUser($tenantId, $ficheId, 60);
-            foreach ($this->userRepository->allForTenant($tenantId) as $u) {
+            $allUsers = $this->userRepository->allForTenant($tenantId);
+            \App\Support\MemberIdentity::preload($tenantId, array_map(static fn (array $u): int => (int) ($u['id'] ?? 0), $allUsers));
+            foreach ($allUsers as $u) {
                 if (\App\Services\Effectifs\NoAccountDirectory::classify($u) === null && !\App\Support\RosterOnlyMember::isRosterEmail((string) ($u['email'] ?? '')) && (int) ($u['tenant_id'] ?? 0) === $tenantId) {
-                    $label = trim((string) ($u['display_name'] ?? '')) ?: trim((string) ($u['callsign'] ?? ''));
+                    $label = member_label(['id' => (int) $u['id'], 'display_name' => (string) ($u['display_name'] ?? ''), 'callsign' => (string) ($u['callsign'] ?? '')], 'list', $tenantId);
                     if ($label !== '') {
                         $accounts[] = ['id' => (int) $u['id'], 'label' => $label . ' #' . (int) $u['id']];
                     }
@@ -1288,14 +1344,17 @@ class EffectifsWorkspaceController
             }
         }
         $counts = [];
-        foreach ($all as $r) {
+        foreach ($everyone as $r) {
             $counts[$r['status']] = ($counts[$r['status']] ?? 0) + 1;
         }
 
         return $this->shell('admin.effectifs_workspace.sans_comptes', [
             'title' => 'Sans compte',
             'effectifsNav' => 'sans_comptes',
-            'ncRows' => \App\Services\Effectifs\NoAccountDirectory::filter($all, $filters),
+            'ncRows' => \App\Services\Effectifs\NoAccountDirectory::filter($everyone, $filters),
+            'ncImportReport' => Session::getFlash('nc_import_report'),
+            'ncEmailReady' => (new \App\Repositories\RosterFicheEmailRepository())->available(),
+            'ncExpiredCount' => count(array_filter($all, static fn (array $r): bool => !empty($r['invite_expired']) && $r['email'] !== '')),
             'ncTotal' => count($all),
             'ncCounts' => $counts,
             'ncFilters' => $filters,
@@ -1309,6 +1368,55 @@ class EffectifsWorkspaceController
         ]);
     }
 
+    /** @return array{q: string, status: string, source: string, sort: string} */
+    private function sansComptesFilters(Request $request): array
+    {
+        $filters = [
+            'q' => mb_substr(trim((string) $request->query('q', '')), 0, 80, 'UTF-8'),
+            'status' => (string) $request->query('statut', ''),
+            'source' => (string) $request->query('origine', ''),
+            'sort' => (string) $request->query('tri', 'activite'),
+        ];
+        if (!isset(\App\Services\Effectifs\NoAccountDirectory::STATUSES[$filters['status']])) {
+            $filters['status'] = '';
+        }
+        if (!isset(\App\Services\Effectifs\NoAccountDirectory::SOURCES[$filters['source']])) {
+            $filters['source'] = '';
+        }
+
+        return $filters;
+    }
+
+    /** Effectifs › Sans compte › Exporter : le tableau filtré en CSV (mêmes colonnes que l'import, Excel). */
+    public function sansComptesExport(Request $request, array $params = []): Response
+    {
+        $denied = $this->denyUnlessAccess();
+        if ($denied !== null) {
+            return $denied;
+        }
+        $tenantId = (int) Session::get('tenant_id');
+        $rows = \App\Services\Effectifs\NoAccountDirectory::filter(
+            (new \App\Services\Effectifs\NoAccountDirectory($this->userRepository))->list($tenantId, true),
+            $this->sansComptesFilters($request)
+        );
+        $service = new \App\Services\Effectifs\RosterOnlyMemberService(
+            $this->userRepository,
+            \App\Core\Container::get(\App\Repositories\UserProfileRepository::class),
+            $this->personnelProfileRepository,
+            $this->personnelAssignmentRepository,
+            $this->gradeRepository,
+            $this->unitRepository,
+        );
+        $csv = $service->exportCsv($tenantId, array_map(static fn (array $r): int => (int) $r['id'], $rows), (new \App\Repositories\RosterFicheEmailRepository())->mapForTenant($tenantId));
+
+        return (new Response())
+            ->setStatusCode(200)
+            ->header('Content-Type', 'text/csv; charset=UTF-8')
+            ->header('Content-Disposition', 'attachment; filename="sans-compte-' . date('Y-m-d') . '.csv"')
+            ->header('Cache-Control', 'no-store')
+            ->setBody($csv);
+    }
+
     /** Effectifs › Tableaux : constructeur de tableaux de données (source, colonnes, filtres, tri, regroupement). */
     public function tableaux(Request $request, array $params = []): Response
     {
@@ -1320,6 +1428,65 @@ class EffectifsWorkspaceController
         return $this->shell('admin.effectifs_workspace.tableaux', array_merge(
             ['title' => 'Tableaux de données', 'effectifsNav' => 'tableaux'],
             (new EffectifsTablesController())->pageData($request)
+        ));
+    }
+
+    /** Effectifs › Registre des droits : qui détient quel droit, depuis quand, jusqu'à quand (module de formule). */
+    public function registreDroits(Request $request, array $params = []): Response
+    {
+        $denied = $this->denyUnlessAccess();
+        if ($denied !== null) {
+            return $denied;
+        }
+        if (!AccessRegisterController::allowedByPlan((int) Session::get('tenant_id'))) {
+            return PlanFeatureDenial::upgradeView(AccessRegisterController::FEATURE, 'Standard');
+        }
+
+        return $this->shell('admin.effectifs_workspace.registre_droits', array_merge(
+            ['title' => 'Registre des droits', 'effectifsNav' => 'registre_droits'],
+            (new AccessRegisterController())->pageData($request)
+        ));
+    }
+
+    /** Effectifs › Positions administratives : celles du site et celles de la communauté. */
+    public function positions(Request $request, array $params = []): Response
+    {
+        $denied = $this->denyUnlessAccess();
+        if ($denied !== null) {
+            return $denied;
+        }
+        $tenantId = (int) Session::get('tenant_id');
+        $controller = new AdministrativePositionsController();
+        $data = $controller->pageData($tenantId);
+        $editId = (int) $request->queryString('modifier', '0');
+        foreach ($data['posCustom'] as $p) {
+            if ($p['id'] === $editId) {
+                $data['posEditing'] = $p;
+            }
+        }
+
+        return $this->shell('admin.effectifs_workspace.positions', array_merge(
+            ['title' => 'Positions administratives', 'effectifsNav' => 'positions'],
+            $data
+        ));
+    }
+
+    /** Effectifs › Circuits de validation (module de formule « workflow_circuits »). */
+    public function circuits(Request $request, array $params = []): Response
+    {
+        $denied = $this->denyUnlessAccess();
+        if ($denied !== null) {
+            return $denied;
+        }
+        $tenantId = (int) Session::get('tenant_id');
+        $controller = new WorkflowCircuitsController();
+        if (!\App\Core\Container::get(\App\Services\Workflow\WorkflowCircuits::class)->allowedByPlan($tenantId)) {
+            return PlanFeatureDenial::upgradeView(\App\Services\Workflow\WorkflowCircuits::FEATURE, 'Pro');
+        }
+
+        return $this->shell('admin.effectifs_workspace.circuits', array_merge(
+            ['title' => 'Circuits de validation', 'effectifsNav' => 'circuits'],
+            $controller->pageData($tenantId)
         ));
     }
 
@@ -1344,6 +1511,21 @@ class EffectifsWorkspaceController
         $out['needs_link'] = \App\Controllers\Web\ProfileInviteController::needsActivation($user);
 
         return $out;
+    }
+
+    /**
+     * Droits SSE effectifs du membre pour le bloc « Accès SSE » de la fiche, ou null : pas le droit de gestion SSE, membre
+     * protégé par l'annuaire ou service indisponible (la fiche ne dépend jamais de ce bloc).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function sseAccessOverview(int $tenantId, int $memberId): ?array
+    {
+        try {
+            return (new \App\Services\Sse\SseAccessMemberRights())->overview($tenantId, (int) Session::get('user_id'), $memberId);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     public function member(Request $request, array $params = []): Response
@@ -1447,13 +1629,24 @@ class EffectifsWorkspaceController
             $qualificationBadge = \App\Core\Container::get(\App\Services\Personnel\QualificationBadgeStorageService::class);
         } catch (\Throwable) {
             $qualifications = $this->personnelQualificationRepository
-                ? $this->personnelQualificationRepository->listForUser($id)
+                ? $this->personnelQualificationRepository->listForUser($id, (int) $tenantId)
                 : [];
+        }
+        // Interrupteurs « Visible sur Arma » / « Visible sur le profil » : le membre sur sa propre fiche, ou un responsable
+        // des fiches ou du référentiel. Les autres lecteurs voient l'état, sans pouvoir le changer.
+        $qualificationDisplay = null;
+        try {
+            $qualificationDisplay = (new \App\Services\Personnel\QualificationDisplayService())->panel(
+                $qualifications,
+                url('back-office/ressources/effectifs/membres/' . $id . '/qualifications/affichage'),
+                $viewerId === $id || MemberQualificationDisplayController::canManage($gate)
+            );
+        } catch (\Throwable) {
         }
         $absences = $this->personnelAbsenceRepository->tableExists()
             ? $this->personnelAbsenceRepository->listForUser($tenantId, $id, 40)
             : [];
-        $hrDocuments = $this->personnelHrDocumentRepository->tableExists()
+        $hrDocuments = $this->personnelHrDocumentRepository->tableExists() && \App\Support\EffectifsLmsAccess::canViewHrDocuments(Gate::getInstance())
             ? $this->personnelHrDocumentRepository->listForUser($tenantId, $id, true)
             : [];
         $mobilityRequests = $this->personnelMobilityRequestRepository->tableExists()
@@ -1462,7 +1655,7 @@ class EffectifsWorkspaceController
         $orgHistory = $this->personnelOrgHistoryRepository->schemaReady()
             ? $this->personnelOrgHistoryRepository->listForUser($tenantId, $id, 30)
             : [];
-        $serviceHistory = $this->personnelServiceHistoryRepository->listForUser($id, 40);
+        $serviceHistory = $this->personnelServiceHistoryRepository->listForUser($id, 40, (int) $tenantId);
         $individualBilansOn = \App\Services\Personnel\RoleplayFollowupSettings::individualBilansEnabled(
             \App\Services\Personnel\RoleplayFollowupSettings::forTenant($tenantId)
         );
@@ -1470,10 +1663,12 @@ class EffectifsWorkspaceController
             ? $this->personnelStageBilanRepository->listForUser($tenantId, $id, 40)
             : [];
         $dutyPosition = '';
+        $dutyPositionSlug = null;
         $remainingTrainingDays = 0;
         try {
             $duty = \App\Core\Container::get(\App\Services\Personnel\PersonnelDutyPositionService::class);
-            $dutyPosition = $duty->currentDutyLabel($tenantId, $id);
+            $dutyPositionSlug = $duty->currentDutySlug($tenantId, $id);
+            $dutyPosition = \App\Services\Personnel\PersonnelDutyPositionService::labelForSlug((string) $dutyPositionSlug);
             $remainingTrainingDays = $duty->remainingTrainingDays($tenantId, $id);
         } catch (\Throwable) {
         }
@@ -1531,8 +1726,149 @@ class EffectifsWorkspaceController
             error_log('Effectifs member: insights failed: ' . $e->getMessage());
         }
 
+        // Décorations : liste du membre (visible comme l'étagère de la fiche) ; le choix des décorations à décerner
+        // n'est chargé que pour qui peut en décerner.
+        $canAwardDecorations = EffectifsLmsAccess::canAwardDecorations($gate);
+        $memberAwards = [];
+        $awardDefinitions = [];
+        try {
+            $memberAwards = (new \App\Repositories\PersonnelAwardRepository())->listForPersonnel($tenantId, $id);
+            if ($canAwardDecorations) {
+                $awardDefinitions = (new \App\Repositories\AwardDefinitionRepository())->listForTenant($tenantId, false);
+            }
+        } catch (\Throwable $e) {
+            error_log('Effectifs member: decorations failed: ' . $e->getMessage());
+        }
+
+        // Chronologie : fusion en lecture de sources déjà chargées ci-dessus, restreintes à ce que le lecteur voit
+        // sur la fiche (sanctions, documents RH et départ suivent leur droit).
+        $canManageStatus = EffectifsLmsAccess::canManageStatus($gate);
+        $chronologyType = MemberChronology::sanitizeType((string) $request->queryString('type', ''));
+        // Fiabilisation des données : confirmations du membre (lecture seule) et mention « Fiabilisée le … » de la fiche.
+        $campaignHistory = [];
+        $dataReliability = null;
+        try {
+            $campaigns = \App\Core\Container::get(\App\Repositories\DataCampaignRepository::class);
+            if ($campaigns->schemaReady()) {
+                $campaignHistory = array_values(array_filter($campaigns->historyForUser($tenantId, $id), static fn (array $h): bool => trim((string) ($h['confirmed_at'] ?? '')) !== ''));
+                $dataReliability = \App\Core\Container::get(\App\Services\DataCampaign\DataCampaignService::class)->ficheStatus($tenantId, $id);
+            }
+        } catch (\Throwable $e) {
+            error_log('Effectifs member: fiabilisation failed: ' . $e->getMessage());
+        }
+        // Vérifications de disponibilité : lancer = gérer le suivi des dossiers ; lire l'historique = le consulter.
+        $canCheckAvailability = MemberAvailabilityCheckController::canCheck($gate);
+        $availabilityChecks = [];
+        $availabilityChecksReady = false;
+        if ($canCheckAvailability || MemberAvailabilityCheckController::canView($gate)) {
+            try {
+                $checkRepo = new \App\Repositories\MemberAvailabilityCheckRepository();
+                $availabilityChecksReady = $checkRepo->schemaReady();
+                $availabilityChecks = \App\Services\Effectifs\Availability\AvailabilityCheckHistory::present($tenantId, $checkRepo->listForUser($tenantId, $id, 5));
+            } catch (\Throwable $e) {
+                error_log('Effectifs member: vérifications de disponibilité : ' . $e->getMessage());
+            }
+        }
+        $chronology = MemberChronology::build([
+            'availability_checks' => $availabilityChecks,
+            'grades' => is_array($insights['grades']['entries'] ?? null) ? $insights['grades']['entries'] : [],
+            'org_history' => $orgHistory,
+            'service_history' => $serviceHistory,
+            'stage_bilans' => $stageBilans,
+            'qualifications' => $qualifications,
+            'awards' => $memberAwards,
+            'elevations' => $elevationHistory,
+            'sanctions' => $canViewSanctions && is_array($insights['sanctions']['items'] ?? null) ? $insights['sanctions']['items'] : [],
+            'absences' => $absences,
+            'mobility' => $mobilityRequests,
+            'hr_documents' => $hrDocuments,
+            'data_campaigns' => $campaignHistory,
+            'departure' => $canManageStatus ? $latestDeparture : null,
+            'absence_reasons' => PersonnelAbsenceRepository::REASON_LABELS,
+            'mobility_types' => PersonnelMobilityRequestRepository::TYPE_LABELS,
+            'document_types' => PersonnelHrDocumentRepository::DOC_TYPE_LABELS,
+            'departure_reasons' => ['end_of_engagement' => 'Fin d’engagement', 'exclusion' => 'Exclusion', 'pause' => 'Pause', 'other' => 'Autre'],
+        ]);
+
+        // Onglet Disponibilité : sessions de jeu qui comptent (seuil de la communauté), lues en une requête.
+        $memberAvailability = null;
+        try {
+            $sessionRepo = \App\Core\Container::get(\App\Repositories\PlayerSessionRepository::class);
+            $sessionRules = \App\Services\Personnel\RoleplayGameSessionSettings::playerSessionRules($tenantId);
+            $memberAvailability = $sessionRepo->panelForUser(
+                $tenantId,
+                $id,
+                $sessionRules['min_minutes'] * 60,
+                $sessionRules['gap_minutes'] * 60,
+                time(),
+                $sessionRepo->tenantTimezone($tenantId)
+            );
+        } catch (\Throwable $e) {
+            error_log('Effectifs member: disponibilité failed: ' . $e->getMessage());
+        }
+        // Heures de jeu remontées par le mod (cumul) : repli de l'onglet quand aucune session détaillée n'existe.
+        $memberPlaytime = null;
+        try {
+            $ptSummary = \App\Core\Container::get(\App\Repositories\ArmaPlaytimeRepository::class)->getSummaryForUser($tenantId, $id);
+            if (is_array($ptSummary) && $ptSummary['total_seconds'] > 0) {
+                $ptMin = (int) ($memberAvailability['min_minutes'] ?? 60) * 60;
+                $ptTz = (string) ($memberAvailability['tz'] ?? 'Europe/Paris');
+                $memberPlaytime = [
+                    'summary' => $ptSummary,
+                    'cell' => \App\Services\Effectifs\Availability\PlaytimeAvailability::cell($ptSummary, $ptMin, time(), $ptTz),
+                    'tz' => $ptTz,
+                ];
+            }
+        } catch (\Throwable $e) {
+            error_log('Effectifs member: heures remontées failed: ' . $e->getMessage());
+        }
+        $availabilitySettingsUrl = \App\Support\BackOfficeRightGuard::allows(\App\Support\BackOfficeRightGuard::MANAGERS)
+            ? url('back-office/roleplay/sessions') . '#regles'
+            : '';
+
+        $memberPapers = MemberIdentityPapersController::sectionFor($tenantId, $user);
+        // Onglet « Suivi du dossier » : null (onglet absent) sans le droit de consulter ; une erreur de lecture ne casse pas la fiche.
+        $memberSuivi = null;
+        try {
+            $suiviOwners = [];
+            if ((int) ($commandChain['reports_to_id'] ?? 0) > 0) {
+                $suiviOwners[] = ['id' => (int) $commandChain['reports_to_id'], 'label' => (string) ($commandChain['reports_to_label'] ?? '') . ' (supérieur direct)'];
+            }
+            $memberSuivi = MemberDossierSuiviController::tabData($tenantId, $id, $viewerId, (string) ($row['display_name'] ?? $row['callsign'] ?? 'membre'), $request, $suiviOwners);
+        } catch (\Throwable $e) {
+            error_log('Effectifs member: suivi du dossier failed: ' . $e->getMessage());
+        }
+        $ficheTabs = MemberFicheTabs::visible(['papers' => is_array($memberPapers), 'suivi' => is_array($memberSuivi)]);
+        // ?ouvrir=suivi (liens des tâches et de la vue équipe) ouvre l'onglet du suivi, sans JavaScript.
+        $requestedTab = (string) $request->queryString('onglet', '');
+        if ($requestedTab === '' && $request->queryString('ouvrir', '') === 'suivi') {
+            $requestedTab = 'suivi';
+        }
+        $ficheTab = MemberFicheTabs::resolve($requestedTab, $ficheTabs);
+
         return $this->shell('admin.effectifs_workspace.member', [
             'title' => 'Fiche membre',
+            'memberSpecialties' => (new MilitarySpecialtyController())->memberPanel($tenantId, $id),
+            // Prénom et nom du personnage (user_profiles), indicatif, trigramme : nom affiché par la règle unique.
+            'memberIdentity' => $this->rosterIdentities($tenantId, [$id])[$id] ?? [],
+            'memberSuivi' => $memberSuivi,
+            'ficheTabs' => $ficheTabs,
+            'ficheTab' => $ficheTab,
+            'memberAvailability' => $memberAvailability,
+            'memberPlaytime' => $memberPlaytime,
+            'availabilitySettingsUrl' => $availabilitySettingsUrl,
+            'canCheckAvailability' => $canCheckAvailability,
+            'availabilityChecks' => $availabilityChecks,
+            'availabilityChecksReady' => $availabilityChecksReady,
+            'memberChronology' => $chronology,
+            'dataReliability' => $dataReliability,
+            'chronologyType' => $chronologyType,
+            'canViewHrDocuments' => EffectifsLmsAccess::canViewHrDocuments($gate),
+            // Bloc « Accès SSE » : réservé aux gestionnaires SSE (null sinon : rien n'est affiché ni calculé).
+            'sseAccess' => $this->sseAccessOverview($tenantId, $id),
+            'canAwardDecorations' => $canAwardDecorations,
+            'memberAwards' => $memberAwards,
+            'awardDefinitions' => $awardDefinitions,
             'memberLanguage' => $memberLanguage,
             'communityLanguageCodes' => CommunityLanguages::communityLanguages($languageCommunity),
             'effectifsNav' => 'roster',
@@ -1559,11 +1895,13 @@ class EffectifsWorkspaceController
             'canEditProfiles' => $canEditProfiles,
             'jobRolePickerGroups' => $jobRolePickerGroups,
             'civilStatusOptions' => $this->civilStatusOptions(),
-            'canManageStatus' => EffectifsLmsAccess::canManageStatus($gate),
+            'canManageStatus' => $canManageStatus,
             'canManageAssignments' => EffectifsLmsAccess::canManageAssignments($gate),
             'assignmentNeedsRepair' => $assignmentNeedsRepair,
             'canManageRoles' => EffectifsLmsAccess::canManageRoles($gate),
             'canManageGrades' => EffectifsLmsAccess::canManageGrades($gate),
+            'gradeSchedules' => $this->gradeSchedulesForMember($tenantId, (int) $row['id']),
+            'gradeSchedulesReady' => \App\Core\Container::get(\App\Repositories\MemberGradeScheduleRepository::class)->tableExists(),
             'canRequestElevation' => EffectifsLmsAccess::canRequestElevation($gate) && $elevationRecipients !== [],
             'elevationNoRecipients' => EffectifsLmsAccess::canRequestElevation($gate) && $elevationRecipients === [],
             'elevationCatalog' => $this->elevationCatalogForTenant($tenantId),
@@ -1585,7 +1923,9 @@ class EffectifsWorkspaceController
             'memberServiceHistory' => $serviceHistory,
             'memberStageBilans' => $stageBilans,
             'memberIndividualBilansOn' => $individualBilansOn,
+            'qualificationDisplay' => $qualificationDisplay,
             'dutyPosition' => $dutyPosition,
+            'dutyPositionSlug' => $dutyPositionSlug,
             'remainingTrainingDays' => $remainingTrainingDays,
             'memberCommandChain' => $commandChain,
             'memberAdequacy' => $memberAdequacy,
@@ -1597,12 +1937,12 @@ class EffectifsWorkspaceController
             'hrDocumentTypeLabels' => PersonnelHrDocumentRepository::DOC_TYPE_LABELS,
             'mobilityTypeLabels' => PersonnelMobilityRequestRepository::TYPE_LABELS,
             'absenceReasonLabels' => PersonnelAbsenceRepository::REASON_LABELS,
-            'backOfficePageCss' => ['effectifs_lms.css', 'personnel-dossier.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'decorations-kit.css', 'effectifs-pages.css', 'back-office-effectifs-fiche.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-invitations.css', 'qualifications-matrix.css', 'effectifs-kit.css', 'sse-papers.css', 'back-office-member-papers.css'],
+            'backOfficePageCss' => ['effectifs_lms.css', 'personnel-dossier.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'decorations-kit.css', 'effectifs-pages.css', 'back-office-effectifs-fiche.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-bureau.css', 'back-office-effectifs-invitations.css', 'qualifications-matrix.css', 'effectifs-kit.css', 'sse-papers.css', 'back-office-member-papers.css', 'access-register.css', 'eff-member-sse-access.css', 'eff-suivi.css', 'qualification-display.css', 'eff-availability-check.css', 'back-office-bands.css', 'eff-civil-dialog.css'],
             'loadDecorationsKit' => true,
             'effMemberUnitCode' => (new UnitCodeService())->forUnit($tenantId, (int) ($row['unit_id'] ?? 0)),
             'memberInvitePanel' => $this->memberInvitePanel($tenantId, $user),
             // Onglet « Identité & papiers » (COMSPEC IDENTITY) : null si le responsable n'y a pas accès.
-            'memberPapers' => MemberIdentityPapersController::sectionFor($tenantId, $user),
+            'memberPapers' => $memberPapers,
         ]);
     }
 
@@ -1720,6 +2060,12 @@ class EffectifsWorkspaceController
             if (!$user) {
                 continue;
             }
+            // Même notification de changement de structure que l'affectation d'un seul membre.
+            $beforeSnap = null;
+            try {
+                $beforeSnap = $this->structureChangeNotification->snapshot($tenantId, $id);
+            } catch (\Throwable) {
+            }
             try {
                 // Affectation, effectif de l'unité et unité du dossier écrits ensemble (une transaction).
                 $this->personnelProfileRepository->ensureRecord($id);
@@ -1740,6 +2086,18 @@ class EffectifsWorkspaceController
                     $unitId > 0 ? ('unit:' . $unitId) : 'unit:none'
                 );
                 $updated++;
+                if ($beforeSnap !== null) {
+                    try {
+                        $this->structureChangeNotification->notifyFromSnapshots(
+                            $tenantId,
+                            $id,
+                            $actorId > 0 ? $actorId : null,
+                            $beforeSnap,
+                            $this->structureChangeNotification->snapshot($tenantId, $id)
+                        );
+                    } catch (\Throwable) {
+                    }
+                }
             } catch (\Throwable) {
                 continue;
             }
@@ -1855,6 +2213,46 @@ class EffectifsWorkspaceController
     }
 
     /** Vue « anciens membres » — historique des départs, filtrable par motif. */
+    /**
+     * Suivi des dossiers : tous les membres actifs avec leur progression et leur prochaine étape, filtrables et triables.
+     * Lecture : droit de consulter le suivi (effectifs.suivi.view ou gestion du dossier) ; la relance groupée demande le droit de modifier.
+     */
+    public function suivi(Request $request, array $params = []): Response
+    {
+        $denied = $this->denyUnlessAccess();
+        if ($denied !== null) {
+            return $denied;
+        }
+        $gate = Gate::getInstance();
+        if (!EffectifsLmsAccess::canViewSuivi($gate)) {
+            Session::flash('error', 'Vous n’êtes pas habilité à consulter le suivi des dossiers.');
+
+            return Response::redirect(effectifs_workspace_url());
+        }
+        $tenantId = (int) Session::get('tenant_id');
+        $board = (new MemberDossierSuiviController())->teamBoard($tenantId, $request);
+        $page = max(1, (int) $request->query('page', 1));
+        $perPage = \App\Services\Effectifs\Dossier\MemberDossierTeamBoard::PER_PAGE;
+        $total = count($board['rows']);
+
+        return $this->shell('admin.effectifs_workspace.suivi', [
+            'title' => 'Étapes des dossiers',
+            'effectifsNav' => 'suivi',
+            'suiviRows' => array_slice($board['rows'], ($page - 1) * $perPage, $perPage),
+            'suiviTotals' => $board['totals'],
+            'suiviUnits' => $board['units'],
+            'suiviFilters' => $board['filters'],
+            'suiviCount' => $total,
+            'suiviPage' => min($page, max(1, (int) ceil($total / $perPage))),
+            'suiviPages' => max(1, (int) ceil($total / $perPage)),
+            'suiviViewerId' => (int) Session::get('user_id'),
+            'canManageSuivi' => EffectifsLmsAccess::canManageSuivi($gate),
+            'bulkMax' => MemberDossierSuiviController::BULK_MAX,
+            'csrfToken' => Csrf::token(),
+            'backOfficePageCss' => ['effectifs_lms.css', 'personnel-dossier.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-bureau.css', 'eff-suivi.css'],
+        ]);
+    }
+
     public function departures(Request $request, array $params = []): Response
     {
         $denied = $this->denyUnlessAccess();
@@ -2192,6 +2590,13 @@ class EffectifsWorkspaceController
             return Response::redirect(effectifs_workspace_url('membres/' . $id));
         }
         $duty = \App\Core\Container::get(\App\Services\Personnel\PersonnelDutyPositionService::class);
+        $wanted = trim((string) $request->input('position', ''));
+        if ($wanted !== '') {
+            [$level, $message] = self::positionChangeFlash($duty, $duty->applyPosition($tenantId, $id, $wanted, (int) Session::get('user_id')), $wanted, $tenantId, $id);
+            Session::flash($level, $message);
+
+            return Response::redirect(effectifs_workspace_url('membres/' . $id) . '#statut');
+        }
         $changed = $duty->applyActiveDuty($tenantId, $id, (int) Session::get('user_id'));
         $remaining = $duty->remainingTrainingDays($tenantId, $id);
         Session::flash(
@@ -2202,6 +2607,23 @@ class EffectifsWorkspaceController
         );
 
         return Response::redirect(effectifs_workspace_url('membres/' . $id));
+    }
+
+    /**
+     * Message après un changement de position choisi par un responsable (fiche effectifs ou fiche membre).
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function positionChangeFlash(\App\Services\Personnel\PersonnelDutyPositionService $duty, string $result, string $slug, int $tenantId, int $userId): array
+    {
+        $label = \App\Support\AdministrativePositionCatalog::label($slug);
+
+        return match ($result) {
+            \App\Services\Personnel\PersonnelDutyPositionService::RESULT_CHANGED => ['success', 'Position administrative mise à jour : ' . $label . '. Le grade, les fonctions et les niveaux d’accès sont inchangés.'],
+            \App\Services\Personnel\PersonnelDutyPositionService::RESULT_UNCHANGED => ['warning', 'Le membre a déjà cette position.'],
+            \App\Services\Personnel\PersonnelDutyPositionService::RESULT_TRAINING_MINIMUM => ['warning', 'Formation obligatoire : encore ' . $duty->remainingTrainingDays($tenantId, $userId) . ' jour(s) avant le passage en service actif.'],
+            default => ['error', 'Position inconnue ou membre introuvable.'],
+        };
     }
 
     public function updateOrgFounding(Request $request, array $params = []): Response
@@ -2488,6 +2910,86 @@ class EffectifsWorkspaceController
         return $out;
     }
 
+    /** Planifie, modifie (schedule_id fourni) ou annule (action=cancel) un changement de grade à une date. Mêmes droits que « Changer le grade ». */
+    public function scheduleMemberGrade(Request $request, array $params = []): Response
+    {
+        $denied = $this->denyUnlessAccess();
+        if ($denied !== null) {
+            return $denied;
+        }
+        if (!EffectifsLmsAccess::canManageGrades(Gate::getInstance())) {
+            Session::flash('error', 'Vous n’êtes pas habilité à modifier le grade.');
+
+            return Response::redirect(effectifs_workspace_url());
+        }
+        $id = (int) ($params['id'] ?? 0);
+        if (!Csrf::validate((string) $request->input('_csrf_token'))) {
+            Session::flash('error', 'Session expirée. Réessayez.');
+
+            return Response::redirect($this->redirectAfterMemberAction($request, $id));
+        }
+        $tenantId = (int) Session::get('tenant_id');
+        $actorId = (int) Session::get('user_id');
+        if ($id < 1 || $this->userRepository->findById($id, $tenantId) === null) {
+            Session::flash('error', 'Membre introuvable.');
+
+            return Response::redirect(effectifs_workspace_url());
+        }
+        $service = \App\Core\Container::get(\App\Services\Personnel\MemberGradeScheduleService::class);
+        $scheduleId = (int) $request->input('schedule_id', 0);
+        $action = (string) $request->input('schedule_action', 'save');
+        try {
+            if ($scheduleId > 0 && !$this->scheduleBelongsToMember($tenantId, $scheduleId, $id)) {
+                throw new \RuntimeException('Ce changement de grade n’est plus à venir.');
+            }
+            if ($action === 'cancel') {
+                $service->cancel($tenantId, $scheduleId, $actorId);
+                $this->adminAuditService->logUserUpdated($tenantId, $actorId, $id, 'grade_planifie_annule', (string) $scheduleId);
+                Session::flash('success', 'Changement de grade planifié annulé.');
+            } else {
+                $args = [
+                    $tenantId,
+                    $scheduleId > 0 ? $scheduleId : $id,
+                    (int) $request->input('grade_id', 0),
+                    (string) $request->input('scheduled_date', ''),
+                    (string) $request->input('scheduled_time', ''),
+                    (string) $request->input('reason', ''),
+                    $actorId,
+                ];
+                if ($scheduleId > 0) {
+                    $service->update(...$args);
+                    $this->adminAuditService->logUserUpdated($tenantId, $actorId, $id, 'grade_planifie_modifie', (string) $scheduleId);
+                    Session::flash('success', 'Changement de grade planifié modifié.');
+                } else {
+                    $newId = $service->schedule($tenantId, $id, $args[2], $args[3], $args[4], $args[5], $actorId);
+                    $this->adminAuditService->logUserUpdated($tenantId, $actorId, $id, 'grade_planifie', (string) $newId);
+                    Session::flash('success', 'Changement de grade planifié.');
+                }
+            }
+        } catch (\RuntimeException $e) {
+            Session::flash('error', $e->getMessage());
+        }
+
+        return Response::redirect($this->redirectAfterMemberAction($request, $id));
+    }
+
+    private function scheduleBelongsToMember(int $tenantId, int $scheduleId, int $userId): bool
+    {
+        $row = \App\Core\Container::get(\App\Repositories\MemberGradeScheduleRepository::class)->find($scheduleId, $tenantId);
+
+        return $row !== null && (int) $row['user_id'] === $userId;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function gradeSchedulesForMember(int $tenantId, int $userId): array
+    {
+        try {
+            return \App\Core\Container::get(\App\Services\Personnel\MemberGradeScheduleService::class)->forMember($tenantId, $userId);
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
     /** Langue de jeu du joueur (langue principale + autres langues comprises) dans la communauté. */
     public function updateMemberLanguages(Request $request, array $params = []): Response
     {
@@ -2739,10 +3241,12 @@ class EffectifsWorkspaceController
 
             return Response::redirect($redirect);
         }
+        // Erreur de saisie : affichée dans la fenêtre « État civil du personnage », rouverte au retour sur la fiche.
+        $dialogUrl = effectifs_member_url($id, 'etat-civil');
         if (!Csrf::validate((string) $request->input('_csrf_token'))) {
-            Session::flash('error', 'Session expirée. Réessayez.');
+            Session::flash('eff_civil_error', ['message' => 'Session expirée : rien n’a été enregistré. Saisissez de nouveau puis enregistrez.', 'fields' => []]);
 
-            return Response::redirect($redirect);
+            return Response::redirect($dialogUrl);
         }
         $tenantId = (int) Session::get('tenant_id');
         $user = $id > 0 ? $this->userRepository->findById($id, $tenantId) : null;
@@ -2795,6 +3299,32 @@ class EffectifsWorkspaceController
             'nickname_primary' => $text($request->input('nickname_primary'), 100),
             'motto' => $text($request->input('motto'), 255),
         ];
+        // Prénom et nom du personnage (le nom que tout le monde voit) : user_profiles, comme la fiche du membre.
+        // Une saisie vide laisse la valeur actuelle (jamais d'effacement par ce formulaire) ; du HTML est refusé.
+        $profiles = \App\Core\Container::get(\App\Repositories\UserProfileRepository::class);
+        $currentIdentity = $profiles->getByUserId($id) ?? [];
+        $nameUpsert = [];
+        $nameRejected = [];
+        foreach (['first_name', 'last_name'] as $nameKey) {
+            $clean = \App\Support\MemberIdentity::cleanNamePart($request->input($nameKey, ''));
+            if ($clean === null) {
+                $nameRejected[] = $nameKey;
+            } elseif ($clean !== '' && $clean !== trim((string) ($currentIdentity[$nameKey] ?? ''))) {
+                $nameUpsert[$nameKey] = $clean;
+            }
+        }
+        $nameBefore = trim(trim((string) ($currentIdentity['first_name'] ?? '')) . ' ' . trim((string) ($currentIdentity['last_name'] ?? '')));
+        $nameAfter = $nameBefore;
+        if ($nameUpsert !== []) {
+            $profiles->ensureRow($id);
+            $profiles->upsert($id, $nameUpsert);
+            $nameAfter = trim(
+                (string) ($nameUpsert['first_name'] ?? trim((string) ($currentIdentity['first_name'] ?? '')))
+                . ' ' . (string) ($nameUpsert['last_name'] ?? trim((string) ($currentIdentity['last_name'] ?? '')))
+            );
+            // Ancien champ « nom du personnage » : tenu égal à « Prénom Nom » comme à l'enregistrement du dossier.
+            $data['character_name'] = $nameAfter;
+        }
         $this->personnelProfileRepository->ensureRecord($id, $tenantId);
         $this->personnelProfileRepository->update($id, $data);
         $this->adminAuditService->logUserUpdated(
@@ -2802,8 +3332,25 @@ class EffectifsWorkspaceController
             (int) Session::get('user_id'),
             $id,
             'etat_civil',
-            implode(', ', array_keys(array_filter($data, static fn ($v): bool => $v !== null)))
+            implode(', ', array_keys(array_filter($data, static fn ($v): bool => $v !== null))) . ($nameUpsert !== [] ? ', ' . implode(', ', array_keys($nameUpsert)) : '')
         );
+        if ($nameUpsert !== []) {
+            $this->adminAuditService->logUserUpdated(
+                $tenantId,
+                (int) Session::get('user_id'),
+                $id,
+                'nom_affiche:' . $nameBefore,
+                $nameAfter
+            );
+        }
+        if ($nameRejected !== []) {
+            Session::flash('eff_civil_error', [
+                'message' => 'Le prénom et le nom ne peuvent pas contenir de HTML ni de caractères spéciaux de contrôle ; ils n’ont pas été modifiés. Le reste de l’état civil est enregistré.',
+                'fields' => $nameRejected,
+            ]);
+
+            return Response::redirect($dialogUrl);
+        }
         Session::flash('success', 'État civil mis à jour.');
 
         return Response::redirect($redirect);
@@ -3059,19 +3606,82 @@ class EffectifsWorkspaceController
             $selectedId = (int) ($selected['id'] ?? 0);
         }
         $permSvc = new RolePermissionService($this->roleRepository, $this->permissionRepository);
+        $index = $this->accessPermissionIndex($tenantId);
+        $snapshot = $this->accessSnapshot($tenantId, $roles, $index['slugById']);
         $checkedIds = $selectedId > 0 ? $permSvc->getPermissionIdsForRole($selectedId) : [];
-        $groups = $this->accessPermissionGroups($tenantId);
-        $counts = $this->roleRepository->countPermissionsByRoleIds(array_map(
-            static fn (array $r): int => (int) ($r['id'] ?? 0),
-            $roles
-        ));
-        $memberCounts = $this->roleRepository->countMembersByRoleIds($tenantId, array_keys($counts));
+        $groups = AccessRightsCatalog::group($index['rows']);
         $selectedKind = $this->accessRoleKind($selected);
         $lockedPermissionIds = $selectedKind === 'manager'
             ? $permSvc->managerProtectedPermissionIdsForTenant($tenantId)
             : [];
+        $selectedSlugs = $snapshot['perms'][$selectedId] ?? [];
 
-        return $this->shell('admin.effectifs_workspace.roles', [
+        $cards = [];
+        foreach ($roles as $row) {
+            $rid = (int) ($row['id'] ?? 0);
+            $slugs = $snapshot['perms'][$rid] ?? [];
+            $cards[$rid] = [
+                'kind' => $this->accessRoleKind($row),
+                'color' => AccessRoleColor::hexFor($row['badge_style'] ?? null),
+                'hidden' => RoleRepository::isHiddenAccessRow($row),
+                'members' => count($snapshot['members'][$rid] ?? []),
+                'rights' => count($slugs),
+                'scope' => AccessRightsCatalog::scopeOf($slugs),
+                'critical' => count(array_filter($slugs, static fn (string $s): bool => AccessRightsCatalog::sensitivityFor($s) === AccessRightsCatalog::SENSITIVITY_CRITICAL)),
+            ];
+        }
+
+        $holders = [];
+        $holdersTotal = 0;
+        if ($selectedId > 0) {
+            $holderIds = $snapshot['members'][$selectedId] ?? [];
+            $holdersTotal = count($holderIds);
+            $holders = $this->roleRepository->memberIdentities($tenantId, $holderIds, 300);
+        }
+
+        $compareId = (int) $request->query('compare', 0);
+        $compare = null;
+        if ($compareId > 0 && $compareId !== $selectedId && isset($snapshot['perms'][$compareId])) {
+            $compareName = '';
+            foreach ($roles as $row) {
+                if ((int) ($row['id'] ?? 0) === $compareId) {
+                    $compareName = (string) ($row['name'] ?? '');
+                }
+            }
+            $compare = ['id' => $compareId, 'name' => $compareName, 'diff' => AccessRoleRules::compare($selectedSlugs, $snapshot['perms'][$compareId])];
+        }
+
+        $spaces = [];
+        try {
+            $nav = require base_path('config/navigation.php');
+            $spaces = AccessRightsCatalog::spacesOpenedBy(AccessRightsCatalog::spacesFromNavigation(is_array($nav) ? $nav : []), $selectedSlugs);
+        } catch (\Throwable) {
+            $spaces = [];
+        }
+
+        // Fiches des niveaux (abrégé, icône ou logo, étiquettes, qualifications…) : vide sans l'étape 4870, la page reste utilisable.
+        $profileSvc = new AccessRoleProfileService();
+        $profilesReady = $profileSvc->ready();
+        $gradeLabels = [];
+        try {
+            [, $gradeLabels] = (new \App\Services\Organization\OrgAdequacyService())->gradeCatalog($tenantId);
+        } catch (\Throwable) {
+            $gradeLabels = [];
+        }
+        $membersByRole = [];
+        foreach ($roles as $row) {
+            $membersByRole[(int) ($row['id'] ?? 0)] = $snapshot['members'][(int) ($row['id'] ?? 0)] ?? [];
+        }
+
+        return $this->shell('admin.effectifs_workspace.roles', AccessRoleProfileView::data($request, $roles, $profilesReady ? $profileSvc->profiles($tenantId) : [], $membersByRole, [
+            'ready' => $profilesReady,
+            'tags_ready' => $profileSvc->tagsReady(),
+            'qualifications' => $profilesReady ? $profileSvc->qualificationCatalog($tenantId) : [],
+            'jobs' => $profilesReady ? $profileSvc->jobCatalog($tenantId) : [],
+            'tags' => $profileSvc->tagCatalog($tenantId),
+            'grade_labels' => $gradeLabels,
+            'old' => Session::getFlash('rol_old'),
+        ]) + [
             'title' => 'Accès',
             'effectifsNav' => 'roles',
             'orgRoles' => $roles,
@@ -3080,12 +3690,162 @@ class EffectifsWorkspaceController
             'accessPermissionGroups' => $groups,
             'checkedPermissionIds' => $checkedIds,
             'lockedPermissionIds' => $lockedPermissionIds,
-            'accessPermissionCounts' => $counts,
-            'accessMemberCounts' => $memberCounts,
+            'accessRoleCards' => $cards,
+            'accessHolders' => $holders,
+            'accessHoldersTotal' => $holdersTotal,
+            'accessSelectedColor' => AccessRoleColor::inputFor($selected['badge_style'] ?? null),
+            'accessColorPresets' => AccessRoleColor::presets(),
+            'accessCompare' => $compare,
+            'accessSpaces' => $spaces,
+            'accessTemplates' => AccessRoleRules::templates(),
+            'accessMissingRights' => AccessRightsCatalog::missingFromTenant($index['rows']),
+            'accessRequirementGaps' => AccessRoleRules::missingRequirements($selectedSlugs),
+            'accessHistory' => $this->accessRoleHistory($tenantId, $selectedId),
+            'accessRightNames' => $index['nameBySlug'],
             'canManageRoles' => EffectifsLmsAccess::canManageRoles($gate),
             'rosterCounts' => $this->rosterCounts($tenantId),
             'csrfToken' => Csrf::token(),
+            'backOfficePageCss' => ['effectifs_lms.css', 'personnel-dossier.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-bureau.css', 'effectifs-roles.css', 'back-office-bands.css', 'effectifs-roles-profile.css'],
         ]);
+    }
+
+    /**
+     * Droits de la communauté (jamais ceux de la plateforme), indexés pour l’écran.
+     *
+     * @return array{rows: list<array<string, mixed>>, slugById: array<int, string>, idBySlug: array<string, int>, nameBySlug: array<string, string>}
+     */
+    private function accessPermissionIndex(int $tenantId): array
+    {
+        $rows = [];
+        $slugById = [];
+        $idBySlug = [];
+        $nameBySlug = [];
+        foreach ($this->permissionRepository->allForTenant($tenantId) as $row) {
+            $slug = (string) ($row['slug'] ?? '');
+            $id = (int) ($row['id'] ?? 0);
+            if ($slug === '' || $id < 1 || SystemReservedPermissions::isReserved($slug)) {
+                continue;
+            }
+            $rows[] = $row;
+            $slugById[$id] = $slug;
+            $idBySlug[$slug] = $id;
+            $nameBySlug[$slug] = trim((string) ($row['name'] ?? '')) !== '' ? trim((string) $row['name']) : $slug;
+        }
+
+        return ['rows' => $rows, 'slugById' => $slugById, 'idBySlug' => $idBySlug, 'nameBySlug' => $nameBySlug];
+    }
+
+    /**
+     * Droits et titulaires de chaque niveau de la communauté (une seule lecture pour l’écran, l’aperçu et les gardes).
+     *
+     * @param list<array<string, mixed>> $roles
+     * @param array<int, string> $slugById
+     * @return array{perms: array<int, list<string>>, members: array<int, list<int>>}
+     */
+    private function accessSnapshot(int $tenantId, array $roles, array $slugById): array
+    {
+        $perms = [];
+        $members = [];
+        foreach ($roles as $row) {
+            $rid = (int) ($row['id'] ?? 0);
+            if ($rid < 1) {
+                continue;
+            }
+            $slugs = [];
+            foreach ($this->permissionRepository->getPermissionIdsForRole($rid) as $pid) {
+                if (isset($slugById[$pid])) {
+                    $slugs[] = $slugById[$pid];
+                }
+            }
+            $perms[$rid] = array_values(array_unique($slugs));
+            $members[$rid] = $this->roleRepository->userIdsWithRole($tenantId, $rid);
+        }
+
+        return ['perms' => $perms, 'members' => $members];
+    }
+
+    /**
+     * Derniers changements d’un niveau (même communauté, même niveau).
+     *
+     * @return list<array{when: string, who: string, what: string, added: list<string>, removed: list<string>}>
+     */
+    private function accessRoleHistory(int $tenantId, int $roleId): array
+    {
+        if ($tenantId < 1 || $roleId < 1) {
+            return [];
+        }
+        try {
+            $res = (new \App\Repositories\AuditLogRepository())->listForTenant($tenantId, ['entity_type' => 'role', 'entity_id' => $roleId], 1, 15);
+        } catch (\Throwable) {
+            return [];
+        }
+        $out = [];
+        foreach ($res['rows'] as $row) {
+            if ((string) ($row['entity_type'] ?? '') !== 'role') {
+                continue;
+            }
+            $payload = json_decode((string) ($row['new_value'] ?? ''), true);
+            $payload = is_array($payload) ? $payload : [];
+            $who = trim((string) ($row['actor_display_name'] ?? ''));
+            if ($who === '') {
+                $who = trim((string) ($row['actor_callsign'] ?? '')) ?: 'Système';
+            }
+            $out[] = [
+                'when' => (string) ($row['created_at'] ?? ''),
+                'who' => $who,
+                'what' => \App\Services\Audit\AuditActionLabel::toFrench((string) ($row['action'] ?? '')),
+                'added' => array_values(array_map('strval', (array) ($payload['added'] ?? []))),
+                'removed' => array_values(array_map('strval', (array) ($payload['removed'] ?? []))),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param list<string> $added
+     * @param list<string> $removed
+     */
+    private function logAccessRoleChange(int $tenantId, int $roleId, string $action, array $added, array $removed, array $extra = []): void
+    {
+        $actorId = (int) Session::get('user_id');
+        if ($actorId < 1) {
+            return;
+        }
+        try {
+            $payload = json_encode($extra + ['added' => $added, 'removed' => $removed, 'scope' => 'access_roles'], JSON_UNESCAPED_UNICODE);
+            (new \App\Services\Audit\AuditService())->log($action, $tenantId, $actorId, 'role', $roleId, null, $payload !== false ? $payload : null);
+        } catch (\Throwable $e) {
+            error_log('[acces] journal : ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Libellés lisibles de droits, pour les messages d’erreur.
+     *
+     * @param list<string> $slugs
+     * @param array<string, string> $nameBySlug
+     */
+    private function accessRightNames(array $slugs, array $nameBySlug): string
+    {
+        $names = array_map(static fn (string $s): string => '« ' . ($nameBySlug[$s] ?? $s) . ' »', array_slice($slugs, 0, 4));
+
+        return implode(', ', $names) . (count($slugs) > 4 ? ', …' : '');
+    }
+
+    /**
+     * @param list<array<string, mixed>> $roles
+     */
+    private function accessNameTaken(array $roles, string $name, int $exceptId = 0): bool
+    {
+        $needle = mb_strtolower(trim($name));
+        foreach ($roles as $row) {
+            if ((int) ($row['id'] ?? 0) !== $exceptId && mb_strtolower(trim((string) ($row['name'] ?? ''))) === $needle) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -3103,44 +3863,121 @@ class EffectifsWorkspaceController
         };
     }
 
-    public function createAccessRole(Request $request, array $params = []): Response
+    /** Contrôles communs des écritures : droit de gérer les accès puis jeton CSRF. */
+    private function denyAccessWrite(Request $request, string $deniedMessage): ?Response
     {
-        unset($params);
         $denied = $this->denyUnlessAccess();
         if ($denied !== null) {
             return $denied;
         }
         if (!EffectifsLmsAccess::canManageRoles(Gate::getInstance())) {
-            Session::flash('error', 'Vous n’êtes pas habilité à créer un niveau d’accès.');
+            Session::flash('error', $deniedMessage);
 
             return Response::redirect(effectifs_workspace_url('roles'));
         }
-        if (!Csrf::validate((string) $request->input('_csrf_token'))) {
-            Session::flash('error', 'Session expirée. Réessayez.');
+        if (!Csrf::verify($request)) {
+            Session::flash('error', 'Session expirée. Rechargez la page puis recommencez : rien n’a été enregistré.');
 
             return Response::redirect(effectifs_workspace_url('roles'));
+        }
+
+        return null;
+    }
+
+    public function createAccessRole(Request $request, array $params = []): Response
+    {
+        unset($params);
+        $denied = $this->denyAccessWrite($request, 'Vous n’êtes pas habilité à créer un niveau d’accès.');
+        if ($denied !== null) {
+            return $denied;
         }
         $tenantId = (int) Session::get('tenant_id');
+        $roles = $this->roleRepository->forTenantAccessProfiles($tenantId, true);
+        $index = $this->accessPermissionIndex($tenantId);
+        $snapshot = $this->accessSnapshot($tenantId, $roles, $index['slugById']);
         $name = trim((string) $request->input('name', ''));
+        $template = trim((string) $request->input('template', ''));
+        $templates = AccessRoleRules::templates();
         $copyId = (int) $request->input('copy_from', 0);
-        $newId = $this->roleRepository->createCustomAccessRole($tenantId, $name, trim((string) $request->input('description', '')));
-        if ($newId < 1) {
+        $description = trim((string) $request->input('description', ''));
+        if ($name === '' && isset($templates[$template])) {
+            $name = $templates[$template]['name'];
+        }
+        if ($name === '') {
             Session::flash('error', 'Indiquez un nom pour le nouveau niveau d’accès.');
+            Session::flash('rol_old', ['name' => $name, 'description' => $description, 'template' => $template, 'copy_from' => $copyId] + AccessRoleProfileView::oldInput($request));
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?nouveau=1#rol-new');
+        }
+        if ($this->accessNameTaken($roles, $name)) {
+            Session::flash('error', 'Un niveau d’accès porte déjà ce nom. Choisissez-en un autre pour ne pas les confondre.');
+            Session::flash('rol_old', ['name' => $name, 'description' => $description, 'template' => $template, 'copy_from' => $copyId] + AccessRoleProfileView::oldInput($request));
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?nouveau=1#rol-new');
+        }
+        // Source des droits : un modèle prêt à l’emploi, sinon un niveau de CETTE communauté (jamais un identifiant libre), sinon Membre.
+        $newSlugs = null;
+        if (isset($templates[$template])) {
+            $newSlugs = $templates[$template]['slugs'];
+            $description = $description !== '' ? $description : $templates[$template]['description'];
+        } else {
+            $sourceId = isset($snapshot['perms'][$copyId]) ? $copyId : (int) ($this->roleRepository->getIdBySlug($tenantId, CommunityAccessProfiles::SLUG_MEMBER) ?? 0);
+            $newSlugs = $snapshot['perms'][$sourceId] ?? [];
+        }
+        $gate = Gate::getInstance();
+        $blocked = AccessRoleRules::escalation([], $newSlugs, static fn (string $s): bool => $gate->allows($s));
+        if ($blocked !== []) {
+            Session::flash('error', 'Vous ne pouvez pas créer ce niveau : il donnerait des droits que vous n’avez pas vous-même (' . $this->accessRightNames($blocked, $index['nameBySlug']) . ').');
 
             return Response::redirect(effectifs_workspace_url('roles'));
         }
-        $sourceId = $copyId > 0 ? $copyId : (int) ($this->roleRepository->getIdBySlug($tenantId, CommunityAccessProfiles::SLUG_MEMBER) ?? 0);
-        if ($sourceId > 0) {
-            $permSvc = new RolePermissionService($this->roleRepository, $this->permissionRepository);
-            try {
-                $permSvc->setPermissionsForAccessRole($tenantId, $newId, $permSvc->getPermissionIdsForRole($sourceId));
-            } catch (\InvalidArgumentException $e) {
-                Session::flash('error', $e->getMessage());
+        // Fiche saisie dans la fenêtre de création : validée AVANT de créer le niveau (rien n'est créé si elle est refusée).
+        $profileForm = new AccessRoleProfileForm();
+        $profileInput = AccessRoleProfileView::oldInput($request);
+        $profileCheck = $profileForm->check($tenantId, 0, $profileInput);
+        $createColor = AccessRoleColor::normalize((string) ($profileInput['role_color'] ?? ''));
+        if ($profileCheck['error'] !== null || $createColor === null) {
+            Session::flash('error', ($profileCheck['error'] ?? 'Cette couleur n’est pas valide (choisissez une pastille ou un code #RRGGBB).') . ' Le niveau n’a pas été créé.');
+            Session::flash('rol_old', $profileInput + ['name' => $name, 'description' => $description, 'template' => $template, 'copy_from' => $copyId]);
 
-                return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $newId);
+            return Response::redirect(effectifs_workspace_url('roles') . '?nouveau=1#rol-new');
+        }
+        $newId = $this->roleRepository->createCustomAccessRole($tenantId, $name, $description);
+        if ($newId < 1) {
+            Session::flash('error', 'Le niveau d’accès n’a pas pu être créé. Réessayez dans un instant.');
+
+            return Response::redirect(effectifs_workspace_url('roles'));
+        }
+        $ids = [];
+        foreach ($newSlugs as $slug) {
+            if (isset($index['idBySlug'][$slug])) {
+                $ids[] = $index['idBySlug'][$slug];
             }
         }
-        Session::flash('success', 'Niveau d’accès créé. Cochez ensuite ce qu’il a le droit de faire.');
+        $permSvc = new RolePermissionService($this->roleRepository, $this->permissionRepository);
+        try {
+            $permSvc->setPermissionsForAccessRole($tenantId, $newId, $ids);
+        } catch (\InvalidArgumentException $e) {
+            Session::flash('error', $e->getMessage());
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $newId);
+        }
+        $this->logAccessRoleChange($tenantId, $newId, AuditAction::ACCESS_ROLE_CREATED, $newSlugs, [], ['name' => $name, 'from' => isset($templates[$template]) ? 'template:' . $template : 'role:' . $copyId]);
+        if ($createColor !== []) {
+            $this->roleRepository->updateOrganizationRoleBadgeStyle($tenantId, $newId, $createColor);
+        }
+        $actorId = (int) Session::get('user_id');
+        if ($profileCheck['data'] === null && (string) $request->input('copy_profile', '') === '1' && isset($snapshot['perms'][$copyId])) {
+            // « Dupliquer » : la fiche du niveau copié suit (sans l'abrégé, unique, ni le logo).
+            $profileForm->profiles()->copy($tenantId, $copyId, $newId, $actorId);
+        }
+        $profileApplied = $profileForm->apply($tenantId, $newId, $profileCheck['data'], $profileInput, is_array($_FILES['logo_file'] ?? null) ? $_FILES['logo_file'] : null, $actorId);
+        if (!$profileApplied['ok']) {
+            Session::flash('error', 'Niveau d’accès créé, mais le logo n’a pas été pris : ' . (string) $profileApplied['error']);
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $newId . '&fiche=1#rol-edit');
+        }
+        Session::flash('success', 'Niveau d’accès créé. Vérifiez ses droits ci-dessous, puis enregistrez si vous les modifiez.');
 
         return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $newId);
     }
@@ -3148,36 +3985,74 @@ class EffectifsWorkspaceController
     public function saveAccessRole(Request $request, array $params = []): Response
     {
         unset($params);
-        $denied = $this->denyUnlessAccess();
+        $denied = $this->denyAccessWrite($request, 'Vous n’êtes pas habilité à modifier les accès.');
         if ($denied !== null) {
             return $denied;
-        }
-        if (!EffectifsLmsAccess::canManageRoles(Gate::getInstance())) {
-            Session::flash('error', 'Vous n’êtes pas habilité à modifier les accès.');
-
-            return Response::redirect(effectifs_workspace_url('roles'));
-        }
-        if (!Csrf::validate((string) $request->input('_csrf_token'))) {
-            Session::flash('error', 'Session expirée. Réessayez.');
-
-            return Response::redirect(effectifs_workspace_url('roles'));
         }
         $tenantId = (int) Session::get('tenant_id');
         $roleId = (int) $request->input('role_id', 0);
         if (!$this->roleRepository->canAssignInTenantAdminContext($roleId, $tenantId)) {
-            Session::flash('error', 'Ce niveau d’accès ne peut pas être modifié.');
+            Session::flash('error', 'Ce niveau d’accès n’existe pas dans votre communauté ou ne peut pas être modifié.');
 
             return Response::redirect(effectifs_workspace_url('roles'));
         }
-        $this->roleRepository->updateAccessRoleLabel(
-            $tenantId,
-            $roleId,
-            (string) $request->input('name', ''),
-            (string) $request->input('description', '')
-        );
+        $roles = $this->roleRepository->forTenantAccessProfiles($tenantId, true);
+        $index = $this->accessPermissionIndex($tenantId);
+        $snapshot = $this->accessSnapshot($tenantId, $roles, $index['slugById']);
+        $name = trim((string) $request->input('name', ''));
+        if ($name === '') {
+            Session::flash('error', 'Le nom du niveau ne peut pas être vide : rien n’a été enregistré.');
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
+        }
+        if ($this->accessNameTaken($roles, $name, $roleId)) {
+            Session::flash('error', 'Un autre niveau d’accès porte déjà ce nom : rien n’a été enregistré.');
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
+        }
         $rawIds = $request->input('permission_ids', []);
         $permissionIds = is_array($rawIds) ? array_map('intval', $rawIds) : [];
+        $role = $this->roleRepository->findById($roleId, $tenantId);
         $permSvc = new RolePermissionService($this->roleRepository, $this->permissionRepository);
+        $finalIds = $permSvc->withManagerProtectedPermissions(
+            $tenantId,
+            (string) ($role['slug'] ?? ''),
+            $permSvc->assignablePermissionIdsForTenant($tenantId, $permissionIds)
+        );
+        $newSlugs = [];
+        foreach ($finalIds as $pid) {
+            if (isset($index['slugById'][$pid])) {
+                $newSlugs[] = $index['slugById'][$pid];
+            }
+        }
+        $oldSlugs = $snapshot['perms'][$roleId] ?? [];
+        $gate = Gate::getInstance();
+        $blocked = AccessRoleRules::escalation($oldSlugs, $newSlugs, static fn (string $s): bool => $gate->allows($s));
+        if ($blocked !== []) {
+            Session::flash('error', 'Vous ne pouvez pas donner des droits que vous n’avez pas vous-même (' . $this->accessRightNames($blocked, $index['nameBySlug']) . '). Rien n’a été enregistré.');
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
+        }
+        if (AccessRoleRules::removesLastAdmin($snapshot['perms'], $snapshot['members'], ['type' => 'save', 'role_id' => $roleId, 'slugs' => $newSlugs])) {
+            Session::flash('error', 'Ce changement retirerait « Gérer les rôles » à la dernière personne qui peut gérer les accès de la communauté. Rien n’a été enregistré.');
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
+        }
+        $color = AccessRoleColor::normalize((string) $request->input('role_color', ''));
+        if ($color === null) {
+            Session::flash('error', 'Cette couleur n’est pas valide (choisissez une pastille ou un code #RRGGBB) : rien n’a été enregistré.');
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
+        }
+        $this->roleRepository->updateAccessRoleLabel($tenantId, $roleId, $name, (string) $request->input('description', ''));
+        $current = [];
+        if (is_string($role['badge_style'] ?? null) && $role['badge_style'] !== '') {
+            $decoded = json_decode((string) $role['badge_style'], true);
+            $current = is_array($decoded) ? $decoded : [];
+        }
+        unset($current['color'], $current['hex']);
+        $style = $current + $color;
+        $this->roleRepository->updateOrganizationRoleBadgeStyle($tenantId, $roleId, $style === [] ? null : $style);
         try {
             $permSvc->setPermissionsForAccessRole($tenantId, $roleId, $permissionIds);
         } catch (\InvalidArgumentException $e) {
@@ -3185,50 +4060,290 @@ class EffectifsWorkspaceController
 
             return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
         }
-        Session::flash('success', 'Niveau d’accès enregistré.');
+        $added = array_values(array_diff($newSlugs, $oldSlugs));
+        $removed = array_values(array_diff($oldSlugs, $newSlugs));
+        $this->logAccessRoleChange($tenantId, $roleId, AuditAction::ROLE_PERMISSIONS_UPDATED, $added, $removed, ['event' => 'save']);
+        Session::flash('success', $added === [] && $removed === []
+            ? 'Niveau d’accès enregistré (droits inchangés).'
+            : 'Niveau d’accès enregistré. Droits ajoutés : ' . count($added) . ', droits retirés : ' . count($removed) . '.');
 
         return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
+    }
+
+    /**
+     * Aperçu d’impact avant enregistrement : qui gagnerait ou perdrait quel droit. N’écrit rien.
+     * La communauté vient de la session ; le niveau doit appartenir à cette communauté.
+     */
+    public function previewAccessRole(Request $request, array $params = []): Response
+    {
+        unset($params);
+        if (!(int) Session::get('user_id') || !(int) Session::get('tenant_id')) {
+            return Response::json(['ok' => false, 'error' => 'Session expirée.'], 401);
+        }
+        if (!EffectifsLmsAccess::allows(Gate::getInstance()) || !EffectifsLmsAccess::canManageRoles(Gate::getInstance())) {
+            return Response::json(['ok' => false, 'error' => 'Droits insuffisants.'], 403);
+        }
+        if (!Csrf::verify($request)) {
+            return Response::json(['ok' => false, 'error' => 'Session expirée. Rechargez la page.'], 419);
+        }
+        $tenantId = (int) Session::get('tenant_id');
+        $roleId = (int) $request->input('role_id', 0);
+        $roles = $this->roleRepository->forTenantAccessProfiles($tenantId, true);
+        $role = null;
+        foreach ($roles as $row) {
+            if ((int) ($row['id'] ?? 0) === $roleId) {
+                $role = $row;
+                break;
+            }
+        }
+        if ($role === null) {
+            return Response::json(['ok' => false, 'error' => 'Niveau introuvable dans votre communauté.'], 404);
+        }
+        $index = $this->accessPermissionIndex($tenantId);
+        $snapshot = $this->accessSnapshot($tenantId, $roles, $index['slugById']);
+        $rawIds = $request->input('permission_ids', []);
+        $permSvc = new RolePermissionService($this->roleRepository, $this->permissionRepository);
+        $finalIds = $permSvc->withManagerProtectedPermissions(
+            $tenantId,
+            (string) ($role['slug'] ?? ''),
+            $permSvc->assignablePermissionIdsForTenant($tenantId, is_array($rawIds) ? array_map('intval', $rawIds) : [])
+        );
+        $newSlugs = [];
+        foreach ($finalIds as $pid) {
+            if (isset($index['slugById'][$pid])) {
+                $newSlugs[] = $index['slugById'][$pid];
+            }
+        }
+        $impact = AccessRoleRules::impact($roleId, $newSlugs, $snapshot['perms'], $snapshot['members']);
+        $gate = Gate::getInstance();
+        $blocked = AccessRoleRules::escalation($snapshot['perms'][$roleId] ?? [], $newSlugs, static fn (string $s): bool => $gate->allows($s));
+        $lastAdmin = AccessRoleRules::removesLastAdmin($snapshot['perms'], $snapshot['members'], ['type' => 'save', 'role_id' => $roleId, 'slugs' => $newSlugs]);
+        $requirements = [];
+        foreach (AccessRoleRules::missingRequirements($newSlugs) as $slug => $missing) {
+            $requirements[] = ['right' => $index['nameBySlug'][$slug] ?? $slug, 'needs' => array_map(static fn (string $s): string => $index['nameBySlug'][$s] ?? $s, $missing)];
+        }
+        $shape = function (array $bySlug) use ($tenantId, $index): array {
+            $out = [];
+            foreach ($bySlug as $slug => $userIds) {
+                $out[] = [
+                    'slug' => $slug,
+                    'name' => $index['nameBySlug'][$slug] ?? $slug,
+                    'count' => count($userIds),
+                    'sensitivity' => AccessRightsCatalog::sensitivityFor($slug),
+                    'people' => array_map(static fn (array $p): array => ['name' => $p['name'], 'url' => effectifs_member_url($p['id'])], $this->roleRepository->memberIdentities($tenantId, $userIds, 3)),
+                ];
+            }
+
+            return $out;
+        };
+
+        return Response::json([
+            'ok' => true,
+            'members' => $impact['members'],
+            'gain' => $shape($impact['gain']),
+            'lose' => $shape($impact['lose']),
+            'escalation' => array_map(static fn (string $s): string => $index['nameBySlug'][$s] ?? $s, $blocked),
+            'last_admin' => $lastAdmin,
+            'requirements' => $requirements,
+        ]);
+    }
+
+    /**
+     * Plan de copie ou de déplacement de membres (sans rien écrire) : titulaires du niveau source seulement.
+     *
+     * @return array<string, mixed>
+     */
+    private function roleMembersPlan(Request $request, int $tenantId): array
+    {
+        $sourceId = (int) $request->input('source_id', 0);
+        $targetId = (int) $request->input('target_id', 0);
+        $op = (string) $request->input('op', 'copy_sel');
+        $move = $op === 'move_sel';
+        $all = $op === 'copy_all';
+        $roles = $this->roleRepository->forTenantAccessProfiles($tenantId, true);
+        $byId = [];
+        foreach ($roles as $row) {
+            $byId[(int) ($row['id'] ?? 0)] = $row;
+        }
+        if (!isset($byId[$sourceId]) || !isset($byId[$targetId])) {
+            return ['error' => 'Niveau introuvable dans votre communauté.'];
+        }
+        if ($sourceId === $targetId) {
+            return ['error' => 'Choisissez un autre niveau comme destination.'];
+        }
+        $index = $this->accessPermissionIndex($tenantId);
+        $snapshot = $this->accessSnapshot($tenantId, $roles, $index['slugById']);
+        $rawIds = $request->input('user_ids', []);
+        $selected = $all ? null : (is_array($rawIds) ? array_map('intval', $rawIds) : []);
+        if ($selected !== null && $selected === []) {
+            return ['error' => 'Cochez au moins un membre à copier ou à déplacer.'];
+        }
+        $plan = AccessRoleRules::planTransfer($snapshot['members'][$sourceId] ?? [], $snapshot['members'][$targetId] ?? [], $selected, $move);
+
+        return [
+            'source' => $byId[$sourceId], 'target' => $byId[$targetId], 'plan' => $plan, 'move' => $move,
+            'perms' => $snapshot['perms'], 'members' => $snapshot['members'], 'names' => $index['nameBySlug'],
+        ];
+    }
+
+    /** Aperçu « N membres recevront ce niveau » avant copie ou déplacement. N'écrit rien. */
+    public function previewRoleMembers(Request $request, array $params = []): Response
+    {
+        unset($params);
+        if (!(int) Session::get('user_id') || !(int) Session::get('tenant_id')) {
+            return Response::json(['ok' => false, 'error' => 'Session expirée.'], 401);
+        }
+        if (!EffectifsLmsAccess::allows(Gate::getInstance()) || !EffectifsLmsAccess::canManageRoles(Gate::getInstance())) {
+            return Response::json(['ok' => false, 'error' => 'Droits insuffisants.'], 403);
+        }
+        if (!Csrf::verify($request)) {
+            return Response::json(['ok' => false, 'error' => 'Session expirée. Rechargez la page.'], 419);
+        }
+        $tenantId = (int) Session::get('tenant_id');
+        $ctx = $this->roleMembersPlan($request, $tenantId);
+        if (isset($ctx['error'])) {
+            return Response::json(['ok' => false, 'error' => $ctx['error']], 422);
+        }
+        $gate = Gate::getInstance();
+        $blocked = AccessRoleRules::escalation([], $ctx['perms'][(int) $ctx['target']['id']] ?? [], static fn (string $s): bool => $gate->allows($s));
+
+        return Response::json([
+            'ok' => true,
+            'receive' => count($ctx['plan']['receive']),
+            'already' => count($ctx['plan']['already']),
+            'leave' => count($ctx['plan']['leave']),
+            'escalation' => array_map(static fn (string $s): string => $ctx['names'][$s] ?? $s, $blocked),
+            'target' => (string) ($ctx['target']['name'] ?? ''),
+        ]);
+    }
+
+    /** Copie ou déplace des membres d'un niveau vers un autre (cohérence des rôles exclusifs vérifiée par personne). */
+    public function moveRoleMembers(Request $request, array $params = []): Response
+    {
+        unset($params);
+        $denied = $this->denyAccessWrite($request, 'Vous n’êtes pas habilité à attribuer des niveaux d’accès.');
+        if ($denied !== null) {
+            return $denied;
+        }
+        $tenantId = (int) Session::get('tenant_id');
+        $back = effectifs_workspace_url('roles') . '?role=' . (int) $request->input('source_id', 0) . '#rl-members';
+        $ctx = $this->roleMembersPlan($request, $tenantId);
+        if (isset($ctx['error'])) {
+            Session::flash('error', $ctx['error']);
+
+            return Response::redirect($back);
+        }
+        $source = $ctx['source'];
+        $target = $ctx['target'];
+        $sourceId = (int) $source['id'];
+        $targetId = (int) $target['id'];
+        $plan = $ctx['plan'];
+        $move = (bool) $ctx['move'];
+        $gate = Gate::getInstance();
+        $blocked = AccessRoleRules::escalation([], $ctx['perms'][$targetId] ?? [], static fn (string $s): bool => $gate->allows($s));
+        if ($blocked !== []) {
+            Session::flash('error', 'Vous ne pouvez pas attribuer ce niveau : il donne des droits que vous n’avez pas vous-même (' . $this->accessRightNames($blocked, $ctx['names']) . ').');
+
+            return Response::redirect($back);
+        }
+        if ($move && strtolower((string) ($source['slug'] ?? '')) === CommunityAccessProfiles::SLUG_MEMBER) {
+            Session::flash('error', 'Tout le monde porte Membre : on ne le retire à personne. Utilisez « Copier ».');
+
+            return Response::redirect($back);
+        }
+        $newMembers = $ctx['members'];
+        $newMembers[$targetId] = array_values(array_unique(array_merge($newMembers[$targetId] ?? [], $plan['receive'])));
+        if ($move) {
+            $newMembers[$sourceId] = array_values(array_diff($newMembers[$sourceId] ?? [], $plan['leave']));
+        }
+        if (AccessRoleRules::membersChangeRemovesLastAdmin($ctx['perms'], $ctx['members'], $newMembers)) {
+            Session::flash('error', 'Ce déplacement retirerait « Gérer les rôles » à la dernière personne qui peut gérer les accès. Rien n’a été modifié.');
+
+            return Response::redirect($back);
+        }
+        $actorId = (int) Session::get('user_id');
+        $done = 0;
+        $refused = 0;
+        $firstError = '';
+        $touched = array_values(array_unique(array_merge($plan['receive'], $move ? $plan['leave'] : [])));
+        foreach ($touched as $uid) {
+            $ids = $this->userRepository->listOrganizationRoleIdsForUser($uid, $tenantId);
+            if (in_array($uid, $plan['receive'], true)) {
+                $ids[] = $targetId;
+            }
+            if ($move && in_array($uid, $plan['leave'], true)) {
+                $ids = array_values(array_filter($ids, static fn (int $rid): bool => $rid !== $sourceId));
+            }
+            try {
+                $this->userRepository->syncOrganizationRoles($uid, $tenantId, $ids, $actorId);
+                $done++;
+            } catch (\InvalidArgumentException $e) {
+                $refused++;
+                $firstError = $firstError !== '' ? $firstError : $e->getMessage();
+            }
+        }
+        $this->logAccessRoleChange($tenantId, $targetId, AuditAction::ACCESS_ROLE_MEMBERS, [], [], [
+            'event' => $move ? 'move' : 'copy', 'from' => $sourceId, 'members' => $done, 'refused' => $refused,
+        ]);
+        if ($done === 0 && $refused > 0) {
+            Session::flash('error', 'Aucun membre n’a été modifié : ' . $firstError);
+        } elseif ($done === 0) {
+            Session::flash('success', 'Rien à faire : les membres choisis ont déjà ce niveau.');
+        } else {
+            Session::flash('success', ($move ? 'Membres déplacés' : 'Membres copiés') . ' vers « ' . (string) ($target['name'] ?? '') . ' » : ' . $done . ($refused > 0 ? '. Refusés (rôles incompatibles) : ' . $refused : '') . '.');
+        }
+
+        return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $sourceId . '#rl-members');
     }
 
     public function restoreAccessRole(Request $request, array $params = []): Response
     {
         unset($params);
-        $denied = $this->denyUnlessAccess();
+        $denied = $this->denyAccessWrite($request, 'Vous n’êtes pas habilité à rétablir un modèle.');
         if ($denied !== null) {
             return $denied;
-        }
-        if (!EffectifsLmsAccess::canManageRoles(Gate::getInstance())) {
-            Session::flash('error', 'Vous n’êtes pas habilité à rétablir un modèle.');
-
-            return Response::redirect(effectifs_workspace_url('roles'));
-        }
-        if (!Csrf::validate((string) $request->input('_csrf_token'))) {
-            Session::flash('error', 'Session expirée. Réessayez.');
-
-            return Response::redirect(effectifs_workspace_url('roles'));
         }
         $tenantId = (int) Session::get('tenant_id');
         $roleId = (int) $request->input('role_id', 0);
         $role = $this->roleRepository->findById($roleId, $tenantId);
         if (!$role || !CommunityAccessProfiles::isAccessSlug((string) ($role['slug'] ?? ''))) {
-            Session::flash('error', 'Seul un modèle de départ peut être rétabli.');
+            Session::flash('error', 'Seul un modèle de départ (Membre, Ressources humaines, Gestionnaire) peut être rétabli.');
 
             return Response::redirect(effectifs_workspace_url('roles') . ($roleId > 0 ? '?role=' . $roleId : ''));
         }
         $key = CommunityAccessProfiles::slugToKey((string) $role['slug']);
         $def = CommunityAccessProfiles::definitionByKey($key);
+        $wanted = CommunityAccessProfiles::permissionSlugsFor($key);
+        $roles = $this->roleRepository->forTenantAccessProfiles($tenantId, true);
+        $index = $this->accessPermissionIndex($tenantId);
+        $snapshot = $this->accessSnapshot($tenantId, $roles, $index['slugById']);
+        $ids = [];
+        $newSlugs = [];
+        foreach ($wanted as $slug) {
+            if (isset($index['idBySlug'][$slug])) {
+                $ids[] = $index['idBySlug'][$slug];
+                $newSlugs[] = $slug;
+            }
+        }
+        $oldSlugs = $snapshot['perms'][$roleId] ?? [];
+        $gate = Gate::getInstance();
+        $blocked = AccessRoleRules::escalation($oldSlugs, $newSlugs, static fn (string $s): bool => $gate->allows($s));
+        if ($blocked !== []) {
+            Session::flash('error', 'Vous ne pouvez pas rétablir ce modèle : il redonnerait des droits que vous n’avez pas vous-même (' . $this->accessRightNames($blocked, $index['nameBySlug']) . ').');
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
+        }
+        if (AccessRoleRules::removesLastAdmin($snapshot['perms'], $snapshot['members'], ['type' => 'save', 'role_id' => $roleId, 'slugs' => $newSlugs])) {
+            Session::flash('error', 'Rétablir ce modèle retirerait « Gérer les rôles » à la dernière personne qui peut gérer les accès. Rien n’a été modifié.');
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
+        }
         if ($def !== null) {
             $this->roleRepository->updateAccessRoleLabel($tenantId, $roleId, (string) $def['name'], (string) $def['description']);
         }
-        $wanted = CommunityAccessProfiles::permissionSlugsFor($key);
-        $ids = [];
-        foreach ($this->permissionRepository->allForTenant($tenantId) as $row) {
-            if (in_array((string) ($row['slug'] ?? ''), $wanted, true)) {
-                $ids[] = (int) ($row['id'] ?? 0);
-            }
-        }
         $permSvc = new RolePermissionService($this->roleRepository, $this->permissionRepository);
         $permSvc->setPermissionsForAccessRole($tenantId, $roleId, $ids);
+        $this->logAccessRoleChange($tenantId, $roleId, AuditAction::ROLE_PERMISSIONS_UPDATED, array_values(array_diff($newSlugs, $oldSlugs)), array_values(array_diff($oldSlugs, $newSlugs)), ['event' => 'restore']);
         Session::flash('success', 'Le modèle de départ a été rétabli.');
 
         return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
@@ -3237,19 +4352,9 @@ class EffectifsWorkspaceController
     public function deleteAccessRole(Request $request, array $params = []): Response
     {
         unset($params);
-        $denied = $this->denyUnlessAccess();
+        $denied = $this->denyAccessWrite($request, 'Vous n’êtes pas habilité à supprimer un niveau d’accès.');
         if ($denied !== null) {
             return $denied;
-        }
-        if (!EffectifsLmsAccess::canManageRoles(Gate::getInstance())) {
-            Session::flash('error', 'Vous n’êtes pas habilité à supprimer un niveau d’accès.');
-
-            return Response::redirect(effectifs_workspace_url('roles'));
-        }
-        if (!Csrf::validate((string) $request->input('_csrf_token'))) {
-            Session::flash('error', 'Session expirée. Réessayez.');
-
-            return Response::redirect(effectifs_workspace_url('roles'));
         }
         $tenantId = (int) Session::get('tenant_id');
         $roleId = (int) $request->input('role_id', 0);
@@ -3261,6 +4366,21 @@ class EffectifsWorkspaceController
             Session::flash('error', 'Membre et Gestionnaire ne peuvent pas être supprimés : Membre est le socle que tout le monde porte, Gestionnaire tient les clés de la communauté. Renommez-les ou changez leurs droits.');
 
             return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
+        }
+        $roles = $this->roleRepository->forTenantAccessProfiles($tenantId, true);
+        $index = $this->accessPermissionIndex($tenantId);
+        $snapshot = $this->accessSnapshot($tenantId, $roles, $index['slugById']);
+        if (AccessRoleRules::removesLastAdmin($snapshot['perms'], $snapshot['members'], ['type' => 'delete', 'role_id' => $roleId])) {
+            Session::flash('error', 'Ce niveau porte « Gérer les rôles » pour la dernière personne qui peut gérer les accès. Donnez d’abord ce droit à un autre niveau (ou attribuez-lui Gestionnaire), puis recommencez.');
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
+        }
+        $holderCount = count($snapshot['members'][$roleId] ?? []);
+        if ($isCustom && $holderCount > 0) {
+            // Suppression réservée à un niveau sans titulaire : sinon on déplace d'abord les membres, ou on l'archive.
+            Session::flash('error', 'Ce niveau a encore des titulaires (' . $holderCount . ') : il ne peut pas être supprimé. Déplacez-les vers un autre niveau (bloc « Membres de ce niveau ») ou archivez-le pour le ranger sans rien changer.');
+
+            return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId . '#rl-members');
         }
         $memberId = (int) ($this->roleRepository->getIdBySlug($tenantId, CommunityAccessProfiles::SLUG_MEMBER) ?? 0);
         $actorId = (int) Session::get('user_id');
@@ -3276,6 +4396,7 @@ class EffectifsWorkspaceController
                 }
             }
         }
+        $moved = count($snapshot['members'][$roleId] ?? []);
         if ($isHideable) {
             // Le socle de la communauté recrée RH : on le masque au lieu de le supprimer.
             if (!$this->roleRepository->setAccessPresetHidden($tenantId, $roleId, true)) {
@@ -3283,12 +4404,15 @@ class EffectifsWorkspaceController
 
                 return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
             }
-            Session::flash('success', 'Niveau masqué : il n’est plus proposé. Les personnes concernées sont revenues au niveau Membre. Vous pouvez le réafficher à tout moment.');
+            $this->logAccessRoleChange($tenantId, $roleId, AuditAction::ACCESS_ROLE_REMOVED, [], [], ['event' => 'hide', 'members_moved' => $moved]);
+            Session::flash('success', 'Niveau masqué : il n’est plus proposé. Personnes revenues au niveau Membre : ' . $moved . '. Vous pouvez le réafficher à tout moment.');
 
             return Response::redirect(effectifs_workspace_url('roles'));
         }
         $this->roleRepository->deleteCustomAccessRole($tenantId, $roleId);
-        Session::flash('success', 'Niveau d’accès retiré. Les personnes concernées sont revenues au niveau Membre.');
+        (new AccessRoleProfileForm())->forget($tenantId, $roleId);
+        $this->logAccessRoleChange($tenantId, $roleId, AuditAction::ACCESS_ROLE_REMOVED, [], $snapshot['perms'][$roleId] ?? [], ['event' => 'delete', 'name' => (string) ($role['name'] ?? ''), 'members_moved' => $moved]);
+        Session::flash('success', 'Niveau d’accès retiré. Personnes revenues au niveau Membre : ' . $moved . '.');
 
         return Response::redirect(effectifs_workspace_url('roles'));
     }
@@ -3296,24 +4420,17 @@ class EffectifsWorkspaceController
     public function showAccessRole(Request $request, array $params = []): Response
     {
         unset($params);
-        $denied = $this->denyUnlessAccess();
+        $denied = $this->denyAccessWrite($request, 'Vous n’êtes pas habilité à modifier les niveaux d’accès.');
         if ($denied !== null) {
             return $denied;
-        }
-        if (!EffectifsLmsAccess::canManageRoles(Gate::getInstance())) {
-            Session::flash('error', 'Vous n’êtes pas habilité à modifier les niveaux d’accès.');
-
-            return Response::redirect(effectifs_workspace_url('roles'));
-        }
-        if (!Csrf::validate((string) $request->input('_csrf_token'))) {
-            Session::flash('error', 'Session expirée. Réessayez.');
-
-            return Response::redirect(effectifs_workspace_url('roles'));
         }
         $tenantId = (int) Session::get('tenant_id');
         $roleId = (int) $request->input('role_id', 0);
         if ($this->roleRepository->setAccessPresetHidden($tenantId, $roleId, false)) {
+            $this->logAccessRoleChange($tenantId, $roleId, AuditAction::ACCESS_ROLE_CREATED, [], [], ['event' => 'show']);
             Session::flash('success', 'Niveau réaffiché : il est de nouveau proposé.');
+        } else {
+            Session::flash('error', 'Ce niveau ne peut pas être réaffiché : il n’est pas masqué dans votre communauté.');
         }
 
         return Response::redirect(effectifs_workspace_url('roles') . '?role=' . $roleId);
@@ -3324,6 +4441,13 @@ class EffectifsWorkspaceController
         unset($request, $params);
 
         return Response::redirect(effectifs_workspace_url('roles'));
+    }
+
+    public function specialties(Request $request, array $params = []): Response
+    {
+        $data = (new MilitarySpecialtyController())->pageData($request);
+        return $data instanceof Response ? $data : $this->shell('admin.effectifs_workspace.specialties',
+            $data + ['backOfficePageCss' => ['military-specialties.css']]);
     }
 
     public function fonctions(Request $request, array $params = []): Response
@@ -3431,10 +4555,60 @@ class EffectifsWorkspaceController
             'jobIconLibrary'=>\App\Support\JobRoleIconLibrary::all(),
             'jobHolderCount'=>$selected ? count($holders[(int)$selected['id']] ?? []) : 0,
             'jobCatalogAutoOpen'=>$creating && $request->queryString('catalogue', '0') === '1',
+            'jobCatalogHints'=>$this->jobCatalogHints($tenantId, $roles),
+            'jobCatalogDetectUrl'=>effectifs_workspace_url('fonctions/catalogue/detecter'),
         ];
         // Prérequis de l’emploi ouvert : critères, titulaires qui les remplissent, dérogations (JobPrerequisiteViewData).
         $data += \App\Services\Personnel\JobPrerequisiteViewData::forJobSheet($tenantId, $selected, $holders, $canManage, $selected ? $this->jobTenantSettings($tenantId) : []);
         return $this->jobWorkspaceResponse($request, $data);
+    }
+
+    /**
+     * Note orange des emplois créés par la communauté qui existent dans le référentiel (JobCatalogMatcher, seuil NOTE) :
+     * emploi id => suggestion. Un emploi déjà rempli depuis ce référentiel n'en a pas.
+     *
+     * @param list<array<string, mixed>> $roles
+     * @return array<int, array<string, mixed>>
+     */
+    private function jobCatalogHints(int $tenantId, array $roles): array
+    {
+        $community = array_values(array_filter($roles, static fn (array $r): bool => ($r['decoration']['origin'] ?? '') === JobRoleEnrichmentService::ORIGIN_COMMUNITY));
+        if ($community === []) {
+            return [];
+        }
+        try {
+            $lang = \App\Support\JobCatalog\JobCatalog::lang(function_exists('locale') ? locale() : 'fr');
+            $country = (new \App\Controllers\Admin\JobCatalogController())->tenantCountry($tenantId);
+            $units = [];
+            $stmt = Database::getPdo()->prepare('SELECT id, name FROM units WHERE tenant_id = ?');
+            $stmt->execute([$tenantId]);
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $u) {
+                $units[(int) $u['id']] = (string) $u['name'];
+            }
+            $out = [];
+            foreach (array_slice($community, 0, 200) as $role) {
+                $decor = $role['decoration'] ?? [];
+                $meta = $role['structure'] ?? [];
+                $unitId = (int) ($meta['linked_unit_id'] ?? 0) ?: (int) ($role['source_unit_id'] ?? 0);
+                $hints = \App\Support\JobCatalog\JobCatalogHints::for([
+                    'name' => (string) $role['name'],
+                    'abbreviation' => (string) ($decor['abbreviation'] ?? ''),
+                    'code' => (string) ($meta['code'] ?? ''),
+                    'unit' => $units[$unitId] ?? '',
+                    'country' => $country,
+                ], $lang, 1, \App\Support\JobCatalog\JobCatalogMatcher::NOTE);
+                if ($hints === [] || \App\Support\JobCatalog\JobCatalogHints::alreadyImported((string) $role['name'], (string) ($decor['description'] ?? ''), (string) $hints[0]['id'], $lang)) {
+                    continue;
+                }
+                $out[(int) $role['id']] = $hints[0] + ['gains' => \App\Support\JobCatalog\JobCatalogHints::gains($hints[0]['counts'])];
+            }
+
+            return $out;
+        } catch (\Throwable $e) {
+            error_log('Effectifs jobs catalogue hints: ' . $e->getMessage());
+
+            return [];
+        }
     }
 
     /**
@@ -3593,6 +4767,7 @@ class EffectifsWorkspaceController
             $id=$this->personnelJobRoleRepository->createRole($tenantId,$categoryId,$name,$slug,$description?:null,0,false);
             if ($metadata!==null) (new PersonnelJobRoleStructureService())->save($tenantId,$id,$metadata);
             if ($enrichment!==null) (new JobRoleEnrichmentService())->save($tenantId,$id,$enrichment);
+            $this->applyCatalogSpecialties($request, $tenantId, $id);
             $this->recordJobChange('job_role', $id, 'created', [], ['name'=>$name,'slug'=>$slug,'description'=>$description,'category_id'=>$categoryId,'structure'=>$metadata ?? []]+($enrichment ?? []));
             $pdo->commit();
             $linked=$this->applyCatalogQualifications($request,$tenantId,$id);
@@ -3627,6 +4802,7 @@ class EffectifsWorkspaceController
             $this->personnelJobRoleRepository->updateRole($id,$tenantId,$categoryId,$name,(string)$existing['slug'],$description?:null,(int)($existing['sort_order']??0),$existing['mos_code']??null,$existing['mos_specialty_title']??null);
             if ($metadata!==null) (new PersonnelJobRoleStructureService())->save($tenantId,$id,$metadata);
             if ($enrichment!==null) (new JobRoleEnrichmentService())->save($tenantId,$id,$enrichment);
+            $this->applyCatalogSpecialties($request, $tenantId, $id);
             $this->recordJobChange('job_role', $id, 'updated', $existing, array_replace($existing, ['name'=>$name,'description'=>$description,'category_id'=>$categoryId,'structure'=>$metadata ?? $existing['structure']], $enrichment ?? []));
             $pdo->commit();
             $linked=$this->applyCatalogQualifications($request,$tenantId,$id);
@@ -3668,6 +4844,24 @@ class EffectifsWorkspaceController
             error_log('Effectifs jobs catalog qualifications: '.$e->getMessage());
             return 0;
         }
+    }
+
+    private function applyCatalogSpecialties(Request $request, int $tenantId, int $jobId): void
+    {
+        $refs = $request->input('catalog_specialty_refs', []);
+        if ($refs === []) return;
+        if (!is_array($refs) || count($refs) > 64 || count(array_filter($refs, 'is_string')) !== count($refs)) {
+            throw new \InvalidArgumentException('Les références de spécialité copiées sont invalides.');
+        }
+        $service = new \App\Services\Personnel\MilitarySpecialtyService(Database::getPdo());
+        if (!$service->ready()) return; // Compatibilité avant le passage de la migration additive.
+        $byRef = array_column($service->catalog(), 'id', 'reference_key');
+        $ids = $service->jobCodeIds($tenantId, $jobId);
+        foreach ($refs as $ref) {
+            if (!isset($byRef[$ref])) throw new \InvalidArgumentException('Une référence de spécialité copiée est indisponible. Choisissez-la à nouveau dans le catalogue.');
+            $ids[] = (int) $byRef[$ref];
+        }
+        $service->saveJobCodes($tenantId, $jobId, array_values(array_unique($ids)), (int) Session::get('user_id'));
     }
 
     private function recordJobChange(string $entity, int $id, string $operation, array $before, array $after): void
@@ -3901,13 +5095,14 @@ class EffectifsWorkspaceController
                 $html = \App\Support\HtmlTranslator::translate($html);
             }
 
-            return Response::json(['ok' => true, 'html' => $html, 'missing' => (int) $vars['chainMissingCommanders']]);
+            return Response::json(['ok' => true, 'html' => $html, 'missing' => (int) $vars['chainMissingCommanders'], 'gaps' => self::adequacyIssueCount($vars['chainAdequacy'])]);
         }
 
         return $this->shell('admin.effectifs_workspace.chaine', $vars + [
             'title' => 'Chaîne de commandement',
             'effectifsNav' => 'chaine',
             'commandChainMissingCount' => $vars['chainMissingCommanders'],
+            'adequacyIssueCount' => self::adequacyIssueCount($vars['chainAdequacy']),
             'rosterCounts' => $this->rosterCounts($tenantId),
         ]);
     }
@@ -3940,6 +5135,8 @@ class EffectifsWorkspaceController
         return [
             'chainAdequacy' => $adequacy,
             'adequacyOnlyGaps' => $request->query('ecarts') === '1',
+            // Onglet de la page ouvert au chargement (?vue=organigramme|corriger|chefs|releve).
+            'chainView' => (string) $request->query('vue', ''),
             'chainUnits' => $data['units'],
             'chainMembers' => $data['members'],
             'chainMemberOptions' => $data['memberOptions'],
@@ -4022,6 +5219,16 @@ class EffectifsWorkspaceController
         return Response::redirect(effectifs_workspace_url('chaine'));
     }
 
+    /** Écarts d’adéquation de l’évaluation (0 si le contrôle est désactivé ou indisponible), pour les pastilles. */
+    private static function adequacyIssueCount(mixed $result): int
+    {
+        if (!is_array($result) || empty($result['enabled'])) {
+            return 0;
+        }
+
+        return is_array($result['issues'] ?? null) ? count($result['issues']) : 0;
+    }
+
     private static function chainWantsJson(Request $request): bool
     {
         return str_contains(strtolower((string) $request->header('Accept')), 'application/json')
@@ -4060,20 +5267,100 @@ class EffectifsWorkspaceController
             }
         } catch (\Throwable) {
         }
+        // Écarts actuels (vue d’ensemble) : même évaluation que la chaîne, la fiche membre et les alertes RH.
+        try {
+            $result = $service->evaluate($tenantId);
+        } catch (\Throwable) {
+            $result = null;
+        }
+        // Retour d’un enregistrement refusé depuis la fenêtre d’un échelon : l’erreur s’affiche dans la fenêtre.
+        $openEchelon = (string) $request->query('echelon', '');
+        $openEchelon = in_array($openEchelon, \App\Services\Organization\EchelonStandards::keys(), true) ? $openEchelon : '';
+        $modalError = '';
+        if ($openEchelon !== '') {
+            $modalError = trim((string) Session::getFlash('error', ''));
+        }
 
         return $this->shell('admin.effectifs_workspace.adequation', [
             'title' => 'Adéquation de l’organisation',
-            'effectifsNav' => 'chaine',
+            'effectifsNav' => 'adequation',
+            'adequacyIssueCount' => !empty($settings['enabled']) ? self::adequacyIssueCount($result) : 0,
             'adequacySettings' => $settings,
             'adequacyProfile' => $profile,
             'adequacyStandards' => \App\Services\Organization\OrgAdequacySettings::effectiveStandards($settings, $profile),
             'adequacyGradeLabels' => $gradeLabels,
             'adequacyQualifications' => $qualifications,
             'adequacyJobRoles' => $jobRoles,
+            'adequacyResult' => $result,
+            'adequacyTab' => (string) $request->query('onglet', ''),
+            'adequacyOpenEchelon' => $openEchelon,
+            'adequacyModalError' => $modalError,
+            'adequacyViewerId' => (int) Session::get('user_id'),
             'canEditAdequacy' => $this->canEditAdequacy(),
             'csrfToken' => Csrf::token(),
             'rosterCounts' => $this->rosterCounts($tenantId),
         ]);
+    }
+
+    /**
+     * « Ce que ça change » : écarts par échelon avec les réglages en cours de saisie, comparés aux réglages
+     * enregistrés. Rien n’est enregistré ; mêmes services que l’évaluation de la chaîne.
+     */
+    public function previewAdequacySettings(Request $request, array $params = []): Response
+    {
+        $denied = $this->denyUnlessAccess();
+        if ($denied !== null) {
+            return $denied;
+        }
+        if (!Csrf::validate((string) $request->input('_csrf_token'))) {
+            return Response::json(['ok' => false, 'message' => 'Session expirée. Rechargez la page.'], 419);
+        }
+        $tenantId = (int) Session::get('tenant_id');
+        $raw = $request->input('org_adequacy', []);
+        $proposed = \App\Services\Organization\OrgAdequacySettings::sanitize(is_array($raw) ? $raw : []);
+        $proposed['enabled'] = true;
+        $saved = \App\Services\Organization\OrgAdequacySettings::forTenant($tenantId);
+        $saved['enabled'] = true;
+        $service = new \App\Services\Organization\OrgAdequacyService(
+            $this->unitRepository,
+            $this->userRepository,
+            $this->personnelAssignmentRepository
+        );
+        try {
+            $evaluate = static function (array $settings) use ($service, $tenantId): array {
+                $profile = \App\Services\Organization\OrgAdequacySettings::profileForTenant($tenantId, $settings);
+
+                return \App\Services\Organization\OrgAdequacyEngine::evaluate($service->loadInput($tenantId, $settings, $profile));
+            };
+            $before = $evaluate($saved);
+            $after = $evaluate($proposed);
+        } catch (\Throwable) {
+            return Response::json(['ok' => false, 'message' => 'Aperçu indisponible pour le moment.'], 500);
+        }
+
+        return Response::json([
+            'ok' => true,
+            'current' => \App\Services\Organization\OrgAdequacyImpact::byEchelon($before),
+            'proposed' => \App\Services\Organization\OrgAdequacyImpact::byEchelon($after),
+            'total' => ['current' => count($before['issues']), 'proposed' => count($after['issues'])],
+        ]);
+    }
+
+    /** Adresse de retour de la page d’adéquation : onglet et fenêtre d’échelon d’où vient l’enregistrement. */
+    private static function adequacyReturnUrl(Request $request, bool $reopen): string
+    {
+        $query = [];
+        $tab = (string) $request->input('adqp_tab', '');
+        if (in_array($tab, ['regles', 'echelons'], true)) {
+            $query['onglet'] = $tab;
+        }
+        $echelon = (string) $request->input('adqp_echelon', '');
+        if ($reopen && in_array($echelon, \App\Services\Organization\EchelonStandards::keys(), true)) {
+            $query['onglet'] = 'echelons';
+            $query['echelon'] = $echelon;
+        }
+
+        return effectifs_workspace_url('chaine/adequation') . ($query !== [] ? '?' . http_build_query($query) : '');
     }
 
     public function saveAdequacySettings(Request $request, array $params = []): Response
@@ -4082,16 +5369,18 @@ class EffectifsWorkspaceController
         if ($denied !== null) {
             return $denied;
         }
-        $back = effectifs_workspace_url('chaine/adequation');
+        // Erreur : retour dans la fenêtre de l’échelon en cours ; succès : retour à l’onglet.
+        $errorBack = self::adequacyReturnUrl($request, true);
+        $back = self::adequacyReturnUrl($request, false);
         if (!Csrf::validate((string) $request->input('_csrf_token'))) {
             Session::flash('error', 'Session expirée. Rechargez la page, puis enregistrez de nouveau.');
 
-            return Response::redirect($back);
+            return Response::redirect($errorBack);
         }
         if (!$this->canEditAdequacy()) {
             Session::flash('error', 'Vous n’êtes pas habilité à modifier les attentes de l’organisation.');
 
-            return Response::redirect($back);
+            return Response::redirect($errorBack);
         }
         $tenantId = (int) Session::get('tenant_id');
         $raw = $request->input('org_adequacy', []);
@@ -4193,6 +5482,11 @@ class EffectifsWorkspaceController
             'title' => 'Demandes d’élévation',
             'effectifsNav' => 'elevations',
             'elevationRequests' => $enrichedRequests,
+            'workflowSummaries' => \App\Services\Workflow\WorkflowHooks::summaries(
+                $tenantId,
+                \App\Services\Workflow\WorkflowEngine::SUBJECT_ELEVATION,
+                $enrichedRequests
+            ),
             'elevationShowAll' => $showAll,
             'elevationPage' => $elevationPage,
             'elevationPerPage' => $elevationPerPage,
@@ -4221,7 +5515,7 @@ class EffectifsWorkspaceController
         if (!Csrf::validate((string) $request->input('_csrf_token'))) {
             Session::flash('error', 'Session expirée. Réessayez.');
 
-            return Response::redirect(url('back-office/ressources/effectifs/elevations'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/elevations'));
         }
         $tenantId = (int) Session::get('tenant_id');
         $id = (int) ($params['id'] ?? 0);
@@ -4234,18 +5528,18 @@ class EffectifsWorkspaceController
         if (!$existing) {
             Session::flash('error', 'Demande introuvable.');
 
-            return Response::redirect(url('back-office/ressources/effectifs/elevations'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/elevations'));
         }
         if (!in_array($status, ElevationRequestRepository::STATUSES, true)) {
             Session::flash('error', 'Statut non reconnu.');
 
-            return Response::redirect(url('back-office/ressources/effectifs/elevations'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/elevations'));
         }
         $currentStatus = (string) ($existing['status'] ?? 'pending');
         if (in_array($currentStatus, ['approved', 'rejected'], true)) {
             Session::flash('error', 'Cette demande a déjà été traitée (' . ($currentStatus === 'approved' ? 'acceptée' : 'refusée') . ') — action impossible.');
 
-            return Response::redirect(url('back-office/ressources/effectifs/elevations'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/elevations'));
         }
 
         $proposal = $this->readElevationProposalFromRequest($request);
@@ -4253,15 +5547,34 @@ class EffectifsWorkspaceController
         if ($validated['error'] !== null) {
             Session::flash('error', $validated['error']);
 
-            return Response::redirect(url('back-office/ressources/effectifs/elevations'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/elevations'));
         }
         $proposal = $validated['proposal'];
+        // Droits demandés à l'origine : pour dire au membre ce qui est accordé et ce qui ne l'est pas.
+        $requestedPermissionIds = json_decode((string) ($existing['proposed_permission_ids'] ?? ''), true);
+        $requestedPermissionIds = is_array($requestedPermissionIds) ? array_values(array_map('intval', $requestedPermissionIds)) : [];
+        $afterDecision = static function (string $decided, array $grantedIds) use ($tenantId, $existing, $requestedPermissionIds, $note): void {
+            try {
+                (new \App\Services\Operator\OperatorAccessRequestService())->afterDecision(
+                    $tenantId, $existing, $decided, $requestedPermissionIds, $grantedIds, $note, (int) Session::get('user_id')
+                );
+            } catch (\Throwable $e) {
+                error_log('Demande d’élévation : journal ou notification de la décision impossible : ' . $e->getMessage());
+            }
+        };
 
         if ($status === 'approved') {
+            // Accorder un niveau d'accès ou des droits est l'affaire des responsables des accès : qui ne gère que les
+            // statuts (RH) peut accepter un grade, un emploi ou une unité, pas donner un rôle ni des permissions.
+            if (\App\Services\Effectifs\ElevationApprovalService::proposalGrantsAccess($proposal) && !EffectifsLmsAccess::canManageRoles($gate)) {
+                Session::flash('error', 'Cette demande accorde un niveau d’accès ou des droits : seuls les responsables des accès peuvent l’accepter. Retirez-les de la proposition, ou passez la demande à un responsable des accès.');
+
+                return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/elevations'));
+            }
             if ($request->input('confirm_apply') !== '1') {
                 Session::flash('error', 'Confirmez l’application des changements avant d’accepter la demande.');
 
-                return Response::redirect(url('back-office/ressources/effectifs/elevations'));
+                return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/elevations'));
             }
             $apply = $this->elevationApprovalService->applyApprovedChanges(
                 $tenantId,
@@ -4272,7 +5585,7 @@ class EffectifsWorkspaceController
             if (!$apply['ok']) {
                 Session::flash('error', $apply['message']);
 
-                return Response::redirect(url('back-office/ressources/effectifs/elevations'));
+                return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/elevations'));
             }
             try {
                 $this->elevationRequestRepository->saveProposalChoices($id, $tenantId, $proposal);
@@ -4290,6 +5603,7 @@ class EffectifsWorkspaceController
                 $ok ? $apply['message'] : 'Statut invalide ou mise à jour impossible.'
             );
             if ($ok) {
+                $afterDecision('approved', is_array($proposal['permission_ids'] ?? null) ? $proposal['permission_ids'] : []);
                 $targetId = (int) ($existing['target_user_id'] ?? 0);
                 if ($targetId > 0) {
                     (new \App\Support\PersonnelHrPdfService())->maybeAutoIssue(
@@ -4305,7 +5619,7 @@ class EffectifsWorkspaceController
                 }
             }
 
-            return Response::redirect(url('back-office/ressources/effectifs/elevations'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/elevations'));
         }
 
         if (in_array($status, ['pending', 'in_review'], true)) {
@@ -4322,12 +5636,15 @@ class EffectifsWorkspaceController
             (int) Session::get('user_id'),
             $note
         );
+        if ($ok && $status === 'rejected') {
+            $afterDecision('rejected', []);
+        }
         Session::flash(
             $ok ? 'success' : 'error',
             $ok ? 'Le statut de la demande a été mis à jour.' : 'Statut invalide ou mise à jour impossible.'
         );
 
-        return Response::redirect(url('back-office/ressources/effectifs/elevations'));
+        return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/ressources/effectifs/elevations'));
     }
 
     private function denyUnlessAccess(): ?Response
@@ -4428,6 +5745,16 @@ class EffectifsWorkspaceController
                 $chainMissing = 0;
             }
         }
+        $kpi = ['no_account' => 0, 'arrivals' => 0, 'departures' => 0];
+        if (!$referenceOnly) {
+            $since = date('Y-m-d H:i:s', strtotime('-30 days'));
+            try {
+                $kpi['no_account'] = count((new \App\Services\Effectifs\NoAccountDirectory($this->userRepository))->list($tenantId));
+                $kpi['arrivals'] = $this->userRepository->countJoinedSince($tenantId, $since);
+                $kpi['departures'] = $this->memberDepartureRepository->countSince($tenantId, $since);
+            } catch (\Throwable) {
+            }
+        }
         $extras = $referenceOnly ? ['roleplayDueCount'=>0, 'integrationOpenCount'=>0, 'phaseGateCount'=>0, 'phaseAutoErrorCount'=>0]
             : \App\Support\EffectifsWorkspaceShellExtras::counts($tenantId);
 
@@ -4438,9 +5765,10 @@ class EffectifsWorkspaceController
             'boSkipPageHead' => true,
             // The member page embeds the personnel editor. Its response only contains
             // the view body, so its component stylesheet must be loaded by this shell.
-            'backOfficePageCss' => ['effectifs_lms.css', 'personnel-dossier.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'back-office-effectifs-roster.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-invitations.css', 'back-office-effectifs-sanscompte.css', 'back-office-tableaux.css', 'effectifs-kit.css'],
+            'backOfficePageCss' => ['effectifs_lms.css', 'personnel-dossier.css', 'back-office-effectifs-workspace.css', 'back-office-effectifs-refonte.css', 'back-office-effectifs-roster.css', 'effectifs-pages.css', 'back-office-effectifs-maquette.css', 'back-office-effectifs-bureau.css', 'back-office-effectifs-invitations.css', 'back-office-effectifs-sanscompte.css', 'back-office-tableaux.css', 'effectifs-kit.css', 'access-register.css', 'eff-availability-check.css', 'eff-roster-lisible.css'],
             'showPortalFooter' => false,
             'rosterCounts' => $counts,
+            'effKpi' => $kpi,
             'elevationOpenCount' => $elevationOpen,
             'qualificationsExpiringCount' => $qualifExpiring,
             'personnelDuplicateScan' => $dupScan,
@@ -4774,11 +6102,23 @@ class EffectifsWorkspaceController
         } catch (\Throwable) {
             return $out;
         }
+        // Une lecture pour tous les membres chargés (au lieu d’une par membre) ; en cas d’erreur, repli sur
+        // l’ancienne lecture membre par membre.
+        $rowsByUser = null;
+        try {
+            $rowsByUser = $awardRepo->listForUsers($userIds, $tenantId);
+        } catch (\Throwable) {
+            $rowsByUser = null;
+        }
         foreach ($userIds as $uid) {
-            try {
-                $rows = $awardRepo->listForUser($uid, $tenantId);
-            } catch (\Throwable) {
-                continue;
+            if ($rowsByUser !== null) {
+                $rows = $rowsByUser[(int) $uid] ?? [];
+            } else {
+                try {
+                    $rows = $awardRepo->listForUser($uid, $tenantId);
+                } catch (\Throwable) {
+                    continue;
+                }
             }
             $labels = [];
             $items = [];
@@ -4868,10 +6208,36 @@ class EffectifsWorkspaceController
                 $medical = [];
             }
         }
+        // Sessions de jeu qui comptent (seuil de la communauté) : une lecture pour toute la page, rien sans la table.
+        $serverSessions = [];
+        try {
+            $sessionRepo = \App\Core\Container::get(\App\Repositories\PlayerSessionRepository::class);
+            if ($sessionRepo->schemaReady()) {
+                $rules = \App\Services\Personnel\RoleplayGameSessionSettings::playerSessionRules($tenantId);
+                $serverSessions = $sessionRepo->summariesForUsers($tenantId, $ids, $rules['min_minutes'] * 60, $rules['gap_minutes'] * 60, time(), $sessionRepo->tenantTimezone($tenantId));
+            }
+        } catch (\Throwable) {
+            $serverSessions = [];
+        }
+        // Heures remontées par le mod : repli de la colonne « Sessions » pour qui n'a aucune session détaillée (cumul déjà lu ci-dessus).
+        $playtimeMin = 3600;
+        $playtimeTz = 'Europe/Paris';
+        try {
+            $playtimeMin = \App\Services\Personnel\RoleplayGameSessionSettings::playerSessionRules($tenantId)['min_minutes'] * 60;
+            $playtimeTz = \App\Core\Container::get(\App\Repositories\PlayerSessionRepository::class)->tenantTimezone($tenantId);
+        } catch (\Throwable) {
+        }
+        $playtimeNow = time();
         foreach ($rows as &$row) {
             $uid = (int) ($row['id'] ?? 0);
+            if (isset($serverSessions[$uid])) {
+                $row['server_sessions'] = \App\Services\Personnel\PlayerSessionService::rosterCell($serverSessions[$uid]);
+            }
             $sum = is_array($playtime[$uid] ?? null) ? $playtime[$uid] : [];
             $secs = (int) ($sum['total_seconds'] ?? 0);
+            if ($secs > 0 && empty($row['server_sessions']['has_data'])) {
+                $row['playtime_availability'] = \App\Services\Effectifs\Availability\PlaytimeAvailability::cell($sum, $playtimeMin, $playtimeNow, $playtimeTz);
+            }
             $row['arma_playtime_seconds'] = $secs;
             $row['arma_playtime_label'] = $secs > 0 && function_exists('format_arma_playtime_french') ? format_arma_playtime_french($secs) : null;
             $row['pilot_seconds'] = (int) ($pilot[$uid]['seconds'] ?? 0);
@@ -5112,5 +6478,45 @@ class EffectifsWorkspaceController
 
             return [];
         }
+    }
+
+    /**
+     * Bureau des effectifs plein écran (EffectifsDeskController) : toutes les fiches du tableur de la communauté, sans
+     * pagination (200 par lecture, 2 000 au plus), enrichies comme la liste des membres, avec l'identité affichable,
+     * les unités et leurs codes. Lecture seule ; la communauté est celle de la session.
+     *
+     * @return array{rows: list<array<string, mixed>>, identities: array<int, array<string, mixed>>, units: list<array<string, mixed>>, unit_codes: array<int, array<string, mixed>>, commanders: array<int, string>, truncated: bool}
+     */
+    public function deskRoster(int $tenantId): array
+    {
+        $users = [];
+        $truncated = false;
+        for ($offset = 0; $offset < 2000; $offset += 200) {
+            $chunk = $this->userRepository->listForTenant($tenantId, null, null, null, 200, $offset, true, null, null);
+            $users = array_merge($users, $chunk);
+            if (count($chunk) < 200) {
+                break;
+            }
+            $truncated = $offset + 200 >= 2000;
+        }
+        $rows = $this->attachRosterFieldData($tenantId, $this->enrichRosterRows($tenantId, $users), false);
+        $ids = array_map(static fn (array $r): int => (int) ($r['id'] ?? 0), $rows);
+        $unitsRaw = $this->unitRepository->allForTenant($tenantId);
+        $meta = $this->unitRepository->hierarchyMetaByUnitId($tenantId);
+        $units = [];
+        foreach ($unitsRaw as $u) {
+            $uid = (int) ($u['id'] ?? 0);
+            $u['assignment_path'] = trim((string) ($meta[$uid]['path'] ?? '')) !== '' ? trim((string) $meta[$uid]['path']) : trim((string) ($u['name'] ?? ''));
+            $units[] = $u;
+        }
+
+        return [
+            'rows' => $rows,
+            'identities' => $this->rosterIdentities($tenantId, $ids),
+            'units' => $units,
+            'unit_codes' => (new UnitCodeService())->sync($tenantId)['units'],
+            'commanders' => $this->safeCommanderLabels($tenantId, $unitsRaw),
+            'truncated' => $truncated,
+        ];
     }
 }

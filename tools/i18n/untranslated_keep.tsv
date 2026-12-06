@@ -1352,3 +1352,106 @@ En-tête de la colonne	fragment du modèle traduit « En-tête de la colonne %1 
 data-cl-isub="caption" data-placeholder="Légende"	fragment d'attributs : le texte est traduit (Légende)	views/community/partials/page_block.php
 data-cl-isub="hint" data-placeholder="Précision"	fragment d'attributs : le texte est traduit (Précision)	views/community/partials/page_block.php
 data-cl-prop="meta" data-placeholder="Rôle ou contexte"	fragment d'attributs : le texte est traduit (Rôle ou contexte)	views/community/partials/page_block.php
+700 14px "Roboto Condensed", "Arial Narrow", Arial, sans-serif	police du canvas (CSS), pas un texte	public/assets/js/toc/toc-plan-render.js
+px "Roboto Condensed", "Arial Narrow", Arial, sans-serif	police du canvas (CSS), pas un texte	public/assets/js/toc/toc-plan-render.js
+px Arial, sans-serif	police du canvas (CSS), pas un texte	public/assets/js/toc/toc-plan-render.js
+IBM Plex Sans	nom de police Google Fonts	views/layout/main.php
+Libre Baskerville	nom de police Google Fonts	views/layout/main.php
+jnet/liens/nouveau?src=	chemin d'URL, pas un texte	views/jnet/unit_space.php
+jnet/courrier/nouveau?membre=	chemin d'URL, pas un texte	views/jnet/commun/_voie.php
+%1 rapprochement(s) de Cerbère à valider	nom propre « Cerbère » dans la traduction anglaise (le contrôle y voit un accent)	views/atak/sse/partials/case_progress.php
+%1 Proposés par Cerbère	nom propre « Cerbère » dans la traduction anglaise (le contrôle y voit un accent)	views/atak/sse/_attach_window.php
+atak/sse/fiches/nouvelle?from=lead:	chemin d’URL (aucun texte à traduire)	views/atak/sse/lead_show.php
+atak/sse/fiches/nouvelle?from=mesh:	chemin d’URL (aucun texte à traduire)	views/atak/sse/mesh_show.php
+Cerbère-Classification	nom propre « Cerbère »	views/atak/sse/_attached_section.php
+Cerbère	nom propre « Cerbère »	views/atak/sse/_cerbere_widget.php
+Cerbère	nom propre « Cerbère »	views/atak/sse/_links_widget.php
+Cerbère	nom propre « Cerbère »	views/atak/sse/case_correlations.php
+Cerbères	nom propre « Cerbère »	views/atak/sse/cerberes.php
+?onglet=historique&historique=tout	paramètres d’URL (aucun texte à traduire)	views/atak/sse/interest_case_show.php
+M-TER-90|Réseau de passeurs|Smuggling ring|Anime un réseau de passeurs.|Runs a smuggling ring.|medium	données d’exemple bilingues déjà séparées par « | »	views/atak/sse/papers/wanted_settings.php
+courrier|Courrier de cellule|Cell courier|surveillance|medium|unknown|M-TRF-06|A-OBS A-REP	données d’exemple bilingues déjà séparées par « | »	views/atak/sse/papers/wanted_settings.php
+Cerbère-Tri	nom propre « Cerbère »	views/atak/sse/triage.php
+Cerbère	nom propre « Cerbère »	views/atak/sse/workspace/_inbox.php
+(aucun)	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Adresse numérique (IP) au lieu d’un nom de site.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Aucun signal d’alerte repéré. Cela ne prouve pas que le site est sûr : vérifiez qu’il est bien celui que vous attendez.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Ce lien mène vers un autre site. Vérifiez l’adresse avant de continuer.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Cite « %1 » sans appartenir à %2.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Comment lire une adresse web	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Connexion non chiffrée (http) : ce que vous saisissez peut être lu en route.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Dans le doute, n’entrez jamais de mot de passe, de code ou de paiement : ouvrez le site vous-même depuis un favori.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Délai écoulé : vous êtes resté sur Athena. Aucune page externe n’a été ouverte.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Il vous reste %1 s pour valider. Sans réponse, vous restez sur Athena.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Lien raccourci : la destination finale est cachée.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+L’adresse contient un « @ » : le vrai site est	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+L’adresse contient un « @ » : le vrai site est %1.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Méfiez-vous des noms qui imitent une marque (steam-offre.com, discord-nitro.xyz) : seul le nom de domaine compte, pas les mots autour.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Ne plus me demander pour	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Ne plus me demander pour %1 pendant cette session	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Nom de site avec des caractères inhabituels : il peut imiter un autre site (homographe).	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Nom de site très long avec beaucoup de sous-domaines : méthode courante pour masquer le vrai site.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Rester sur Athena	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Site réel	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Un lien raccourci (bit.ly, t.co…) cache sa destination. Un cadenas ou « https » prouve seulement que la connexion est chiffrée, pas que le site est honnête.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Vous quittez Athena	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+pendant cette session	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+s pour valider. Sans réponse, vous restez sur Athena.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+» sans appartenir à	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Aucun signal d’alerte repéré	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Cela ne prouve pas que le site est sûr : vérifiez qu’il est bien celui que vous attendez.	dictionnaire FR/EN intégré au script, choisi selon la langue de la page	public/assets/js/athena-external-links.js
+Bandeau du portail	libellés identiques à ceux du portail (alert_banners, dashboard_popup_modal), dictionnaire propre au script	public/assets/js/alert-preview.js
+Bandeau défilant « Attention »	libellés identiques à ceux du portail (alert_banners, dashboard_popup_modal), dictionnaire propre au script	public/assets/js/alert-preview.js
+Barre sous le menu : attention	libellés identiques à ceux du portail (alert_banners, dashboard_popup_modal), dictionnaire propre au script	public/assets/js/alert-preview.js
+Barre sous le menu : critique	libellés identiques à ceux du portail (alert_banners, dashboard_popup_modal), dictionnaire propre au script	public/assets/js/alert-preview.js
+Barre sous le menu : information	libellés identiques à ceux du portail (alert_banners, dashboard_popup_modal), dictionnaire propre au script	public/assets/js/alert-preview.js
+Barre sous le menu : succès	libellés identiques à ceux du portail (alert_banners, dashboard_popup_modal), dictionnaire propre au script	public/assets/js/alert-preview.js
+" aria-label="Filtrer la colonne	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+" aria-label="Filtrer la colonne %1" title="Filtrer la colonne %2" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+" aria-label="Replier ou déplier la structure" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+" aria-label="Replier ou déplier le dossier" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+" title="Filtrer la colonne	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+" title="Trier par	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+" title="Trier par %1" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">+ Enregistrer cette vue	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Afficher l’organigramme	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Aucune ligne ne correspond aux filtres.	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Chaîne de commandement	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Copier le lien	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Désélectionner	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Effacer les filtres	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Masquer l’organigramme	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Ouvrir la fiche complète	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Ouvrir le dossier complet	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Réessayer	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Rôles et accès	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">Tout sélectionner	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+">← Précédent	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+: ouvrir la vue" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<a class="ed-tab" aria-label="Construire un nouveau tableau" title="Nouveau tableau" href="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<a class="ed-tab" aria-label="Construire un nouveau tableau" title="Nouveau tableau" href="%1/tableaux	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" aria-label="Retirer le filtre	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-av-btn" aria-label="Fiche rapide de	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-av-btn" aria-label="Fiche rapide de %1" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-card__x" aria-label="Masquer la carte	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-card__x" aria-label="Masquer la carte %1" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-chip" aria-label="Supprimer le raccourci	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-click-away" aria-label="Fermer le filtre" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-overlay__bg" aria-label="Fermer la fiche" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-overlay__bg" aria-label="Fermer la recherche" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-tb ed-panel-toggle" aria-expanded="%1" aria-label="Replier ou déplier la structure" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-tb ed-panel-toggle" aria-expanded="%1" aria-label="Replier ou déplier le dossier" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-tb" title="Ajouter des données au tableau" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-tb" title="Colonnes affichées" aria-expanded="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-tb" title="Trier de A à Z" aria-label="Trier de A à Z" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<button type="button" class="ed-tb" title="Trier de Z à A" aria-label="Trier de Z à A" data-fn="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<div class="ed-fmenu" role="dialog" aria-label="Filtre de la colonne	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<input aria-label="Rechercher" placeholder="Membre, indicatif, matricule, unité, action…" value="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<input class="ed-formula__val" aria-label="Contenu de la case sélectionnée" value="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<input class="ed-input" aria-label="Nom du raccourci" placeholder="Nom du raccourci…" value="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<input class="ed-input" type="search" placeholder="Filtrer : nom, indicatif, matricule…" aria-label="Filtrer les lignes" value="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<input class="ed-input" type="search" placeholder="Rechercher une valeur…" aria-label="Rechercher une valeur" value="	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<input type="checkbox" aria-label="Sélectionner la ligne	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<input type="checkbox" aria-label="Sélectionner la ligne %1"	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+<input type="checkbox" aria-label="Tout sélectionner"	balisage HTML assemblé par le script : les textes sont traduits à l’affichage par i18n_dom.js (voir lang/en/site_auto.php)	public/assets/js/effectifs-desk.js
+?filtre=libre	paramètre d’URL	views/admin/recruitment_workspace/dashboard.php

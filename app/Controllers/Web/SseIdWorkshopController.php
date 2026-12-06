@@ -15,6 +15,7 @@ use App\Repositories\SseIdDocumentRepository;
 use App\Repositories\SseIdentityRepository;
 use App\Repositories\SseIdKitTemplateRepository;
 use App\Repositories\SseIdOperationRepository;
+use App\Services\Media\SignatureImageService;
 use App\Services\Sse\SseAccessCodeService;
 use App\Services\Sse\SseClearanceService;
 use App\Services\Sse\SseIdentityGeneratorService;
@@ -32,7 +33,7 @@ use App\Support\SseIdWorkshopCatalog;
  * masse (population, recherchés et HVT par camp), briefs de couverture, import et export.
  *
  * Droits (rightsFor) : voir = gestion SSE ou habilitation Encadrement ; créer, générer, affecter, émettre = gestion SSE
- * et habilitation Encadrement ; vérité de jeu (nature, origine, faux, couvertures) = habilitation Confidentiel. Jamais
+ * et habilitation Encadrement ; vérité de jeu (nature, origine, faux, couvertures) = habilitation Secret (S). Jamais
  * en invité. Chaque écriture est journalisée (journal d'audit SSE).
  */
 final class SseIdWorkshopController
@@ -258,6 +259,10 @@ final class SseIdWorkshopController
         if (!$r['truth'] && in_array($identity['kind'] ?? '', \App\Services\Sse\MemberIdentityPapersService::SECRET, true)) {
             $identity = [];
         }
+        // Photo et signature d'un membre : TRÈS SECRET (TS) (affichage seulement ; l'enregistrement relit l'identité en base).
+        if (($identity['id'] ?? 0) > 0) {
+            $identity = \App\Services\Sse\SseMemberImageGate::forSession()->maskIdentity($tenantId, $identity);
+        }
         $countryCode = (string) ($doc['country_code'] ?? strtoupper($request->queryString('country', (string) ($identity['nationality'] ?? ''))));
         $country = null;
         foreach ($countries as $c) {
@@ -305,7 +310,7 @@ final class SseIdWorkshopController
             'country' => $country,
             'countries' => $countries,
             'countryJs' => $countryJs,
-            'preview' => SseIdWorkshopService::previewModel($doc, $identity, $country),
+            'preview' => SseIdWorkshopService::previewModel($doc, $identity, $country, $this->markingSetting($tenantId)),
             'editable' => $editable,
             'transitions' => $doc['id'] > 0 && $r['manage'] ? (SseIdentityCatalog::TRANSITIONS[$doc['workflow']] ?? []) : [],
             'duplicates' => $doc['id'] > 0 ? $this->documents->duplicatesOf((int) $doc['id'], $tenantId) : [],
@@ -372,7 +377,7 @@ final class SseIdWorkshopController
                 return Response::redirect($back);
             }
         }
-        $signature = $images->storeUpload($_FILES['signature'] ?? null, 'signature', $tenantId);
+        $signature = $this->storeSignature($request, $images, $tenantId);
         $background = $images->storeUpload($_FILES['background'] ?? null, 'background', $tenantId);
         foreach (['Signature' => $signature, 'Image de fond' => $background] as $label => $res) {
             if (!$res['ok'] && empty($res['none'])) {
@@ -442,6 +447,11 @@ final class SseIdWorkshopController
         }
         $to = SseIdentityCatalog::pick(SseIdentityCatalog::WORKFLOWS, $request->inputString('to'), '');
         $reason = trim($request->inputString('reason'));
+        if ($to !== 'revoked' && \App\Services\Sse\SseIdentityHolderService::isObservedOnly($doc['identity'] ?? [])) {
+            Session::flash('error', \App\Services\Sse\SseIdentityHolderService::NO_ISSUE);
+
+            return Response::redirect($back);
+        }
         if ($to === 'revoked' && $reason === '') {
             Session::flash('error', 'Indiquez le motif de la révocation.');
 
@@ -475,6 +485,11 @@ final class SseIdWorkshopController
         $doc = $this->documents->find($id, $tenantId);
         if ($doc === null || (!$r['truth'] && \App\Services\Sse\MemberIdentityPapersService::docIsSecret($doc))) {
             return $this->denied(url(self::BASE . '/atelier'));
+        }
+        if (\App\Services\Sse\SseIdentityHolderService::isObservedOnly($doc['identity'] ?? [])) {
+            Session::flash('error', \App\Services\Sse\SseIdentityHolderService::NO_ISSUE);
+
+            return Response::redirect($back);
         }
         $newId = (new SseIdWorkshopService($this->identities, $this->documents, $this->countries))->duplicate($tenantId, $doc, $this->userId());
         if ($newId === null) {
@@ -523,10 +538,25 @@ final class SseIdWorkshopController
                 return Response::redirect($back);
             }
         }
+        if (!$photo['ok'] && ($libraryId = (int) $request->input('photo_library', 0)) > 0) {
+            // « Définir comme portrait » depuis la visionneuse de l'onglet Photos.
+            $libraryPhoto = null;
+            try {
+                $libraryPhoto = (new \App\Repositories\SseFileRecordRepository())->photo($tenantId, $libraryId);
+            } catch (\Throwable $e) {
+                error_log('Portrait depuis la photothèque : photo illisible : ' . $e->getMessage());
+            }
+            $photo = SseIdWorkshopService::copyFilePhoto($tenantId, $id, $libraryPhoto, $images);
+            if (!$photo['ok']) {
+                Session::flash('error', 'Photo : ' . ($photo['error'] ?? 'image refusée.'));
+
+                return Response::redirect($back);
+            }
+        }
         if (isset($photo['path']) || $request->inputString('photo_remove') === '1') {
             $set['photo_path'] = $photo['path'] ?? null;
         }
-        $signature = $images->storeUpload($_FILES['signature'] ?? null, 'signature', $tenantId);
+        $signature = $this->storeSignature($request, $images, $tenantId);
         if (!$signature['ok'] && empty($signature['none'])) {
             Session::flash('error', 'Signature : ' . ($signature['error'] ?? 'image refusée.'));
 
@@ -542,7 +572,7 @@ final class SseIdWorkshopController
         }
         $this->identities->setImages($id, $tenantId, $set);
         SseIdMassGeneratorService::audit($tenantId, $this->userId(), 'id_images.update', 'sse_identity', $id, ['images' => array_keys($set)]);
-        Session::flash('success', 'Images du titulaire enregistrées. Elles apparaissent sur l’aperçu de chaque papier, sous le filigrane SIMULATION.');
+        Session::flash('success', 'Images du titulaire enregistrées. Elles apparaissent sur l’aperçu de chaque papier.');
 
         return Response::redirect($back);
     }
@@ -896,7 +926,7 @@ final class SseIdWorkshopController
     // ----------------------------------------------------------------- Briefs
 
     /**
-     * Sans habilitation Confidentiel : pas de brief relié à une identité d'emprunt. Il dirait qui est infiltré et sous quel
+     * Sans habilitation Secret (S) : pas de brief relié à une identité d'emprunt. Il dirait qui est infiltré et sous quel
      * nom, alors que la fiche du membre masque déjà ces identités (MemberIdentityPapersService).
      *
      * @param list<array<string, mixed>> $briefs
@@ -1045,6 +1075,16 @@ final class SseIdWorkshopController
 
     // ----------------------------------------------------------------- Outils
 
+    /** Réglage de communauté du marquage des images exportées (discreet par défaut, jamais bloquant). */
+    private function markingSetting(int $tenantId): string
+    {
+        try {
+            return (string) (new \App\Repositories\SseFileRecordRepository())->settings($tenantId)['papers_marking'];
+        } catch (\Throwable) {
+            return \App\Support\SseIdMarking::DISCREET;
+        }
+    }
+
     /** @return array{view: bool, manage: bool, truth: bool} */
     private function rights(): array
     {
@@ -1054,7 +1094,7 @@ final class SseIdWorkshopController
         } catch (\Throwable) {
             $command = $confidential = false;
         }
-        $sseManage = function_exists('can') && (can('atak.sse.case.manage') || can('atak.sse.grant') || can('admin.access'));
+        $sseManage = \App\Services\Sse\SseAccessPolicy::sessionAllows('papiers', \App\Support\SseAccessCatalog::LEVEL_WRITE, ['guest' => $this->access->isGuest(), 'tenant_id' => $this->access->tenantId()]);
 
         return self::rightsFor($this->access->isGuest() || $this->userId() === null, $sseManage, $command, $confidential);
     }
@@ -1078,6 +1118,22 @@ final class SseIdWorkshopController
         } catch (\Throwable) {
             return [];
         }
+    }
+
+    /**
+     * Signature du titulaire : le dessin du pad (signature_data_url, PNG validé par SignatureImageService) l'emporte
+     * sur un fichier envoyé en même temps ; sans dessin, l'envoi de fichier reste inchangé.
+     *
+     * @return array{ok: bool, path?: string, error?: string, none?: bool}
+     */
+    private function storeSignature(Request $request, SseIdImageService $images, int $tenantId): array
+    {
+        $dataUrl = $request->inputString('signature_data_url');
+        if (trim($dataUrl) !== '') {
+            return (new SignatureImageService($images))->fromDataUrl($dataUrl, $tenantId, 'sse_identity');
+        }
+
+        return $images->storeUpload($_FILES['signature'] ?? null, 'signature', $tenantId);
     }
 
     private function denied(?string $back = null): Response

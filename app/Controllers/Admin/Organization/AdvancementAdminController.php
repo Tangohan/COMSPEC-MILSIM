@@ -39,15 +39,8 @@ final class AdvancementAdminController
         if (!$this->repository->tablesReady()) {
             return $this->page('Grades', 'ORGANISATION · GRADES', 'L’échelle de grades n’est pas encore installée.', 'admin.advancement.unavailable', []);
         }
-        $before = count($this->repository->listGrades($tenantId, true));
-        $added = $this->templates->completeForTenant($tenantId);
-        if ($added > 0) {
-            $message = $before === 0
-                ? 'Référentiel de la communauté initialisé (' . $added . ' grades repris du catalogue).'
-                : $added . ' grade(s) du catalogue ajouté(s). Les grades déjà présents ont été réutilisés.';
-            Session::flash('success', $message);
-        }
-
+        // Afficher la page n'écrit plus rien : le catalogue s'importe avec le bouton (POST grades/importer) et une
+        // échelle vide est complétée par la tâche planifiée « tenant_data_upkeep ».
         return $this->page('Grades', 'ORGANISATION · GRADES', 'Référentiel de la communauté : catalogue partagé réutilisé, grades et règles d’avancement propres à vous.', 'admin.advancement.grades_index', [
             'grades' => $this->repository->listGrades($tenantId, true),
             'filieres' => $this->repository->listFilieres($tenantId),
@@ -86,7 +79,7 @@ final class AdvancementAdminController
             Session::flash('error', $e->getMessage());
         }
 
-        return Response::redirect(url('back-office/organisation/grades'));
+        return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/organisation/grades'));
     }
 
     public function gradeEdit(Request $request, array $params = []): Response
@@ -100,7 +93,7 @@ final class AdvancementAdminController
         if ($grade === null) {
             Session::flash('error', 'Grade introuvable.');
 
-            return Response::redirect(url('back-office/organisation/grades'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/organisation/grades'));
         }
 
         return $this->page('Modifier le grade', 'ORGANISATION · GRADES', 'Le code reste stable même si le libellé change.', 'admin.advancement.grade_form', [
@@ -129,7 +122,7 @@ final class AdvancementAdminController
             Session::flash('error', $e->getMessage());
         }
 
-        return Response::redirect(url('back-office/organisation/grades'));
+        return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/organisation/grades'));
     }
 
     public function gradeArchive(Request $request, array $params = []): Response
@@ -145,7 +138,7 @@ final class AdvancementAdminController
             return Response::redirect(url('back-office/referentiels/grades') . '?tab=perso');
         }
 
-        return Response::redirect(url('back-office/organisation/grades'));
+        return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/organisation/grades'));
     }
 
     public function gradeReorder(Request $request, array $params = []): Response
@@ -162,7 +155,7 @@ final class AdvancementAdminController
         $this->repository->reorderGrades($tenantId, array_map('intval', $order));
         Session::flash('success', 'Ordre hiérarchique enregistré.');
 
-        return Response::redirect(url('back-office/organisation/grades'));
+        return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/organisation/grades'));
     }
 
     public function gradeAutoOrder(Request $request, array $params = []): Response
@@ -175,7 +168,7 @@ final class AdvancementAdminController
         $out = $this->workflow->autoOrderGrades($tenantId);
         Session::flash('success', 'Ordre réaligné automatiquement (' . $out['reordered'] . ' grades). Les détections restent visibles sous le tableau.');
 
-        return Response::redirect(url('back-office/organisation/grades'));
+        return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/organisation/grades'));
     }
 
     public function filiereStore(Request $request, array $params = []): Response
@@ -190,7 +183,7 @@ final class AdvancementAdminController
         if ($code === '' || $label === '') {
             Session::flash('error', 'Code et libellé de filière sont requis.');
 
-            return Response::redirect(url('back-office/organisation/grades'));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/organisation/grades'));
         }
         try {
             $this->repository->saveFiliere($tenantId, [
@@ -203,7 +196,7 @@ final class AdvancementAdminController
             Session::flash('error', $e->getMessage());
         }
 
-        return Response::redirect(url('back-office/organisation/grades'));
+        return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/organisation/grades'));
     }
 
     public function importScale(Request $request, array $params = []): Response
@@ -221,7 +214,7 @@ final class AdvancementAdminController
                 : 'Aucun grade manquant : le référentiel de la communauté est à jour.'
         );
 
-        return Response::redirect(url('back-office/organisation/grades'));
+        return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/organisation/grades'));
     }
 
     public function assignInitial(Request $request, array $params = []): Response
@@ -244,7 +237,7 @@ final class AdvancementAdminController
             Session::flash('error', $e->getMessage());
         }
 
-        return Response::redirect(url('back-office/organisation/grades'));
+        return Response::redirect(\App\Support\BackOfficeTabs::urlFor('back-office/organisation/grades'));
     }
 
     public function campaigns(Request $request, array $params = []): Response
@@ -773,7 +766,7 @@ final class AdvancementAdminController
         if (!Csrf::validate((string) $request->input('_csrf_token', ''))) {
             Session::flash('error', 'Session expirée. Réessayez.');
 
-            return Response::redirect(url($back));
+            return Response::redirect(\App\Support\BackOfficeTabs::urlFor($back));
         }
 
         return $ctx;

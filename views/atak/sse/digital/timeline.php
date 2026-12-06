@@ -6,14 +6,11 @@ $h = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, '
 /** @var list<array<string,mixed>> $devices */
 require __DIR__ . '/_subnav.php';
 ?>
-<div class="breadcrumb">Athena / SSE / <a class="link" href="<?= $h(url('atak/sse/exploitation-numerique')) ?>">Exploitation numérique</a> / <strong>Chronologie</strong></div>
 <div class="page-heading">
     <div>
-        <div class="page-heading-overline">Laboratoire // Chronologie unifiée</div>
         <h1>Chronologie numérique</h1>
         <p>Appels, messages, photos, connexions, acquisitions et actions opérateur.</p>
     </div>
-    <div class="page-reference"><strong>Vue // Timeline</strong> ATH-SSE-LABNUM-TL</div>
 </div>
 <form class="toolbar" method="get">
     <div class="toolbar-field"><label for="device_id">Support</label>
@@ -26,7 +23,7 @@ require __DIR__ . '/_subnav.php';
     <div class="toolbar-field"><label for="event_type">Type</label>
         <select id="event_type" name="event_type">
             <option value="">Tous</option>
-            <?php foreach (['message'=>'Message','call'=>'Appel','photo'=>'Photo','wifi'=>'Wi-Fi','acquisition'=>'Acquisition','seizure'=>'Saisie'] as $k=>$lab): ?>
+            <?php foreach (['message'=>'Message','call'=>'Appel','photo'=>'Photo','media'=>'Image','location'=>'Position','wifi'=>'Wi-Fi','acquisition'=>'Acquisition','seizure'=>'Saisie'] as $k=>$lab): ?>
                 <option value="<?= $h($k) ?>" <?= ($filters['event_type'] ?? '') === $k ? 'selected' : '' ?>><?= $h($lab) ?></option>
             <?php endforeach; ?>
         </select>
@@ -42,7 +39,7 @@ require __DIR__ . '/_subnav.php';
 </form>
 <section class="panel">
     <div class="panel-body">
-        <?php if ($events === []): ?><p class="muted">Aucun événement.</p>
+        <?php if ($events === []): ?><p class="muted">Aucun événement. La chronologie se remplit à chaque acquisition, et avec les messages, appels, images et positions datés d’un support relevé en jeu (exploitation complète puis transmission). Un élément sans date relevée sur le support n’y figure pas : aucune date n’est inventée.</p>
         <?php else: ?><ul class="iw-feed"><?php foreach ($events as $e): ?>
             <li>
                 <time><?= $h(substr((string) ($e['event_at'] ?? ''), 0, 16)) ?></time>

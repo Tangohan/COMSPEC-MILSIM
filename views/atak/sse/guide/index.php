@@ -8,7 +8,7 @@ $sseAccessUrl = (string) ($sseAccessUrl ?? url('atak/sse/acces'));
 $canGrant = (bool) ($canGrant ?? false);
 $classifBanner = function_exists('sse_ui_classification_label')
     ? sse_ui_classification_label()
-    : 'Confidentiel';
+    : 'Secret (S)';
 $h = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 
 $tocGroups = [
@@ -27,6 +27,9 @@ $tocGroups = [
             ['id' => 'dossiers-interet', 'title' => 'Dossiers d’intérêt'],
             ['id' => 'dossiers-valides', 'title' => 'Dossiers validés'],
             ['id' => 'identites-objets', 'title' => 'Identités & objets'],
+            ['id' => 'passage-fichiers', 'title' => 'Passage aux fichiers'],
+            ['id' => 'telephones-jeu', 'title' => 'Téléphones du jeu'],
+            ['id' => 'lore-session', 'title' => 'Préparer une session : lore et synchro Athena'],
             ['id' => 'investigations', 'title' => 'Investigations & graphe'],
             ['id' => 'collecte-validation', 'title' => 'Collecte & validation'],
         ],
@@ -74,7 +77,6 @@ $tocGroups = [
 
 <div class="site-docs__shell">
     <header class="site-docs__hero">
-        <p class="sse-docs__eyebrow">Athena · Bureau SSE · Manuel opérateur</p>
         <h1>Manuel du renseignement interpersonnel</h1>
         <?php if ($sseGuideRevisionLabel !== ''): ?>
         <p class="site-docs__revision" role="note">

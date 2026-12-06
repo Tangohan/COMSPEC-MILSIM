@@ -1,3 +1,1042 @@
+[h1]COMSPEC ATAK 4.32.1 Washington — le bouton LiveConf se cache avec l'interface Zeus / the LiveConf button hides with the Zeus interface[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Bouton LiveConf[/b] : en Zeus, il se masque et se réaffiche avec l'interface (touche Retour arrière), pour faire des captures d'écran propres.
+[*] [b]Nouvel aspect[/b] : le bouton « CENTRE ZEUS » devient « LiveConf », avec le logo du mod ; le Centre Zeus s'appelle désormais LiveConf partout (titre, touche, menu Zeus, réglages). Le clic ouvre toujours le même écran.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]LiveConf button[/b]: in Zeus, it hides and shows again with the interface (Backspace key), for clean screenshots.
+[*] [b]New look[/b]: the "ZEUS CENTRE" button becomes "LiveConf", with the mod logo; the Zeus Centre is now called LiveConf everywhere (title, key, Zeus menu, settings). Clicking it still opens the same screen.
+[/list]
+
+[h1]COMSPEC ATAK 4.32.0 Washington — JTAC, carte, Zeus, radio et fiches SSE / JTAC, map, Zeus, radio and SSE records[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]JTAC et CAS[/b] : nouvelle fiche de check-in CAS à 9 lignes (onglet CKIN de l'app JTAC) à envoyer au pilote, copier ou verser au compte rendu.
+[*] [b]Nom et référence du 9-LINE[/b] : tu peux nommer un 9-LINE, il reçoit une référence automatique (CAS-23-04) que le pilote et toi pouvez vous annoncer.
+[*] [b]Alerte du pilote[/b] : le pilote reçoit enfin l'alerte « 9 LIGNES reçues », même à pied, et l'indicatif qu'il choisit est respecté.
+[*] [b]Carte[/b] : menu OUTILS rangé par rubriques (Aller, Mesurer, Planifier, Dessiner, Afficher), déplacement de la carte sans fermer l'outil actif ; la zone plate ne pose qu'une LZ à la fois et affiche sa grille ; en petit format, ta grille s'affiche sous ton indicatif (réglable dans Réglages).
+[*] [b]Zeus[/b] : le Centre Zeus peut forcer le relevé d'un joueur ou de toute la sélection ; la caméra du Zeus ne repasse plus en première personne à cause des caméras du téléphone ; les supports invisibles et les sphères du mod n'encombrent plus la liste d'objets du Zeus.
+[*] [b]Numéro DSE[/b] : dans l'app SSE, onglet Fiches, le nouvel onglet « DSE » te laisse saisir ou coller un numéro DSE du portail Athena. Le téléphone affiche le numéro d'identification, le nom de code, le nom de la fiche et l'IA reliée, ou explique pourquoi la recherche échoue (hors ligne, numéro inconnu, trop de recherches).
+[*] [b]App SSE corrigée[/b] : QR code entier, blocs et grilles alignés, valeurs caviardées lisibles, un seul bandeau de classification.
+[*] [b]Radio[/b] : une radio ACRE2 ordinaire n'est plus prise pour une MPU-5 ; le pont voix n'est proposé qu'avec une vraie MPU-5.
+[*] [b]Chargement et journaux[/b] : le logo du mod disparaît de l'écran de chargement ; le lanceur d'envoi des journaux est retiré (antivirus), envoie les deux derniers journaux à la main après avoir retiré mots de passe et jetons.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]JTAC and CAS[/b]: new 9-line CAS check-in sheet (CKIN tab of the JTAC app) to send to the pilot, copy or file into the report.
+[*] [b]9-LINE name and reference[/b]: you can name a 9-LINE and it gets an automatic reference (CAS-23-04) the pilot and you can call out.
+[*] [b]Pilot alert[/b]: the pilot finally receives the "9 LINES received" alert, even on foot, and the callsign they choose is respected.
+[*] [b]Map[/b]: TOOLS menu sorted by topic (Go, Measure, Plan, Draw, Show), map panning without closing the active tool; the flat zone tool places one LZ at a time and shows its grid; in small format, your grid shows under your callsign (optional in Settings).
+[*] [b]Zeus[/b]: the Zeus Centre can force a report from one player or the whole selection; the Zeus camera no longer jumps back to first person because of the phone cameras; the mod's invisible supports and spheres no longer clutter the Zeus object list.
+[*] [b]DSE number[/b]: in the SSE app, Records tab, the new "DSE" tab lets you type or paste a DSE number from the Athena portal. The phone shows the identification number, code name, record name and linked AI, or explains why the lookup failed (offline, unknown number, too many lookups).
+[*] [b]SSE app fixed[/b]: full QR code, aligned blocks and grids, readable redacted values, a single classification banner.
+[*] [b]Radio[/b]: an ordinary ACRE2 radio is no longer taken for an MPU-5; the voice bridge is offered only with a real MPU-5.
+[*] [b]Loading and logs[/b]: the mod logo is gone from the loading screen; the log-sending launcher is removed (antivirus), send your last two logs by hand after removing passwords and tokens.
+[/list]
+
+[h1]COMSPEC ATAK 4.31.0 Washington — réglette d'effectif plus sobre et masquable / cleaner, hideable squad strip[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Réglette d'effectif plus sobre[/b] : sous la boussole de la carte, des cases plus petites sur fond sombre, la lettre de l'équipe dans sa couleur, une petite pastille pour le chef, un fin cadre pour toi et le compteur collé à la dernière case.
+[*] [b]Nouveau réglage[/b] « Afficher la réglette d'effectif sur la carte » (réglages du mod, catégorie COMSPEC, et téléphone > Réglages > Carte) : décoche-le pour la masquer. L'onglet Groupe et l'ORBAT ne changent pas.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Cleaner squad strip[/b]: under the map compass, smaller cells on a dark background, the team letter in its colour, a small dot for the leader, a thin frame for you and the counter right next to the last cell.
+[*] [b]New setting[/b] "Show the squad strip on the map" (mod settings, COMSPEC category, and phone > Settings > Map): untick it to hide the strip. The Group tab and the ORBAT do not change.
+[/list]
+
+[h1]COMSPEC ATAK 4.30.0 Washington — une seule app SSE / one SSE app[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Une seule app « SSE »[/b] : Contrôle ID, Fichiers, Ma couverture, Sur le terrain, Console d'analyse, Extraction, Avis et vigilance, Recherchés et Fiches sont regroupés dans une tuile, en trois sections (Contrôle et identités, Terrain et analyse, Avis et recherches).
+[*] Une barre en haut de chaque écran SSE ramène au sommaire et passe d'une fonction à l'autre. Une recherche trouve une fonction par son nom ; deux compteurs montrent les avis en vigueur et les envois en échec.
+[*] Tes épingles et raccourcis vers les anciennes apps SSE ouvrent la bonne page de l'app SSE, sans rien à refaire.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]One "SSE" app[/b]: ID Check, Files, My cover, In the field, Analysis console, Extraction, Alerts and vigilance, Wanted and Records are grouped in one tile, in three sections (Checks and identities, Field and analysis, Notices and searches).
+[*] A bar at the top of every SSE screen takes you back to the summary and switches between features. A search finds a feature by name; two counters show active notices and failed sendings.
+[*] Your pins and shortcuts to the old SSE apps open the right page of the SSE app, with nothing to redo.
+[/list]
+
+[h1]COMSPEC ATAK 4.29.0 Washington — Avis et vigilance, liaison satellite, téléphone plus fluide / Alerts and vigilance, satellite link, smoother phone[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Nouvelle app « Avis et vigilance »[/b] (dossier SSE de l'accueil) : avis de recherche, notices de couleur et fiches de vigilance actifs, avec filtres. Chaque fiche donne la conduite à tenir, le service à informer, l'adresse de signalement et un QR code. « JE L'AI VU » envoie un signalement en trois gestes ; selon tes droits, tu accuses lecture, renouvelles, lèves, émets ou proposes un avis au bureau. « Mes envois » montre ce qui est parti et propose RENVOYER après un échec. [b]Il faut que le site Athena de ta communauté soit à jour.[/b]
+[*] [b]Liaison du téléphone[/b] : dans une mission sans aucun relais, le téléphone passe par satellite (« SAT ») et tout marche partout, photos comprises. Dès qu'un relais existe (éditeur ou Zeus), il faut un relais en état à portée ; un relais détruit ne transmet plus. Nouveau réglage serveur « Liaison du téléphone » (Automatique, Satellite, Relais obligatoires).
+[*] [b]App Athena, carte, accueil[/b] : le code, l'adresse, le QR code et les boutons tiennent sur un seul écran. Bandeaux des apps épinglées alignés et lisibles, réponse à un ordre depuis le bandeau ORDRES. Les apps SSE sont rangées dans une tuile « SSE », chaque tuile a son icône.
+[*] [b]Contrôle d'identité et fiches[/b] : avec COMSPEC SSE 1.17.0, la fenêtre du papier a un bouton « PHOTO DU PAPIER » (jointe au contrôle sur Athena seulement quand tu appuies) ; l'app Contrôle ID dit où en est l'envoi et propose « Renvoyer la photo ». La mention « fiction » a disparu du bas des fiches.
+[*] [b]Photo, grade et fonction[/b] : ton portrait Athena revient sur le téléphone à la place des initiales ; avec COMSPEC Lobby 0.4.0, ton grade et ta fonction apparaissent sur le dossier de l'écran des rôles. Plus de fenêtre « Picture not found ».
+[*] [b]Compte non lié, comptes rendus[/b] : un compte non lié ne fait plus réessayer le téléphone sans cesse. Un compte rendu montre s'il part, s'il est enregistré ou non reçu (avec la raison), et RENVOYER ne crée jamais de doublon.
+[*] [b]Moins de saccades[/b] : le téléphone enregistre tes réglages à un moment calme (jamais en plein tir), la carte, le rangement du téléphone, les pages et le drone se redessinent moins, une salle TOC s'allume écran par écran. Ces gains n'ont pas encore été mesurés en jeu : dis-nous ce que tu constates.
+[*] [b]Poste TOC[/b] : une mosaïque de caméras affiche 4 vignettes en direct à la fois, les autres passent à tour de rôle.
+[*] [b]Radio MPU5[/b] : relier sa radio à la MPU5 pour la voix exige une vraie MPU5 sur soi.
+[*] [b]Mods plus légers[/b] : 28 Mo de fichiers inutilisés retirés (images en double, polices jamais proposées). Les fonds d'écran du téléphone sont tous conservés.
+[*] [b]À savoir[/b] : le « kit terminal véhicule ATAK » n'est plus proposé (la tablette de bord est déjà dans tous les véhicules ; un kit déjà dans une tenue ou une caisse reste là, sans effet). Les réglages peuvent attendre jusqu'à 10 minutes avant d'être écrits : un plantage du jeu peut en perdre les derniers changements. Un préréglage d'écrans TOC est écrit dans la minute.
+[*] COMSPEC Link passe en 2.0.128 (fin de mission sans gel prolongé : 1,5 seconde au plus).
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]New "Alerts and vigilance" app[/b] (SSE folder on the home screen): active wanted notices, colour notices and vigilance sheets, with filters. Each sheet gives the course of action, the service to inform, the reporting address and a QR code. "I SAW IT" sends a sighting in three taps; according to your rights, you acknowledge, renew, lift, issue or propose a notice to the office. "My sendings" shows what has gone out and offers RESEND after a failure. [b]Your community's Athena site must be up to date.[/b]
+[*] [b]Phone link[/b]: in a mission with no relay at all, the phone goes through satellite ("SAT") and everything works everywhere, photos included. As soon as a relay exists (editor or Zeus), a working relay in range is needed; a destroyed relay no longer transmits. New server setting "Phone link" (Automatic, Satellite, Relays required).
+[*] [b]Athena app, map, home[/b]: the code, the address, the QR code and the buttons fit on one screen. Pinned-app banners are aligned and readable, and you answer an order from the ORDERS banner. The SSE apps sit in one "SSE" tile, and every tile has its own icon.
+[*] [b]Identity check and records[/b]: with COMSPEC SSE 1.17.0, the window of the presented paper has a "PAPER PHOTO" button (attached to the check on Athena only when you press it); the ID Check app tells you where the sending stands and offers "Resend photo". The "fiction" notice is gone from the bottom of records.
+[*] [b]Photo, rank and role[/b]: your Athena portrait is back on the phone instead of the initials; with COMSPEC Lobby 0.4.0, your rank and your role show on the dossier of the role screen. No more "Picture not found" window.
+[*] [b]Unlinked account, reports[/b]: an unlinked account no longer makes the phone retry endlessly. A report shows whether it is sending, saved or not received (with the reason), and RESEND never creates a duplicate.
+[*] [b]Fewer stutters[/b]: the phone saves your settings at a quiet moment (never mid-fight); the map, putting the phone away, the pages and the drone redraw less; a TOC room lights up screen by screen. These gains have not been measured in game yet: tell us what you notice.
+[*] [b]TOC post[/b]: a camera mosaic shows 4 live tiles at a time, the others take turns.
+[*] [b]MPU5 radio[/b]: linking your radio to the MPU5 for voice requires a real MPU5 on you.
+[*] [b]Lighter mods[/b]: 28 MB of unused files removed (duplicate images, fonts that were never offered). All phone wallpapers are kept.
+[*] [b]Good to know[/b]: the "ATAK vehicle terminal kit" is no longer offered (the vehicle tablet is already in every vehicle; a kit already in a loadout or a crate stays there, with no effect). Settings can wait up to 10 minutes before being written: a game crash can lose the latest changes. A TOC screen preset is written within a minute.
+[*] COMSPEC Link is now 2.0.128 (mission end no longer freezes for long: 1.5 seconds at most).
+[/list]
+
+[b]Versions regroupées dans cette mise à jour / Versions grouped in this update[/b]
+[list]
+[*] 4.25.0 : compte non lié, comptes rendus / unlinked account, reports
+[*] 4.26.0 : photo du papier au contrôle / paper photo at the check
+[*] 4.27.0 : fiches sans « fiction » / records without "fiction"
+[*] 4.27.1 : photo, grade, fonction / photo, rank, role
+[*] 4.28.0 : liaison satellite ou relais, app Athena, carte, accueil / satellite or relay link, Athena app, map, home
+[*] 4.29.0 : Avis et vigilance, moins de saccades, MPU5, mods plus légers / Alerts and vigilance, fewer stutters, MPU5, lighter mods
+[/list]
+
+[h1]COMSPEC ATAK 4.28.0 Washington — liaison satellite sans relais, app Athena sans vide, carte et accueil rangés / satellite link without relays, Athena app without the gap, tidier map and home[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Liaison du téléphone[/b] : mission sans aucun relais, le téléphone est relié par satellite (« SAT ») et tout marche partout, photos comprises. Dès qu'un relais existe dans la mission (éditeur ou Zeus), il faut un relais en état à portée ; un relais détruit ne transmet plus. Nouveau réglage serveur tout en haut des options COMSPEC : « Liaison du téléphone » (Automatique, Satellite, Relais obligatoires).
+[*] [b]App Athena[/b] : le code à saisir, l'adresse, son QR code et les deux boutons tiennent sur un seul écran. Plus de grand vide ni de bouton coupé.
+[*] [b]Carte[/b] : bandeaux des apps épinglées alignés et lisibles, visibles aussi en petit format ; réponse à un ordre directement depuis le bandeau ORDRES. Volet SITUATION plus compact, explications dépliables.
+[*] [b]Accueil[/b] : les apps SSE sont rangées dans une seule tuile « SSE », chaque tuile a sa propre icône, l'app OSINT (pas encore disponible) n'est plus affichée.
+[*] Le « kit terminal véhicule ATAK » n'est plus proposé : la tablette de bord est déjà dans tous les véhicules. Un kit déjà dans une tenue ou une caisse reste là, sans effet.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Phone link[/b]: in a mission with no relay at all, the phone is linked by satellite ("SAT") and everything works everywhere, photos included. As soon as one relay exists in the mission (editor or Zeus), a working relay in range is needed; a destroyed relay no longer transmits. New server setting at the very top of the COMSPEC options: "Phone link" (Automatic, Satellite, Relays required).
+[*] [b]Athena app[/b]: the code to enter, the address, its QR code and both buttons fit on one screen. No more large empty gap or cut-off button.
+[*] [b]Map[/b]: pinned app banners aligned and readable, also shown in small format; answer an order straight from the ORDERS banner. More compact SITUATION panel, explanations open on touch.
+[*] [b]Home[/b]: the SSE apps sit in a single "SSE" tile, every tile has its own icon, the OSINT app (not available yet) is no longer shown.
+[*] The "ATAK vehicle terminal kit" is no longer offered: the vehicle tablet is already in every vehicle. A kit already in a loadout or a crate stays there, with no effect.
+[/list]
+
+[h1]COMSPEC ATAK 4.27.1 Washington — ta photo s'affiche de nouveau / your photo shows again[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Photo du joueur[/b] : ton portrait Athena s'affiche de nouveau sur le téléphone (réglages rapides, Profil, Groupe, Messages) à la place des initiales, et les diapositives du briefing aussi.
+[*] Plus de fenêtre « Picture not found » quand une image ne peut pas être lue.
+[*] Écran des rôles (COMSPEC Lobby 0.3.1) : ton grade et ta fonction dans ta communauté sont gardés pour ton dossier.
+[*] COMSPEC Link passe en 2.0.128.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Player photo[/b]: your Athena portrait shows again on the phone (quick settings, Profile, Group, Messages) instead of the initials, and so do briefing slides.
+[*] No more "Picture not found" window when an image cannot be read.
+[*] Role screen (COMSPEC Lobby 0.3.1): your rank and your role in your community are kept for your dossier.
+[*] COMSPEC Link is now 2.0.128.
+[/list]
+
+[h1]COMSPEC ATAK 4.27.0 Washington — fiches du téléphone sans mention « fiction » / phone records without a "fiction" notice[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]App Fiches[/b] : la ligne « Document de fiction — jeu de rôle Arma 3 » a disparu du bas des fiches. Il reste la provenance : les fiches viennent du portail Athena et sont filtrées selon ton habilitation.
+[*] Avec COMSPEC SSE 1.16.0, les fiches SSE consultées en jeu n'affichent plus « usage RP » en bas de page.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Records app[/b]: the line "Fictional document — Arma 3 role-play" is gone from the bottom of records. The origin stays: records come from the Athena portal and are filtered by your clearance.
+[*] With COMSPEC SSE 1.16.0, SSE records read in game no longer show "RP use" at the bottom.
+[/list]
+
+[h1]COMSPEC ATAK 4.26.0 Washington — contrôle d'identité : la photo du papier remonte sur Athena / identity check: the paper photo goes up to Athena[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Photo du papier[/b] : avec COMSPEC SSE 1.15.0, la fenêtre du papier présenté a un bouton « PHOTO DU PAPIER ». La photo est jointe à ton contrôle sur Athena, seulement quand tu appuies sur ce bouton.
+[*] L'app Contrôle ID dit où en est l'envoi (en cours, envoyée, non envoyée avec la raison) et propose « Renvoyer la photo » après un échec.
+[*] App Fiches : la rubrique d'un avis de recherche s'appelle « Signalement physique ».
+[*] COMSPEC Link passe en 2.0.127.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Paper photo[/b]: with COMSPEC SSE 1.15.0, the window of the presented paper has a "PAPER PHOTO" button. The photo is attached to your check on Athena, only when you press that button.
+[*] The ID Check app tells you where the sending stands (sending, sent, not sent with the reason) and offers "Resend photo" after a failure.
+[*] Fiches app: the section of a wanted notice is now called "Physical description".
+[*] COMSPEC Link is now 2.0.127.
+[/list]
+
+[h1]COMSPEC ATAK 4.25.0 Washington — compte non lié sans rafales d'envois, comptes rendus avec envoi visible / unlinked account without send bursts, reports with visible sending[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Compte non lié[/b] : quand le compte Athena n'est pas lié ou que l'accès est refusé, le téléphone ne retente plus sans cesse. Il fait une pause de plus en plus longue, la même pour tous les envois, et reprend tout de suite dès que le compte est lié.
+[*] Ce que tu as rédigé reste en attente et repart après la liaison. Rien ne s'affiche à l'écran du jeu.
+[*] [b]Comptes rendus[/b] : l'app montre si ton compte rendu est en cours d'envoi, enregistré sur Athena ou non reçu (avec la raison). Le bouton RENVOYER apparaît sous un compte rendu en échec, sans jamais créer de doublon.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Unlinked account[/b]: when the Athena account is not linked or access is refused, the phone no longer retries non-stop. It pauses for longer and longer, the same for every send, and resumes right away once the account is linked.
+[*] What you wrote stays waiting and goes out after linking. Nothing is shown on the game screen.
+[*] [b]Reports[/b]: the app shows whether your report is sending, saved on Athena or not received (with the reason). The RESEND button appears under a failed report and never creates a duplicate.
+[/list]
+
+[h1]COMSPEC ATAK 4.24.3 Washington — plus d'alliés empilés en traînée sur la carte du téléphone / no more stacked ally symbols on the phone map[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Carte[/b] : un allié qui se déplace vite (hélicoptère, avion) ne s'affiche plus des dizaines de fois sur la carte du téléphone. Seule sa position la plus récente est gardée.
+[*] Une position périmée depuis plus de 30 minutes disparaît.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Map[/b]: an ally moving fast (helicopter, plane) is no longer shown dozens of times on the phone map. Only the latest position is kept.
+[*] An outdated position older than 30 minutes disappears.
+[/list]
+
+[h1]COMSPEC ATAK 4.24.2 Washington — « Démarrer et décoller » adapté à chaque drone / "Start and Takeoff" adapted to each drone[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Drones[/b] : le bouton « Démarrer et décoller » ne jette plus les drones au sol. Les petits drones (AR-2 Darter...) montent à la verticale avant de bouger ; les avions (Greyhawk, Ababil, Sentinel) roulent sur la piste ; le RQ-11 Raven est lancé à la main, cap droit devant.
+[*] Un avion ne reste pas immobile : une fois en l'air il tourne en orbite, et sa vitesse ne descend plus sous celle qui le fait décrocher.
+[*] Si le décollage est impossible (batterie vide, obstacle au-dessus, pas de place devant, drone déjà en vol), le téléphone l'indique dans l'app Drone et rien n'est lancé. Un drone terrestre n'a plus de bouton de décollage.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Drones[/b]: the "Start and Takeoff" button no longer throws drones into the ground. Small drones (AR-2 Darter...) climb straight up before moving; planes (Greyhawk, Ababil, Sentinel) roll along the runway; the RQ-11 Raven is hand-launched straight ahead.
+[*] A plane cannot hold still: once airborne it flies in a circle, and its speed no longer drops below the one that makes it stall.
+[*] If take-off is impossible (empty battery, obstacle above, no room in front, drone already flying), the phone says so in the Drone app and nothing is launched. A ground drone no longer has a take-off button.
+[/list]
+
+[h1]COMSPEC ATAK 4.24.1 Washington — app BDA : l'envoi à Athena se voit et se renvoie / BDA app: sending to Athena is visible and can be resent[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]App BDA[/b] : chaque bilan transmis montre son parcours dans la liste (envoi en cours, enregistré sur Athena, ou non reçu avec la raison).
+[*] Si Athena n'a pas reçu le bilan, un bouton RENVOYER apparaît. Le renvoyer ne crée pas de doublon sur le poste TOC.
+[*] Les retours passent par la ligne d'état de l'app : plus de notification à l'écran.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]BDA app[/b]: each BDA you send shows where it stands in the list (sending, saved on Athena, or not received with the reason).
+[*] If Athena did not receive the BDA, a RESEND button appears. Resending does not create a duplicate on the TOC post.
+[*] Feedback shows in the app status line: no more on-screen notification.
+[/list]
+
+[h1]COMSPEC ATAK 4.24.0 Washington — les marqueurs supprimés par le poste TOC disparaissent de votre carte / markers deleted by the TOC post disappear from your map[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Carte[/b] : quand le poste TOC supprime des marqueurs (un seul, une sélection ou une purge), ils disparaissent aussi de votre carte d'Arma, même si vous étiez absent un moment.
+[*] Rien ne s'affiche à l'écran : le marqueur s'efface simplement et votre jeu ne le renvoie pas.
+[*] Le poste TOC peut annuler une suppression pendant 15 minutes.
+[*] COMSPEC Link passe en 2.0.126.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Map[/b]: when the TOC post deletes markers (one, a selection or a purge), they also disappear from your Arma map, even if you were away for a while.
+[*] Nothing is shown on screen: the marker simply vanishes and your game does not send it back.
+[*] The TOC post can undo a deletion for 15 minutes.
+[*] COMSPEC Link is now 2.0.126.
+[/list]
+
+[h1]COMSPEC ATAK 4.23.0 Washington — le TOC peut notifier, faire sonner et localiser un téléphone / the TOC can notify, ring and locate a phone[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Poste TOC web[/b] : quand ta communauté active la fonction, le TOC peut t'envoyer un message, faire sonner ou vibrer ton téléphone de 3 à 30 secondes, ou lui demander sa position.
+[*] Le message arrive dans l'app Messages et dans le journal de l'app Alertes (carte « Alerte du TOC »), sans bandeau ni fenêtre : ton téléphone vibre selon l'urgence.
+[*] Chaque localisation ou triangulation par le TOC laisse une carte « Suivi par le TOC » avec l'heure dans l'app Alertes.
+[*] Seules les positions de la partie sont concernées : jamais ton vrai appareil ni ta vraie position.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]TOC web station[/b]: when your community turns the feature on, the TOC can send you a message, make your phone ring or vibrate for 3 to 30 seconds, or ask for its position.
+[*] The message arrives in the Messages app and in the Alerts app journal ("TOC alert" card), with no banner or popup: your phone vibrates according to the urgency.
+[*] Every locate or triangulation by the TOC leaves a "Tracked by the TOC" card with the time in the Alerts app.
+[*] Only in-game positions are involved: never your real device or your real position.
+[/list]
+
+[h1]COMSPEC ATAK 4.22.0 Washington — les fiches du portail SSE sur le téléphone / portal records on the phone[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]App Fiches[/b] (rubrique Renseignement) : les avis de recherche et les fiches de vigilance, d'identification, de renseignement et de contrôle du portail SSE, avec motif, mesures à prendre, dernier lieu connu, zone, menace, véhicules, adresses et personnes liées.
+[*] Une fiche se lit comme un document de renseignement : bandeau de classification en haut et en bas, service émetteur, menace en barre, mention « armé et dangereux ». Chacun ne voit que ce que son habilitation permet.
+[*] Mise à jour au démarrage, à l'ouverture de l'app et avec ACTUALISER ; hors ligne, la dernière version reste lisible avec l'heure de sa synchro. Filtres (genre, menace, type, zone), taille du texte et mode compact.
+[*] [b]PARTAGER[/b] : la fiche s'envoie à un équipier par Bluetooth ou SMS. Seule la référence part : il l'ouvre dans sa liste, selon son habilitation.
+[*] [b]Contrôle d'identité[/b] (SEEK II, mod COMSPEC SSE 1.13.0) : une personne sous avis de recherche est marquée « recherchée », avec la référence de l'avis et la mesure à prendre.
+[*] [b]Menu ACE[/b] : nouveau réglage personnel « Menu ACE : entrées ATAK à la racine » (catégorie ATAK · Menu ACE). Décoché, « Poste TOC », « Messages et ordres du TOC » et « ATAK : réparer l'affichage » quittent la racine du menu ACE ; le téléphone garde « Entretien > Réparer l'écran ». Coché par défaut.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Records app[/b] (Intelligence section): the SSE portal's wanted notices and vigilance, identification, intelligence and check sheets, with reason, action to be taken, last known location, zone, threat, vehicles, addresses and linked persons.
+[*] A record reads like an intelligence document: classification banner at the top and bottom, issuing service, threat bar, "armed and dangerous" mention. Everyone only sees what their clearance allows.
+[*] Refreshes at start-up, when you open the app and with REFRESH; offline, the last version stays readable with the time of its sync. Filters (kind, threat, type, zone), text size and compact mode.
+[*] [b]SHARE[/b]: send the record to a teammate by Bluetooth or SMS. Only the reference is sent: they open it in their own list, according to their clearance.
+[*] [b]Identity check[/b] (SEEK II, COMSPEC SSE mod 1.13.0): a person under a wanted notice is marked "wanted", with the notice reference and the action to be taken.
+[*] [b]ACE menu[/b]: new personal setting "ACE menu: ATAK entries at the root" (category ATAK · ACE menu). Unchecked, "TOC post", "TOC messages and orders" and "ATAK: repair the display" leave the root of the ACE menu; the phone keeps "Maintenance > Repair the screen". Checked by default.
+[/list]
+
+[h1]COMSPEC ATAK 4.21.2 Washington — accusés d'appui aérien : identifiant corrigé / air support acknowledgements: identifier fixed[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Appui aérien[/b] : une demande (9-line, 5-line, tir rapide) reçoit un identifiant simple que l'accusé du pilote retrouve toujours.
+[*] Avant, l'identifiant pouvait contenir un nombre mal écrit et Athena répondait « Not found ».
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Air support[/b]: a request (9-line, 5-line, quick fire) gets a simple identifier that the pilot's acknowledgement always finds.
+[*] Before, the identifier could contain a badly written number and Athena answered "Not found".
+[/list]
+
+[h1]COMSPEC ATAK 4.21.1 Washington — masquer les zones ne fait plus disparaître leurs marqueurs / hiding zones no longer wipes their markers[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Carte[/b] : masquer le calque « Zones Athena » (ou « Zones tactiques ») ne supprime plus les marqueurs de zone : ils sont seulement cachés sur l'ATAK.
+[*] Les réactiver les fait réapparaître tels quels, par le volet CALQUES comme par les outils de la carte.
+[*] La carte d'Arma et les autres marqueurs ne sont plus touchés par ce réglage.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Map[/b]: hiding the "Athena zones" (or "Tactical zones") layer no longer deletes zone markers: they are only hidden on the ATAK.
+[*] Turning them back on brings them back as they were, from the LAYERS panel or from the map tools.
+[*] The Arma map and other markers are no longer affected by this setting.
+[/list]
+
+[h1]COMSPEC ATAK 4.21.0 Washington — listes du SEEK II lues sur le site / SEEK II lists read from the site[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]SEEK II[/b] : le statut et le contexte d'acquisition proposés sont ceux que votre communauté a réglés sur le site.
+[*] Page ENVOI : une liste montre les dossiers ouverts sur le site ; en choisir un remplit le code dossier, la saisie à la main reste possible.
+[*] Le terminal dit d'où vient la liste : « Listes du site » avec l'heure de la synchro, ou les listes du mod si le site ne répond pas.
+[*] Les listes sont lues au début de la mission, puis à l'ouverture du terminal quand elles ont plus de dix minutes.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]SEEK II[/b]: the status and acquisition context offered are the ones your community set up on the site.
+[*] SUBMIT page: a list shows the cases open on the site; picking one fills in the case code, and you can still type it by hand.
+[*] The terminal says where the list comes from: "Site lists" with the sync time, or the mod's own lists if the site does not answer.
+[*] Lists are read when the mission starts, then when the terminal opens if they are more than ten minutes old.
+[/list]
+
+[h1]COMSPEC ATAK 4.20.0 Washington — lecteur d'empreintes animé, mini-jeux, terminal réductible / animated reader, mini-games, shrinkable terminal[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]SEEK II[/b] : les empreintes se prennent doigt par doigt sur la vitre verte (main droite, main gauche, pouces) avec balayage lumineux, crêtes qui apparaissent et jauge de qualité ; un doigt mal posé ou humide rejette la lecture.
+[*] Mini-jeux à la souris, facultatifs : doigt tenu dans la zone, réticule sur l'iris, câbles USB et ALIM à brancher, vitre à essuyer. PASSER ne bloque jamais.
+[*] Réglage « Interactions SEEK II » : aucune, simples ou complètes ; bouton INTERACTIONS sur l'accueil.
+[*] Terminal réductible : boutons TAILLE et PLACE sur l'accueil, touches + et - du pavé numérique.
+[*] Les blessures comptent : garrot, attelle, bandage, brûlure ou plaie d'un bras, bandage de tête ; les motifs apparaissent sur la fiche SEEK.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]SEEK II[/b]: fingerprints are taken finger by finger on the green glass (right hand, left hand, thumbs) with a light scan, ridges appearing and a quality gauge; a badly placed or wet finger rejects the read.
+[*] Optional mouse mini-games: finger held in the zone, reticle on the iris, USB and POWER cables to plug, glass to wipe. SKIP never blocks.
+[*] "SEEK II interactions" setting: none, basic or full; INTERACTIONS button on the home page.
+[*] Shrinkable terminal: SIZE and POSITION buttons on the home page, numpad + and - keys.
+[*] Injuries matter: tourniquet, splint, bandage, burn or wound on an arm, head bandage; the reasons show on the SEEK record.
+[/list]
+
+[h1]COMSPEC ATAK 4.19.0 Washington — signature tracée au SEEK II / drawn signature on the SEEK II[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]SEEK II[/b] : le bouton SIGNER de la page ENVOI ouvre un pad ; tracez votre signature à la souris, EFFACER pour recommencer, VALIDER pour signer la fiche.
+[*] La touche SIGN de l'appareil ouvre le même pad puis envoie la fiche avec votre signature.
+[*] La signature tracée part avec la fiche et s'affiche sur la fiche SEEK II et sur la fiche de l'identité dans le Bureau SSE.
+[*] Les écrans du SEEK II parlent comme les forces spéciales américaines : pièces, rapports de collecte, sujets, cibles, vérification d'identité, point de contrôle.
+[*] Signature trop courte ou trop chargée : l'écran du SEEK le dit sur sa ligne d'état, sans fenêtre ni alerte.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]SEEK II[/b]: the SIGN button on the SUBMIT page opens a pad; draw your signature with the mouse, CLEAR to start over, CONFIRM to sign the record.
+[*] The SIGN key on the device opens the same pad, then sends the record with your signature.
+[*] The drawn signature is sent with the record and shown on the SEEK II record and on the identity record in the SSE Office.
+[*] SEEK II screens now use US special forces wording: evidence items, collection reports, subjects, targets, identity verification, checkpoint.
+[*] Signature too short or too crowded: the SEEK II says so on its status line, with no popup or alert.
+[/list]
+
+[h1]COMSPEC ATAK 4.18.0 Washington — mode Essentiel et appareil photo / Essential mode and camera fix[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Mode Essentiel[/b] : un bouton ESSENTIEL en haut de l'écran d'accueil réduit le téléphone à la carte, au GPS, à l'itinéraire, aux ordres, au briefing, aux alertes, au drone et à la vidéo en direct (plus Réglages). Retouchez-le pour tout réafficher.
+[*] Rien n'est désinstallé ni perdu : les messages reçus vous attendent dans leur app dès que le mode est coupé. Les apps masquées quittent aussi le dock, la recherche et les bandeaux épinglés sur la carte.
+[*] Le même interrupteur est dans Réglages > Applications et dans le panneau SITUATION de la carte. Votre choix est gardé d'une mission à l'autre.
+[*] [b]Groupes[/b] : l'organisateur de la mission ou l'administrateur du serveur peut imposer le mode à tous les joueurs ; le bouton est alors grisé avec une phrase qui explique pourquoi.
+[*] [b]Appareil photo[/b] : quand une prise de vue échoue ou est interrompue, l'écran, l'interface du jeu et le menu d'actions de la molette sont toujours rendus (plus de plein écran figé ni de molette qui ne répond plus).
+[*] Si la photo n'a pas pu être prise, le téléphone le dit en une phrase : capture refusée par le jeu (qualité HDR à passer sur Moyen au moins), liaison Athena dégradée ou file d'attente pleine. Plus de « photo prise » quand il n'y a pas d'image.
+[*] Le plein écran ne s'ouvre plus sans pouvoir en sortir, et « réparer l'affichage » (action ACE) le referme aussi.
+[*] Le journal envoyé au support dit maintenant à quelle étape la prise de vue s'est arrêtée.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Essential mode[/b]: an ESSENTIAL button at the top of the home screen cuts the phone down to the map, GPS, route, orders, briefing, alerts, drone and live video (plus Settings). Touch it again to show everything.
+[*] Nothing is uninstalled or lost: received messages are waiting in their app as soon as the mode is off. Hidden apps also leave the dock, the search and the banners pinned on the map.
+[*] The same switch is in Settings > Applications and in the map's SITUATION panel. Your choice is kept from one mission to the next.
+[*] [b]Groups[/b]: the mission organiser or the server admin can impose the mode on every player; the button is then greyed out with a sentence explaining why.
+[*] [b]Camera[/b]: when a shot fails or is interrupted, the screen, the game interface and the scroll-wheel action menu are always given back (no more frozen full screen or unresponsive wheel).
+[*] If the photo could not be taken, the phone says so in one sentence: capture refused by the game (set HDR quality to Medium or higher), degraded Athena link or full queue. No more "photo taken" when there is no image.
+[*] Full screen no longer opens when you could not leave it, and "repair the display" (ACE action) closes it too.
+[*] The log sent to support now says at which step the shot stopped.
+[/list]
+
+[h1]COMSPEC ATAK 4.17.0 Washington — mini-apps sur la carte, interface renforcée / mini apps on the map, stronger interface[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Carte[/b] : cinq mini-apps à épingler, NAV (prochaine étape, distance et cap), FEUX (mission de tir en cours), MEDEVAC (étape de l'évacuation, zone de poser), ALERTES (dernière alerte) et HEURE H (compte à rebours du groupe).
+[*] Jusqu'à trois apps épinglées à la fois, Messages, SMS et Ordres compris. Dans le panneau SITUATION de la carte ou dans Réglages > Carte : touchez une app pour l'épingler, retouchez-la pour la retirer.
+[*] [b]Réglages[/b] : ceux changés depuis le téléphone (apps épinglées, langue, police, taille du téléphone, noms sur la carte) sont gardés d'une partie à l'autre.
+[*] [b]Interface[/b] : barre d'outils gardée dans la carte, petits textes plus lisibles, textes longs terminés par « … », couleurs d'état qui suivent le thème (sombre, jour, nuit JVN).
+[*] [b]Correctifs[/b] : fiche d'un relais, 9-LINE et 5-LINE vers Athena, recherche de l'App Store en anglais, filtres de l'app Debug, téléphone et batterie à la réapparition après une arrivée en cours de partie.
+[*] [b]Performance[/b] : carte plus rapide avec le calque Relais ou un plan de briefing affiché.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Map[/b]: five mini apps to pin, NAV (next step, distance and bearing), FIRES (current fire mission), MEDEVAC (evacuation step, landing zone), ALERTS (last alert) and H-HOUR (the group countdown).
+[*] Up to three pinned apps at once, Messages, SMS and Orders included. In the map's SITUATION panel or in Settings > Map: touch an app to pin it, touch it again to remove it.
+[*] [b]Settings[/b]: those changed from the phone (pinned apps, language, font, phone size, names on the map) are kept from one session to the next.
+[*] [b]Interface[/b]: toolbar kept inside the map, more readable small texts, long texts ending with "…", status colours that follow the theme (dark, day, NVG night).
+[*] [b]Fixes[/b]: relay sheet, 9-LINE and 5-LINE to Athena, App Store search in English, Debug app filters, phone and battery on respawn after joining a game in progress.
+[*] [b]Performance[/b]: faster map with the Relays layer or a briefing plan shown.
+[/list]
+
+[h1]COMSPEC ATAK 4.16.0 Washington — app épinglée sur la carte / pinned app on the map[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Carte[/b] : épinglez Messages, SMS ou Ordres dans un bandeau de la taille de celui des coordonnées, à sa droite : non lus et dernier message ou ordre. Touchez-le pour ouvrir l'app.
+[*] Choix dans le panneau SITUATION de la carte, dans Réglages > Carte, ou dans Options, Réglages de l'addon, COMSPEC, ATAK · Affichage (« App épinglée sur la carte »). Rien n'est épinglé par défaut.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Map[/b]: pin Messages, SMS or Orders in a banner the size of the coordinates banner, to its right: unread count and last message or order. Touch it to open the app.
+[*] Choose it in the map's SITUATION panel, in Settings > Map, or in Options, Addon settings, COMSPEC, ATAK · Display ("App pinned on the map"). Nothing is pinned by default.
+[/list]
+
+[h1]COMSPEC ATAK 4.15.2 Washington — flash de l'appareil photo adouci / softer camera flash[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Appareil photo[/b] : le flash ne brûle plus les photos, surtout de nuit.
+[*] Nouveau réglage « Puissance du flash » : Options, Réglages de l'addon, COMSPEC, ATAK · Affichage.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Camera[/b]: the flash no longer washes out photos, especially at night.
+[*] New "Flash power" setting: Options, Addon settings, COMSPEC, ATAK · Display.
+[/list]
+
+[h1]COMSPEC ATAK 4.15.1 Washington — mise à jour de sécurité / security update[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Sécurité[/b] : le lien entre le mod et Athena est mieux protégé contre les copies du mod. Rien ne change en jeu, rien à régler.
+[*] Les anciennes versions du mod finiront par être refusées : le téléphone demandera alors la mise à jour.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Security[/b]: the link between the mod and Athena is better protected against copies of the mod. Nothing changes in game, nothing to set up.
+[*] Older versions of the mod will eventually be refused: the phone will then ask you to update.
+[/list]
+
+[h1]COMSPEC ATAK 4.15.0 Washington — dossier mieux synchronisé, images gardées sur le PC, correctifs / dossier syncs better, images kept on your PC, fixes[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Dossier Athena[/b] : il est bien gardé à chaque partie pour l'écran des rôles (mod COMSPEC Lobby, bouton Synchroniser).
+[*] [b]Images[/b] : portraits et diapositives téléchargés restent dans Documents, dossier Arma 3 - COMSPEC. Plus de nouveau téléchargement après une mise à jour.
+[*] [b]Barre d'état[/b] : le type de liaison ne s'écrit plus par-dessus l'icône GPS.
+[*] [b]Compte rendu de fin d'opération[/b] : les réglages du site sont de nouveau pris en compte.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Athena dossier[/b]: properly saved every game for the role screen (COMSPEC Lobby mod, Synchronise button).
+[*] [b]Images[/b]: downloaded portraits and slides stay in Documents, folder Arma 3 - COMSPEC. No new download after an update.
+[*] [b]Status bar[/b]: the link type is no longer written over the GPS icon.
+[*] [b]End-of-operation report[/b]: the site's settings are taken into account again.
+[/list]
+
+[h1]COMSPEC ATAK 4.14.1 Washington — l'écran de chargement ATHENA laisse la place aux autres mods / the ATHENA loading screen yields to other mods[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] Si un autre mod a son propre écran de chargement, il s'affiche normalement : le logo ATHENA plein écran ne passe plus par-dessus. Seule la petite marque COMSPEC apparaît dans le coin.
+[*] Sans autre mod d'écran de chargement, rien ne change.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] If another mod has its own loading screen, it shows normally: the full-screen ATHENA logo no longer covers it. Only the small COMSPEC mark appears in the corner.
+[*] With no other loading screen mod, nothing changes.
+[/list]
+
+[h1]COMSPEC ATAK 4.14.0 Washington — écran de chargement ATHENA, dossier Athena à l'écran des rôles / ATHENA loading screen, Athena dossier on the role screen[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Écran de chargement[/b] : le logo ATHENA en très grand sur fond sombre, sans texte ni son.
+[*] [b]Écran des rôles[/b] (avec le mod COMSPEC Lobby) : votre dossier Athena s'affiche sur le poste que vous prenez, avec indicatif, nom, unité, qualifications et portrait. Il apparaît à partir de la deuxième connexion.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Loading screen[/b]: the ATHENA logo very large on a dark background, with no text and no sound.
+[*] [b]Role screen[/b] (with the COMSPEC Lobby mod): your Athena dossier shows on the slot you take, with callsign, name, unit, qualifications and portrait. It appears from the second connection on.
+[/list]
+
+[h1]COMSPEC ATAK 4.13.0 Washington — goniométrie recoupée, relais refaits, vérification de la configuration / direction finding that locates, relays redone, configuration check[/h1]
+
+[b]Redémarrez complètement Arma 3 après la mise à jour. / Restart Arma 3 completely after the update.[/b]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Goniométrie[/b] : relevez la même émission depuis deux endroits et le téléphone place un point estimé, avec son cercle d'erreur, sur la carte.
+[*] [b]Zones[/b] : un plan peut n'arriver qu'à l'entrée dans la zone, et le TOC est prévenu quand un équipier y entre ou en sort.
+[*] [b]Réseau faible[/b] : les photos attendent, les messages passent. La barre d'état affiche FAIBLE.
+[*] [b]Statut[/b] : une vérification de la configuration liste le téléphone, le réseau, les relais et la batterie, avec le correctif sous chaque point. L'administrateur voit si sa mission a des relais.
+[*] [b]App Wave Relay refaite[/b] : elle dit où vous en êtes et pourquoi il n'y a pas de réseau. Sans relais en service à portée, pas de réseau radio.
+[*] [b]TOC[/b] : il voit qui parle à la radio et sur quelle fréquence, la console du poste est refaite et la vue satellite est plus fluide.
+[*] [b]Caméras IP[/b] posées dans l'éditeur : elles apparaissent dans Vidéo live et dans le TOC.
+[*] [b]Petit téléphone[/b] : il suit enfin les réglages d'icônes de la carte.
+[*] [b]Drones ennemis[/b] : plus détectés par défaut. Poser son téléphone sur un socle de recharge demande d'en avoir un sur soi.
+[*] [b]Alertes de camp[/b] : elles ne peuvent plus être envoyées au nom d'un autre camp.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Direction finding[/b]: take a bearing on the same emission from two places and the phone drops an estimated point, with its error circle, on the map.
+[*] [b]Zones[/b]: a plan can arrive only when you enter the area, and the TOC is told when a teammate enters or leaves it.
+[*] [b]Weak network[/b]: photos wait, messages go through. The status bar shows LOW.
+[*] [b]Status[/b]: a configuration check lists the phone, the network, the relays and the battery, with the fix under each point. The administrator sees whether the mission has relays.
+[*] [b]Wave Relay app redone[/b]: it tells you where you stand and why there is no network. With no working relay in range, there is no radio network.
+[*] [b]TOC[/b]: it sees who is talking on the radio and on which frequency, the station console is redone and the satellite view is smoother.
+[*] [b]IP cameras[/b] placed in the editor: they show up in Live Feed and in the TOC.
+[*] [b]Small phone[/b]: it finally follows the map icon settings.
+[*] [b]Enemy drones[/b]: no longer detected by default. Putting your phone on a charging dock requires carrying one.
+[*] [b]Side alerts[/b]: they can no longer be sent in the name of another side.
+[/list]
+
+[h1]COMSPEC ATAK 4.12.0 Washington — postes, droits et journal de la salle TOC, TOC pilotable par script / stations, rights and journal of the TOC room, TOC driven by script[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Postes, droits et journal de la salle TOC[/b] : chaque PC du TOC devient un poste (chef de quart, opérations, renseignement, feux, logistique, transmissions). Seuls le chef de quart et le Zeus changent les écrans et la salle ; les autres joueurs du camp lisent, tiennent un poste et écrivent dans les registres.
+[*] [b]Journal des actions[/b] : chaque changement d'écran, de salle ou de poste est noté avec son auteur. Le chef de quart et le Zeus le lisent dans une fenêtre à copier.
+[*] [b]Verrou de salle[/b] : le chef de quart verrouille la salle le temps d'un briefing. Le verrou se lève tout seul à la relève ou au départ de son auteur.
+[*] [b]Relève[/b] : le sortant propose la relève, l'entrant la signe près du PC et reçoit un résumé (demandes ouvertes, pertes, prochaines lignes de la liste d'exécution).
+[*] [b]Vous pouvez piloter le TOC par script[/b] : les créateurs de mission créent des salles et des écrans, changent les affichages et les textes, verrouillent la salle et suivent ce qui s'y passe, sans téléphone ni Athena.
+[*] [b]Salle mieux gardée[/b] : copie de secours de la sauvegarde, dispositions de salle réutilisables d'une mission à l'autre, export de diagnostic pour le support.
+[*] [b]Couleurs de nuit[/b] : les fenêtres du TOC s'assombrissent quand le soleil est couché (réglage « Thème des écrans TOC »). Les écrans muraux suivront.
+[*] [b]Réglages[/b] : « Droits de la salle TOC » permet de revenir à l'ancien fonctionnement, où tout le camp règle la salle.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Stations, rights and journal of the TOC room[/b]: every TOC PC becomes a station (watch chief, operations, intelligence, fires, logistics, signals). Only the watch chief and Zeus change the screens and the room; the other players of the side read, hold a station and write in the logs.
+[*] [b]Action journal[/b]: every screen, room or station change is noted with its author. The watch chief and Zeus read it in a window you can copy from.
+[*] [b]Room lock[/b]: the watch chief locks the room for the time of a briefing. The lock lifts by itself at the handover or when its author leaves.
+[*] [b]Handover[/b]: the outgoing player offers the handover, the incoming player signs it near the PC and gets a summary (open requests, casualties, next lines of the execution checklist).
+[*] [b]You can drive the TOC by script[/b]: mission makers create rooms and screens, change displays and texts, lock the room and follow what happens in it, with no phone and no Athena.
+[*] [b]A better kept room[/b]: backup copy of the save, room layouts reusable from one mission to the next, diagnostic export for support.
+[*] [b]Night colours[/b]: the TOC windows dim when the sun has set ("TOC screen theme" setting). Wall screens will follow.
+[*] [b]Settings[/b]: "TOC room rights" lets you go back to the previous behaviour, where the whole side sets up the room.
+[/list]
+
+[h1]COMSPEC ATAK 4.11.0 Washington — le TOC fonctionne sans téléphone / the TOC works without a phone[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Toute la force sur le mur[/b] : les écrans du TOC et le PC du poste montrent les joueurs, véhicules, hélicoptères et drones du camp, même si personne n'a de téléphone ATAK.
+[*] [b]Plus de « perdu » à tort[/b] : une unité vivante et vue par le jeu est en direct. L'état d'un téléphone ne compte que pour ce téléphone.
+[*] [b]Messages et ordres sans téléphone[/b] : menu ACE sur soi, « Messages et ordres du TOC ». Vous lisez les messages du poste, vos ordres et les réponses à vos demandes, et vous accusez un ordre d'un clic.
+[*] [b]Pertes[/b] : toute unité du camp tuée est comptée, plus seulement les porteurs d'un téléphone.
+[*] [b]Caméra de casque[/b] : la caméra d'un joueur sans téléphone peut passer sur un écran (réglage du serveur, activé par défaut).
+[*] [b]Réglage « Source des positions du TOC »[/b] : Mixte (par défaut), Jeu ou Réseau ATAK. Choisissez Réseau ATAK pour garder le comportement d'avant.
+[*] [b]Indicatifs, pas pseudos[/b] : le TOC écrit l'indicatif Athena du joueur, sinon son groupe et son rang (« Alpha 1-1 · 2 »). Le pseudo Steam n'apparaît que si le serveur coche « Afficher le pseudo Steam ».
+[*] [b]Salle mieux protégée[/b] : un joueur ne peut plus écrire dans la salle d'un autre camp.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]The whole force on the wall[/b]: TOC screens and the post PC show the side's players, vehicles, helicopters and drones, even if nobody carries an ATAK phone.
+[*] [b]No more wrong “lost”[/b]: a living unit seen by the game is live. A phone's state only matters for that phone.
+[*] [b]Messages and orders without a phone[/b]: ACE self menu, “TOC messages and orders”. You read the post's messages, your orders and the answers to your requests, and you acknowledge an order in one click.
+[*] [b]Casualties[/b]: every unit of the side that is killed is counted, not only phone carriers.
+[*] [b]Helmet camera[/b]: the camera of a player without a phone can go on a screen (server setting, on by default).
+[*] [b]“TOC position source” setting[/b]: Mixed (default), Game or ATAK network. Pick ATAK network to keep the previous behaviour.
+[*] [b]Callsigns, not Steam names[/b]: the TOC writes the player's Athena callsign, otherwise his group and rank in it (“Alpha 1-1 · 2”). The Steam name only shows if the server checks “Show the Steam name”.
+[*] [b]Better protected room[/b]: a player can no longer write into another side's room.
+[/list]
+
+[h1]COMSPEC ATAK 4.9.0 Washington — console du poste TOC refaite, tout le TOC sans téléphone / TOC station console rebuilt, the whole TOC without a phone[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Console refaite[/b] : la console du poste TOC prend tout l'écran.
+[*] [b]Quatre rubriques[/b] : Situation, Conduite, Plans et Salle, à gauche, comme sur la console web.
+[*] [b]Sans téléphone[/b] : la console marche sans aucun téléphone ATAK.
+[*] [b]Toutes les unités[/b] : la carte montre aussi les unités qui n'ont pas de téléphone.
+[*] [b]Zoom[/b] : deux boutons, la molette et le pavé numérique.
+[*] [b]Échelle et nord[/b] : ils sont dessinés sur la carte.
+[*] [b]Calques[/b] : joueurs, IA, véhicules, aéronefs, comptes rendus, plan, relais et couverture se cochent un par un.
+[*] [b]Fiche d'unité[/b] : un clic sur une unité donne sa grille, sa vitesse, sa santé et ses munitions.
+[*] [b]Suivre et tracer[/b] : la carte peut rester centrée sur une unité et dessiner son chemin.
+[*] [b]Demandes au poste[/b] : une MEDEVAC, un appui ou un ravitaillement s'inscrit depuis la console.
+[*] [b]Comptes rendus au poste[/b] : l'opérateur envoie un compte rendu au camp depuis la console.
+[*] [b]Main courante[/b] : quatre boutons inscrivent une entrée en un clic.
+[*] [b]Plans[/b] : les outils de dessin ont leur rubrique, avec la liste des éléments du plan.
+[*] [b]Mur d'images[/b] : un bouton met tous les écrans de la salle sur la situation.
+[*] [b]Diffusion[/b] : un écran peut être recopié sur tous les autres.
+[*] [b]Raccourcis[/b] : F1 à F4 changent de rubrique.
+[*] [b]Recherche[/b] : taper une grille centre de nouveau la carte.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Rebuilt console[/b]: the TOC station console takes the whole screen.
+[*] [b]Four sections[/b]: Situation, Operations, Plans and Room, on the left, like the web console.
+[*] [b]No phone needed[/b]: the console works without any ATAK phone.
+[*] [b]Every unit[/b]: the map also shows units that carry no phone.
+[*] [b]Zoom[/b]: two buttons, the wheel and the numpad.
+[*] [b]Scale and north[/b]: they are drawn on the map.
+[*] [b]Layers[/b]: players, AI, vehicles, aircraft, reports, plan, relays and coverage are ticked one by one.
+[*] [b]Unit card[/b]: a click on a unit gives its grid, speed, health and ammunition.
+[*] [b]Follow and trail[/b]: the map can stay centred on a unit and draw its path.
+[*] [b]Requests at the station[/b]: a MEDEVAC, fire support or resupply is logged from the console.
+[*] [b]Reports at the station[/b]: the operator sends a report to the side from the console.
+[*] [b]Log[/b]: four buttons write an entry in one click.
+[*] [b]Plans[/b]: the drawing tools have their own section, with the list of plan items.
+[*] [b]Video wall[/b]: one button puts every screen of the room on the situation.
+[*] [b]Broadcast[/b]: one screen can be copied to all the others.
+[*] [b]Shortcuts[/b]: F1 to F4 switch section.
+[*] [b]Search[/b]: typing a grid centres the map again.
+[/list]
+
+[h1]COMSPEC ATAK 4.8.0 Washington — tableau des écrans du TOC, diffusion et mire, écrans qui ne clignotent plus / TOC screens table, broadcast and test card, screens that no longer flicker[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Tableau des écrans[/b] : une fenêtre liste tous les écrans du TOC, dalle par dalle, dans l'éditeur, au Zeus et en jeu.
+[*] [b]Choisir la source[/b] : pour chaque dalle, vous choisissez ce qu'elle montre : carte, satellite, caméras, escouade, horloge, texte, mire.
+[*] [b]Tout générer d'un coup[/b] : un bouton pose une salle complète, un autre donne un flux standard à chaque écran de la salle.
+[*] [b]Dispositions[/b] : les murs d'images et l'écran incurvé ont douze dispositions prêtes (carte et caméras, quatre vues, surveillance…).
+[*] [b]Diffusion[/b] : un écran peut être recopié sur toute la salle en même temps, avec un témoin EN DIRECT.
+[*] [b]Mire[/b] : un écran sans source affiche une mire de barres de couleur avec son titre et l'heure.
+[*] [b]Aucun signal[/b] : un écran sans données affiche une carte fixe AUCUN SIGNAL au lieu d'un contenu à moitié vide.
+[*] [b]Écrans qui ne clignotent plus[/b] : la vue satellite, les caméras et les écrans à moitié cachés ne s'éteignent plus et ne se rallument plus sans arrêt.
+[*] [b]Vue satellite plus légère[/b] : la vue satellite ne fait plus saccader le jeu, et un réglage « Qualité de la vue satellite » (Désactivée, Basse, Moyenne, Haute) permet de l'alléger encore.
+[*] [b]Zeus[/b] : poser un module TOC en Zeus ne vous ramène plus à la vue de votre personnage.
+[*] [b]Module Écran TOC[/b] : chaque usage pose un nouvel écran ; « Retirer » est un choix à part, jamais proposé d'office.
+[*] [b]Textes des bandeaux[/b] : les lettres ne sont plus étirées ni coupées ; un texte court reste centré, un texte long défile.
+[*] [b]Écrire un texte[/b] : vous pouvez enfin écrire le texte des bandeaux et écrans, avec le nouveau module « Afficher un texte » et des messages tout prêts.
+[*] [b]Connecté, pas « perdu »[/b] : un joueur connecté et immobile n'est plus marqué « perdu » sur les écrans.
+[*] [b]En-tête des écrans[/b] : l'écran affiche ce qu'il montre (Satellite, Horloge…), plus le nom anglais du modèle.
+[*] [b]Diapositives[/b] : une diapositive du Briefing ne laisse plus l'écran noir.
+[*] [b]Menu des écrans[/b] : le menu ACE est rangé par thèmes (Afficher, Disposition, Source, Écran, Salle) et montre l'état en cours.
+[*] [b]Écrans éloignés[/b] : les écrans éloignés ou cachés ne consomment plus de ressources à s'allumer et s'éteindre.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Screens table[/b]: one window lists every TOC screen, panel by panel, in the editor, in Zeus and in game.
+[*] [b]Choose the source[/b]: for each panel, choose what it shows: map, satellite, cameras, squad, clock, text, test card.
+[*] [b]Generate everything at once[/b]: one button places a complete room, another gives every screen of the room a standard feed.
+[*] [b]Layouts[/b]: video walls and the curved screen have twelve ready layouts (map and cameras, four views, surveillance…).
+[*] [b]Broadcast[/b]: one screen can be copied to the whole room at the same time, with a LIVE tally.
+[*] [b]Test card[/b]: a screen without a source shows a colour-bar test card with its title and the time.
+[*] [b]No signal[/b]: a screen without data shows a steady NO SIGNAL card instead of half-empty content.
+[*] [b]Screens no longer flicker[/b]: the satellite view, cameras and half-hidden screens no longer switch off and on endlessly.
+[*] [b]Lighter satellite view[/b]: the satellite view no longer makes the game stutter, and a "Satellite view quality" setting (Disabled, Low, Medium, High) lets you lighten it further.
+[*] [b]Zeus[/b]: placing a TOC module in Zeus no longer throws you back to your character's view.
+[*] [b]TOC Screen module[/b]: every use places a new screen; "Remove" is a separate choice, never offered by default.
+[*] [b]Strip texts[/b]: letters are no longer stretched or cut; a short text stays centred, a long text scrolls.
+[*] [b]Write a text[/b]: you can finally write the text of strips and screens, with the new "Show a text" module and ready-made messages.
+[*] [b]Connected, not "lost"[/b]: a connected player standing still is no longer shown as "lost" on the screens.
+[*] [b]Screen header[/b]: the screen displays what it shows (Satellite, Clock…), no longer the English name of the model.
+[*] [b]Slides[/b]: a Briefing slide no longer leaves the screen black.
+[*] [b]Screen menu[/b]: the ACE menu is sorted by theme (Show, Layout, Source, Screen, Room) and shows the current state.
+[*] [b]Distant screens[/b]: distant or hidden screens no longer use resources switching on and off.
+[/list]
+
+[h1]COMSPEC ATAK 4.7.2 Washington — le poste TOC sur le PC s'affiche de nouveau / the TOC post shows on the PC again[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]PC du poste TOC[/b] : il s'ouvre de nouveau avec ses onglets, ses boutons et sa barre de dessin.
+[*] [b]Carte du PC[/b] : elle montre de nouveau le poste et les groupes du camp, sans message d'erreur à l'écran.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]TOC post PC[/b]: it opens again with its tabs, its buttons and its drawing bar.
+[*] [b]PC map[/b]: it shows the post and the side's groups again, with no error message on screen.
+[/list]
+
+[h1]COMSPEC ATAK 4.7.1 Washington — menu ACE des écrans du TOC réparé, écran qui se règle tout seul / ACE menu of TOC screens fixed, screens set themselves up[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Menu ACE des écrans[/b] : l'interaction ACE revient sur tous les écrans et postes PC du TOC. Elle avait disparu en 4.7.0.
+[*] [b]Écran posé, écran prêt[/b] : un écran posé s'allume et se configure tout seul, que vous le posiez dans l'éditeur, en Zeus, par un module ou par un script.
+[*] [b]Bon affichage d'office[/b] : carte et flux sur un écran, horloges sur le bandeau horloge, texte sur le bandeau LED, nom d'escouade sur la plaque, console sur un poste PC.
+[*] [b]Salle trouvée toute seule[/b] : l'écran se relie à la salle la plus proche ; s'il n'y en a pas, une salle « TOC 1 » est créée.
+[*] [b]Salle TOC complète[/b] : le module pose de nouveau toute la salle, y compris quand le serveur n'a pas le mod à jour.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Screen ACE menu[/b]: ACE interaction is back on every TOC screen and PC station. It had disappeared in 4.7.0.
+[*] [b]Placed screen, ready screen[/b]: a placed screen lights up and configures itself, whether you place it in the editor, in Zeus, with a module or with a script.
+[*] [b]Right display by default[/b]: map and feed on a screen, clocks on the clock strip, text on the LED strip, squad name on the name plate, console on a PC station.
+[*] [b]Room found by itself[/b]: the screen links to the nearest room; if there is none, a "TOC 1" room is created.
+[*] [b]Complete TOC room[/b]: the module places the whole room again, including when the server does not run the up-to-date mod.
+[/list]
+
+[h1]COMSPEC ATAK 4.7.0 Washington — relais refaits en 3D, salle TOC posée en entier, écrans géants, bris d'écran réalistes / relays rebuilt in 3D, TOC room placed in full, giant screens, realistic screen damage[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Pylônes et mâts[/b] : les relais sont redessinés comme de vrais sites (treillis, échelle, plates-formes, câbles, clôture, feux rouges la nuit), avec de nouveaux modèles : monopôle 30 m, pylône haubané 60 m, pylône de toit, mât sur trépied et mât sur remorque. Peinture au choix.
+[*] [b]Relais déguisés en arbre[/b] : un faux pin (28 m et 15 m) et un faux palmier (22 m) : un arbre de loin, des antennes entre les branches de près.
+[*] [b]Antennes murales[/b] : des antennes à fixer sur un mur, un poteau ou un toit ; ce sont de vrais relais.
+[*] [b]Caméras IP[/b] : une famille de caméras à poser (dôme, tube infrarouge, thermique, mini-dôme…).
+[*] [b]Salle serveur[/b] : baies, coffrets, chemins de câbles et climatiseur à poser dans l'éditeur et en Zeus.
+[*] [b]Voyants et destruction[/b] : un voyant montre l'état de chaque relais (en service, dégradé, brouillé, éteint) ; un pylône détruit se plie et tombe.
+[*] [b]Relais plus légers[/b] : les modèles des relais pèsent environ 33 Mo de moins, et la carte de couverture se recalcule bien plus vite.
+[*] [b]Changement : brouilleur GPS[/b] : un brouilleur GPS seul ne crée plus de zone blanche sur la couverture du réseau.
+[*] [b]Changement : relais M12 et M20[/b] : ce sont maintenant des mâts tactiques verts ; les missions existantes les gardent à leur place.
+[*] [b]Salle TOC complète[/b] : le module pose enfin toute la salle sur le sol, dans Eden comme dans Zeus : mur d'images, grands écrans, bandeaux, plaques de nom, bureaux, chaises et PC, tous liés à la même salle.
+[*] [b]Dedans ou dehors[/b] : contre un mur et sous un plafond, la salle utilise les écrans muraux et suspendus ; en extérieur, des écrans sur pied les remplacent.
+[*] [b]Taille annoncée[/b] : la place que prend chaque salle (petite, moyenne, grande) est écrite dans le module, et le Zeus lit le résultat de la pose dans sa ligne de retour.
+[*] [b]Texte sur les écrans[/b] : nouvel affichage « Texte » dans le style du bandeau horloge. Vous écrivez vos messages (couleur, durée, clignotement), ils passent à tour de rôle et défilent s'ils sont trop longs.
+[*] [b]Écrans géants[/b] : bandeaux LED de 2,4 m et 4,8 m, écran 136 pouces, mur LED 220 pouces, murs vidéo 4x3, 5x3 et 6x4, écrans suspendus doubles et triples, grand écran incurvé de 7 m.
+[*] [b]Postes PC[/b] : postes fixes complets (1, 2, 3 écrans ou écran incurvé) qui servent de PC du poste, et un module « Poste opérateur » qui pose bureau, chaise et poste d'un coup.
+[*] [b]Anciens écrans refaits[/b] : téléviseur, écrans sur trépied, moniteur, toiles de projection, vidéoprojecteur et PC portable ont de nouveaux modèles ; les missions existantes les gardent.
+[*] [b]Bris d'écran du téléphone[/b] : treize façons de casser le verre (fêlure fine, toile, coin écrasé, impact de balle, eau sous le verre…), posées là où le téléphone a été touché.
+[*] [b]Pannes et bugs d'affichage[/b] : pixels morts, lignes de couleur, tache d'encre qui grandit, zone tactile morte, et de courts bugs après un choc. Tout se règle ou se coupe dans les options.
+[*] [b]Sang plus crédible[/b] : plus sombre, il se dilue sous la pluie, s'accumule en bas de l'écran et reste dans les fêlures après un coup de chiffon.
+[*] [b]Poste TOC et Athena[/b] : chronos, main courante, liste d'exécution, pertes, demandes et FLASH du poste en jeu se voient en direct sur le poste TOC web d'Athena, et ce que fait l'opérateur web arrive en jeu.
+[*] [b]Plans d'opération[/b] : un plan préparé sur Athena s'envoie en jeu et apparaît dans l'app Plan des téléphones, sur le PC du poste et sur les écrans de la salle.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Towers and masts[/b]: relays are redrawn as real sites (lattice, ladder, platforms, cables, fence, red lights at night), with new models: 30 m monopole, 60 m guyed mast, rooftop tower, tripod mast and trailer mast. Pick the paint.
+[*] [b]Tree-disguised relays[/b]: a fake pine (28 m and 15 m) and a fake palm (22 m): a tree from afar, antennas among the branches up close.
+[*] [b]Wall antennas[/b]: antennas to fix on a wall, a pole or a roof; they are real relays.
+[*] [b]IP cameras[/b]: a family of cameras to place (dome, infrared bullet, thermal, mini dome…).
+[*] [b]Server room[/b]: racks, cabinets, cable trays and an AC unit to place in the editor and in Zeus.
+[*] [b]Status lights and destruction[/b]: a light shows the state of each relay (running, degraded, jammed, off); a destroyed tower bends and falls.
+[*] [b]Lighter relays[/b]: the relay models are about 33 MB lighter, and the coverage map recomputes much faster.
+[*] [b]Change: GPS jammer[/b]: a GPS jammer alone no longer creates a dead zone in the network coverage.
+[*] [b]Change: M12 and M20 relays[/b]: they are now green tactical masts; existing missions keep them in place.
+[*] [b]Complete TOC room[/b]: the module finally places the whole room on the ground, in Eden and in Zeus: video wall, big screens, strips, name plates, desks, chairs and computers, all linked to the same room.
+[*] [b]Indoors or outdoors[/b]: against a wall and under a ceiling, the room uses the wall and hanging screens; outdoors, screens on stands replace them.
+[*] [b]Stated size[/b]: the space each room takes (small, medium, large) is written in the module, and the Zeus reads the result of the placement in the feedback line.
+[*] [b]Text on screens[/b]: a new "Text" display in the look of the clock strip. You write your messages (colour, duration, blinking), they are shown in turn and scroll when they are too long.
+[*] [b]Giant screens[/b]: 2.4 m and 4.8 m LED strips, a 136-inch screen, a 220-inch LED wall, 4x3, 5x3 and 6x4 video walls, double and triple hanging screens, a 7 m curved screen.
+[*] [b]PC stations[/b]: complete desktop stations (1, 2, 3 screens or a curved screen) that work as the post PC, and an "Operator station" module that places desk, chair and station in one go.
+[*] [b]Older screens remade[/b]: the TV, tripod screens, monitor, projection screens, projector and laptop have new models; existing missions keep them.
+[*] [b]Phone screen damage[/b]: thirteen ways to break the glass (hairline crack, spider web, crushed corner, bullet impact, water under the glass…), placed where the phone was hit.
+[*] [b]Display faults and glitches[/b]: dead pixels, coloured lines, a growing ink blot, a dead touch zone, and short glitches after a shock. Everything can be tuned or turned off in the options.
+[*] [b]More believable blood[/b]: darker, it thins out in the rain, pools at the bottom of the screen and stays in the cracks after a wipe.
+[*] [b]TOC and Athena[/b]: the in-game post's timers, duty log, execution checklist, casualties, requests and FLASH show live on Athena's web TOC, and what the web operator does reaches the game.
+[*] [b]Operation plans[/b]: a plan prepared on Athena can be sent into the game and appears in the phones' Plan app, on the post PC and on the room screens.
+[/list]
+
+[h1]COMSPEC ATAK 4.6.0 Washington — écrans TOC réglables dans Eden et Zeus, allumés avec un serveur plus ancien / TOC screens set up in Eden and Zeus, lit with an older server[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Réglage des écrans[/b] : chaque écran du TOC se règle dans Eden (attributs de l'objet) et dans Zeus (double-clic, fenêtre « Configurer l'écran ») : nom, camp, affichage, dalles d'un mur, luminosité, salle, distance d'affichage, test de l'image et copie vers d'autres écrans.
+[*] [b]Serveur plus ancien[/b] : les écrans TOC s'allument même si le serveur a une version plus ancienne du mod. Le téléphone explique pourquoi, avec la version du serveur et la vôtre, et prévient que l'écran n'est pas sauvegardé par le serveur.
+[*] [b]Ouvrir le PC du poste[/b] : l'action est toujours là, en tête du menu ACE de l'écran, à la molette, dans l'app Poste TOC du téléphone et au clic droit du Zeus.
+[*] [b]Carte photo[/b] : la carte en photo satellite ne saccade plus.
+[*] [b]Zoom de la carte mini[/b] : zoomer ou dézoomer le téléphone en petit (ou avec « Suivre ma position ») garde la carte centrée sur vous, même en véhicule.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Screen settings[/b]: every TOC screen is set up in Eden (object attributes) and in Zeus (double-click, "Configure the screen" window): name, side, display, wall panels, brightness, room, display distance, picture test and copy to other screens.
+[*] [b]Older server[/b]: TOC screens light up even when the server runs an older version of the mod. The phone explains why, with the server's version and yours, and warns that the screen is not saved by the server.
+[*] [b]Open the post PC[/b]: the action is always there, at the top of the screen's ACE menu, on the scroll wheel, in the phone's TOC Post app and in the Zeus right-click menu.
+[*] [b]Photo map[/b]: the satellite photo map no longer stutters.
+[*] [b]Mini map zoom[/b]: zooming the phone in its small view (or with "Follow my position") in or out keeps the map centred on you, even in a vehicle.
+[/list]
+
+[h1]COMSPEC ATAK 4.5.0 Washington — TOC au look professionnel, satellite devenu console ISR / Professional-looking TOC, satellite becomes an ISR console[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Nouveau look du TOC[/b] : tous les écrans muraux et le PC du poste ont le rendu d'une vraie salle d'opérations, lisible de loin : en-tête avec heures ZULU et locale, tableaux en colonnes nettes, états en couleur, plus aucun texte coupé ni chevauché.
+[*] [b]Carte et horloge du poste[/b] : carte plus claire (quadrillage numéroté, noms des groupes qui ne se recouvrent plus, légende, échelle et nord), heure ZULU en très grand, mosaïque des caméras avec DIRECT et PAS DE SIGNAL.
+[*] [b]PC du poste[/b] : onglets sur deux rangées en haut, onglet choisi bien visible, un titre et un état par onglet, boutons et listes au même style.
+[*] [b]Satellite : console ISR[/b] : image plein cadre sous le HUD d'un vrai capteur (réticule, échelle, zoom, grille, altitude, heure ZULU). La nuit, l'image passe en thermique blanc chaud au lieu de rester noire.
+[*] [b]Capteurs[/b] : AUTO, JOUR, NUIT, thermique blanc chaud, noir chaud et deux fusions qui ajoutent les contours des bâtiments.
+[*] [b]Pointage et zoom[/b] : visez une grille tapée, cliquez sur la carte ou suivez un groupe ; zoom de 0,25× à 8× à la molette. Inscrivez la vue à la main courante ou posez un repère visible par tout le camp.
+[*] [b]Sur le mur[/b] : envoyez l'image du satellite sur l'écran mural de votre choix.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]New TOC look[/b]: every wall screen and the post laptop look like a real operations room, readable from a distance: a header with ZULU and local times, tables in clean columns, coloured statuses, no more clipped or overlapping text.
+[*] [b]Post map and clock[/b]: a clearer map (numbered grid, group labels that no longer overlap, legend, scale and north arrow), ZULU time in large print, a camera mosaic with LIVE and NO SIGNAL.
+[*] [b]Post laptop[/b]: tabs on two rows at the top, the chosen tab clearly shown, a title and status for every tab, buttons and lists in the same style.
+[*] [b]Satellite: ISR console[/b]: a full-frame image under the HUD of a real sensor (reticle, scale, zoom, grid, elevation, ZULU time). At night the image switches to white-hot thermal instead of staying black.
+[*] [b]Sensors[/b]: AUTO, DAY, NIGHT, white-hot thermal, black-hot and two fused modes that add building outlines.
+[*] [b]Tasking and zoom[/b]: aim at a typed grid, click on the map or follow a group; zoom from 0.25× to 8× with the mouse wheel. Log the view in the duty log or place a marker the whole side can see.
+[*] [b]On the wall[/b]: send the satellite image to the wall screen of your choice.
+[/list]
+
+[h1]COMSPEC ATAK 4.4.1 Washington — écrans TOC visibles, PC du poste lisible, carte Classique fidèle / TOC screens that show up, readable TOC laptop, faithful Classic map[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Écrans TOC posés[/b] : les nouveaux écrans TOC (murs d'images, écrans 98 et 65 pouces, horloge, plaque de nom) apparaissent dans Eden et Zeus, et c'est bien l'écran choisi qui est posé.
+[*] [b]Écrans d'autres objets[/b] : l'écran blanc de salle de briefing, les écrans sur trépied, l'ordinateur multi-écran et l'écran tactique servent d'écran TOC (menu ACE « Utiliser comme écran TOC »).
+[*] [b]Écrans TOC affichés[/b] : tous les affichages se dessinent, en texte lisible, et seulement quand vous êtes près de l'écran et face à lui. Réglage « Distance d'affichage des écrans TOC » (25 m par défaut).
+[*] [b]PC du poste TOC[/b] : boutons rangés et lisibles, vue satellite visible la nuit, zoom à la molette et image qui se déplace à la souris.
+[*] [b]Carte Classique[/b] : le fond CLASSIQUE est la carte du jeu, comme avec la touche M, et le premier de la liste.
+[*] [b]Radio de données (MPU5)[/b] : la page est plus claire, avec l'état en haut et les réglages rangés par thème.
+[*] [b]Licence[/b] : un bouton « Ouvrir la note de service » apparaît partout où la licence n'est pas encore acceptée.
+[*] [b]Centre Zeus[/b] : chaque joueur affiche sa vraie version du mod, comparée à celle du serveur.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Placed TOC screens[/b]: the new TOC screens (video walls, 98 and 65 inch screens, clock, name plate) show up in Eden and Zeus, and the screen you picked is the one placed.
+[*] [b]Screens from other objects[/b]: the white briefing room screen, tripod screens, the multi-screen computer and the tactical screen work as TOC screens (ACE menu "Use as a TOC screen").
+[*] [b]Displayed TOC screens[/b]: every display is drawn, with readable text, and only when you are close to the screen and facing it. Setting "TOC screen display distance" (25 m by default).
+[*] [b]TOC post laptop[/b]: tidy, readable buttons, a satellite view you can see at night, mouse wheel zoom and an image you drag with the mouse.
+[*] [b]Classic map[/b]: the CLASSIC background is the game map, as with the M key, and first in the list.
+[*] [b]Data radio (MPU5)[/b]: the page is clearer, with the status at the top and settings grouped by theme.
+[*] [b]Licence[/b]: an "Open the service note" button shows wherever the licence is not accepted yet.
+[*] [b]Zeus Centre[/b]: each player shows their real mod version, compared to the server's.
+[/list]
+
+[h1]COMSPEC ATAK 4.4.0 Washington — salle TOC en jeu, sang sur l'écran, carte Classique, traçage d'un numéro / TOC room in game, blood on the screen, Classic map, number tracing[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Salle TOC prête[/b] : le module « Salle TOC complète » pose une salle déjà câblée : murs d'images, grands écrans (98 et 65 pouces, murs de 4 et 6 écrans), horloge, bureaux et PC. Les écrans se posent aussi un par un dans Eden et en Zeus.
+[*] [b]Écrans de la salle[/b] : vue satellite en direct (jour, vision nocturne, thermique), horloge ZULU, escouade, mosaïque des caméras, main courante, pertes et demandes. Au PC, onglet SALLE, cliquez un écran pour choisir ce qu'il montre et dessinez sur la carte : vos traits arrivent sur les téléphones.
+[*] [b]Sang sur l'écran[/b] : le téléphone se salit selon vos blessures, de quelques gouttes à un écran presque rouge. Réglage « Sang sur l'écran : quantité maximale ».
+[*] [b]Carte Classique[/b] : le fond CLASSIQUE est la vraie carte du jeu, la même qu'avec la touche M. Chaque fond a sa description sous les boutons.
+[*] [b]Carte plus fluide[/b] : le fond photo ou satellite se charge petit à petit et ne fige plus le jeu au zoom. Nouveau réglage « Mesure des performances (journal) » si le téléphone rame.
+[*] [b]Tracer un numéro[/b] : app GE, onglet TRAÇAGE, « TRACER LE NUMÉRO » : une zone apparaît sur la carte, petite en ville, large en campagne, téléphones des IA compris. Suivez-le, partagez-le au groupe ou au TOC.
+[*] [b]BFT[/b] : l'ORBAT d'Athena de votre unité s'affiche de nouveau ; s'il ne peut pas être lu, le téléphone dit pourquoi et montre les groupes de jeu.
+[*] [b]Apps Fichiers et Ma couverture[/b] : une recherche répond toujours (fiche, « Aucun enregistrement » ou erreur avec « Réessayer ») ; « Synchroniser avec Athena » récupère vos couvertures sans fichier à déplacer.
+[*] [b]Synchroniser avec le web[/b] : action du menu ACE du téléphone qui envoie son contenu à Athena. Rien ne part sans la case « Autoriser la synchronisation du téléphone avec Athena » dans les options.
+[*] [b]ATHENA Configuration[/b] : un seul bouton dans le menu Échap regroupe l'état de la liaison, le dépannage, le réalisme et les extensions du SSE.
+[*] [b]Centre Zeus[/b] : onglets lisibles, plus de boutons vides ni de textes qui se chevauchent, étiquettes réglées par cases à cocher.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Ready TOC room[/b]: the "Complete TOC room" module places a room already wired up: video walls, big screens (98 and 65 inches, walls of 4 and 6 screens), a clock, desks and laptops. Screens can also be placed one by one in Eden and in Zeus.
+[*] [b]Room screens[/b]: live satellite view (day, night vision, thermal), ZULU clock, squad, camera mosaic, duty log, casualties and requests. On the laptop, ROOM tab, click a screen to choose what it shows and draw on the map: your lines reach the phones.
+[*] [b]Blood on the screen[/b]: the phone gets dirty according to your wounds, from a few drops to an almost red screen. Setting "Blood on the screen: maximum amount".
+[*] [b]Classic map[/b]: the CLASSIC background is the real game map, the same as with the M key. Each background has its description under the buttons.
+[*] [b]Smoother map[/b]: the photo or satellite background loads bit by bit and no longer freezes the game when zooming. New setting "Performance measurement (log)" if the phone stutters.
+[*] [b]Trace a number[/b]: EW app, TRACE tab, "TRACE THE NUMBER": an area appears on the map, small in town, large in the countryside, AI phones included. Follow it, share it with the group or the TOC.
+[*] [b]BFT[/b]: your unit's Athena ORBAT shows again; if it cannot be read, the phone says why and shows the game groups.
+[*] [b]Files and My cover apps[/b]: a search always answers (record, "No record" or an error with "Retry"); "Sync with Athena" fetches your covers without moving a file.
+[*] [b]Sync with the web[/b]: phone ACE menu action that sends its content to Athena. Nothing leaves without the "Allow phone sync with Athena" box in the options.
+[*] [b]ATHENA Configuration[/b]: a single button in the Esc menu gathers the link state, troubleshooting, realism and SSE extensions.
+[*] [b]Zeus Centre[/b]: readable tabs, no more empty buttons or overlapping text, labels set with checkboxes.
+[/list]
+
+[h1]COMSPEC ATAK 4.3.0 Washington — drones armés, apps à l'horizontale, carte lisible, centre Zeus, app Fichiers / armed drones, landscape apps, readable map, Zeus centre, Records app[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Carte[/b] : les noms des unités, des repères et des villes restent lisibles à tous les zooms et ne se chevauchent plus. Réglez-les dans Réglages > Carte.
+[*] [b]Drones armés[/b] : prenez la main d'un drone armé depuis l'app Drone, mettez-le en orbite, marquez une cible et il tire seul ; le mode Rechercher et tuer vous propose les cibles qu'il repère.
+[*] [b]Horizontale[/b] : téléphone en main à l'horizontale, les apps s'affichent sur deux colonnes au lieu d'une longue liste.
+[*] [b]Véhicules[/b] : une unité à bord d'un hélicoptère ou d'un véhicule apparaît avec la silhouette de son engin, et l'équipage n'est compté qu'une fois.
+[*] [b]Fichiers[/b] : nouvelle app pour vérifier une personne, un document ou une plaque ; le bouton SCANNER d'un document y mène avec le numéro déjà rempli.
+[*] [b]Écran[/b] : le reflet de la vitre ne clignote plus quand vous touchez l'écran, et le téléphone tremble d'un seul bloc quand il vibre.
+[*] [b]Zeus[/b] : le centre Zeus ne cache plus la liste de droite ; son onglet SERVEUR montre l'état de la partie, et des étiquettes au-dessus des joueurs signalent ce qui ne va pas.
+[*] [b]Messages[/b] : plus rien ne s'affiche par-dessus le jeu, tout arrive dans les notifications du téléphone.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Map[/b]: unit, marker and town names stay readable at every zoom and no longer overlap. Adjust them in Settings > Map.
+[*] [b]Armed drones[/b]: take control of an armed drone from the Drone app, put it in orbit, mark a target and it fires on its own; Hunter-killer mode proposes the targets it spots.
+[*] [b]Landscape[/b]: with the phone in hand and held sideways, apps show two columns instead of one long list.
+[*] [b]Vehicles[/b]: a unit aboard a helicopter or a vehicle shows with its vehicle's silhouette, and the crew is counted only once.
+[*] [b]Records[/b]: a new app to check a person, a document or a plate; a document's SCANNER button leads there with the number already filled in.
+[*] [b]Screen[/b]: the glass glare no longer flickers when you touch the screen, and the phone shakes as one piece when it vibrates.
+[*] [b]Zeus[/b]: the Zeus centre no longer hides the right-hand list; its SERVER tab shows the state of the game, and labels above players flag what is wrong.
+[*] [b]Messages[/b]: nothing pops up over the game any more, everything arrives in the phone notifications.
+[/list]
+
+[h1]COMSPEC ATAK 4.2.1 Washington — téléphone plus fluide, apps plus claires, réseau relais expliqué, ordres aux IA / smoother phone, clearer apps, explained relay network, AI orders[/h1]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Fluidité[/b] : toucher une app, Accueil ou Retour fait réagir l'écran tout de suite ; changer de page ne refait plus les fêlures ni la saleté ; dans Messages et SMS, un message reçu s'ajoute au fil sans redessiner la page. Le téléphone monte en fondu quand vous le sortez (Réglages > Animations et sons).
+[*] [b]Tâches[/b] : ordres à traiter en tête, terminés en bas, filtre À traiter / Terminés / Tous ; une consigne longue se déplie.
+[*] [b]Annulation[/b] : TOUT EFFACER (Itinéraire) et VIDER LE JOURNAL (Alertes) s'annulent pendant 8 secondes.
+[*] [b]Médical, Recherchés, Numéros[/b] : blessés graves non soignés en tête, avec distance et cap ; recherche par nom dans Recherchés et dans l'annuaire.
+[*] [b]Navigation[/b] : la touche retour ferme l'écran ouvert au lieu de quitter l'app ; Statut et Itinéraire se mettent à jour seuls ; un écran vide dit quoi faire.
+[*] [b]Réseau relais[/b] : hors maillage, le téléphone nomme le lien qui manque et sa cause (relief, distance, bâtiments) avec un conseil ; la carte le montre par un trait rouge en tirets. Les bâtiments comptent entre deux radios ; quand un relais tombe, le réseau se coupe environ 3 secondes avant de repasser par un autre. Tout se règle dans Échap > Réalisme.
+[*] [b]Coques[/b] : iPhone 17 Pro sans liseré noir, V2 Enhanced totalement opaque, écran aux coins arrondis avec un léger reflet de vitre (Réglages > Thème et écran > Reflet du verre), touches de la coque à leur vraie place.
+[*] [b]Ordres aux IA[/b] : « Ensuite… » met un ordre en file derrière l'ordre en cours, règle de tir (tir libre, riposte seulement, halte au feu), occuper un bâtiment, depuis la carte du téléphone et le PC du poste TOC ; le groupe signale lui-même ses contacts.
+[*] [b]Fiche d'une unité[/b] (carte) : à bord d'un engin, sa silhouette, son nom et ses tuiles place, altitude sol, vitesse, cap, carburant, à bord ; à pied, grille, distance, azimut, dernier signal ; pastilles APTE / EN VOL ; plus rien de coupé.
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Smoothness[/b]: tapping an app, Home or Back makes the screen react at once; changing page no longer rebuilds the cracks or the dirt; in Messages and SMS, an incoming message is added to the thread without redrawing the page. The phone fades in when you take it out (Settings > Animations and sounds).
+[*] [b]Tasks[/b]: orders to handle first, finished ones at the bottom, To do / Done / All filter; a long order expands.
+[*] [b]Undo[/b]: CLEAR ALL (Route) and CLEAR LOG (Alerts) can be cancelled for 8 seconds.
+[*] [b]Medical, Target Deck, Numbers[/b]: untreated serious casualties first, with distance and heading; search by name in Target Deck and in the directory.
+[*] [b]Navigation[/b]: the back key closes the open screen instead of leaving the app; Status and Route update on their own; an empty screen says what to do.
+[*] [b]Relay network[/b]: out of the mesh, the phone names the missing link and its cause (terrain, distance, buildings) with advice; the map shows it as a dashed red line. Buildings count between two radios; when a relay goes down, the network drops for about 3 seconds before switching to another. Everything is set in Esc > Realism.
+[*] [b]Phone cases[/b]: iPhone 17 Pro without the black outline, V2 Enhanced fully opaque, screen with rounded corners and a light glass reflection (Settings > Theme and screen > Glass reflection), case keys at their real place.
+[*] [b]AI orders[/b]: "Then…" queues an order behind the current one, rules of engagement (weapons free, return fire only, hold fire), garrison a building, from the phone map and the TOC station PC; the group reports its own contacts.
+[*] [b]Unit card[/b] (map): aboard a vehicle, its silhouette, its name and seat, altitude above ground, speed, heading, fuel, on-board tiles; on foot, grid, distance, bearing, last signal; FIT / AIRBORNE pills; nothing cut off any more.
+[/list]
+
+[h1]COMSPEC ATAK 4.2.0 Washington — carte tactique, SMS, bilan de l'année, dépannage MPU / tactical map, SMS, year in review, MPU troubleshooting[/h1]
+[quote]
+[b]Important / Important :[/b] ce pack contient COMSPEC Link 2.0.123 : mettez à jour, quittez Arma 3 complètement, puis relancez. / This pack contains COMSPEC Link 2.0.123: update, fully quit Arma 3, then restart.
+[/quote]
+
+[h2]Français[/h2]
+[list]
+[*] [b]Correctif important[/b] : après un retour au menu puis une nouvelle partie, des textes et des couleurs disparaissaient dans les apps (lignes vides dans Comptes rendus, ligne distance / cap / altitude manquante sous la carte). Corrigé.
+[*] [b]Carte[/b] : style tactique par défaut (pions à anneau, plaques de nom, routes à flèche, zones hachurées, mesure avec distance). Contacts reconnaissables à leur forme : losange ennemi, carré neutre, cercle ami. Position ancienne estompée avec son âge. Fiche de contact refaite (MARQUER, PARTAGER, Y ALLER).
+[*] [b]Téléphones tracés[/b] : plus d'étiquette « infanterie amie » ; icône d'émetteur et mention « téléphone ».
+[*] [b]Équipe (BFT)[/b] : symboles qui ne recouvrent plus les indicatifs, légendes sous le tableau, fiche de droite qui ne disparaît plus.
+[*] [b]Messages[/b] : nouvelle app SMS de joueur à joueur ; sans réseau, le SMS part au retour du signal.
+[*] [b]Radio MPU[/b] : icône dans la barre du téléphone. Nouveau [b]DÉPANNAGE MPU[/b] (app Réseau) : l'assistant vérifie le réglage serveur, votre radio, TeamSpeak, la MPU5, le pont radio, le maillage et la fréquence d'un camarade, montre le maillon cassé et copie un rapport pour Discord.
+[*] [b]Bilan de l'année[/b] et [b]Vidéo YouTube[/b] (désactivée par défaut, activée par l'administrateur).
+[*] [b]Ma couverture[/b] : générez-la sur Athena, téléchargez le fichier, importez-la sans connexion. Raccourci QR « Sur mon téléphone » de retour dans la barre de la carte.
+[*] [b]FIRES court et CAS[/b] : choix de l'unité à appeler ; CAS lisible dans les trois thèmes.
+[*] [b]Réglages du serveur[/b] : chaque réglage de Échap > Réalisme est expliqué avec un exemple.
+[*] [b]Retiré[/b] : l'action ACE « Mesurer tension et SpO2 ».
+[/list]
+
+[h2]English[/h2]
+[list]
+[*] [b]Important fix[/b]: after going back to the menu and starting a new game, texts and colours vanished in the apps (empty rows in Reports, missing distance / heading / altitude line under the map). Fixed.
+[*] [b]Map[/b]: tactical style by default (ring pawns, name plates, routes with an arrow, hatched zones, measure with distance). Contacts told apart by shape: diamond enemy, square neutral, circle friend. Old positions dimmed with their age. Contact card redone (MARK, SHARE, GO THERE).
+[*] [b]Traced phones[/b]: no more "friendly infantry" label; transmitter icon and "phone" label.
+[*] [b]Team (BFT)[/b]: symbols no longer cover callsigns, legends under the table, the right-hand card no longer disappears.
+[*] [b]Messages[/b]: new player-to-player SMS app; with no network, the SMS goes out when the signal returns.
+[*] [b]MPU radio[/b]: icon in the phone status bar. New [b]MPU TROUBLESHOOTING[/b] (Network app): the assistant checks the server setting, your radio, TeamSpeak, the MPU5, the radio bridge, the mesh and a teammate's frequency, shows the broken link and copies a report for Discord.
+[*] [b]Year in review[/b] and [b]YouTube video[/b] (off by default, turned on by the admin).
+[*] [b]My cover[/b]: generate it on Athena, download the file, import it offline. The "On my phone" QR shortcut is back in the map toolbar.
+[*] [b]Quick FIRES and CAS[/b]: pick the unit to call; CAS readable in all three themes.
+[*] [b]Server settings[/b]: every Esc > Realism setting is explained with an example.
+[*] [b]Removed[/b]: the ACE action "Measure blood pressure and SpO2".
+[/list]
+
 [h1]COMSPEC ATAK — Mise à jour 4.1.1.AG - Washington[/h1]
 [b]Publication : 09/11/2026[/b]
 [quote]

@@ -39,7 +39,7 @@ Identités livrées :
 - Téléphone sur le gilet : modèle `data/vest_phone.p3d` (classe `COMSPEC_ATAK_VestPhone`, sélections `camo` et `patch`), exporté par `tools/model_vest_phone.py` (Blender + extension « Arma 3 Object Builder », GPL-3, non livrée) ; textures `vest_phone*_co.paa` par `gen_assets.vest_phone_atlas`. Orientation à régler en jeu si besoin : `COMSPEC_ATAK_VestDirUp = [[dir], [up]]`.
 - Modèles de téléphone (`COMSPEC_ATAK_PhoneModel` : `s7`, `rugged`, `iphone`) et tablette de bord (`tablet`) : rendus par `tools/render_phones.py`, même ouverture d'écran que le S7.
 - Accessoires : `COMSPEC_ATAK_PowerBank` (`fn_powerBank`), `COMSPEC_ATAK_NvgFilter` et lueur des écrans (`fn_screenGlow`, réglage serveur « Lueur des écrans la nuit »). Effacement d'urgence et téléphone extractible en cas de capture : `fn_phoneSecurity`.
-- Véhicules : `fn_vehicleTerminal` (tablette de bord, réglage serveur « Tablette des véhicules », objet `COMSPEC_ATAK_VehicleKit`), `fn_vehicleGateway` (passerelle, PC mobile ; portées par mission `COMSPEC_ATAK_GwRange = [4000, 10000]`).
+- Véhicules : `fn_vehicleTerminal` (tablette de bord, réglage serveur « Tablette dans les véhicules » : tous ou aucun ; l'objet `COMSPEC_ATAK_VehicleKit` est retiré de l'offre depuis 4.28.0, classe gardée cachée et sans effet), `fn_vehicleGateway` (passerelle, PC mobile ; portées par mission `COMSPEC_ATAK_GwRange = [4000, 10000]`).
 
 ## Socle de recharge CS-10
 
@@ -106,7 +106,7 @@ Rendus « 3D oblique » et « Plan » : mosaïque par hauteur (sans `--no-mosaic
 - Sans Arma 3 Tools (Linux ou Windows) : `hemtt build` depuis `Sources/`, puis copier
   `Sources/.hemttout/build/addons/comspec_atak_native_main.pbo` vers `@COMSPEC_ATAK_Native/addons/main.pbo`.
   Les pylônes relais 3D sont dans un PBO à part : `comspec_atak_native_towers.pbo` vers `@COMSPEC_ATAK_Native/addons/towers.pbo`
-  (modèles et textures : `tools/gen_tower_textures.py`, `tools/model_relay_towers.py`).
+  (modèles et textures : `tools/relay_tex.py`, `tools/model_relay_towers.py`, `tools/model_relay_kits.py`).
   Les objets d'inventaire 3D aussi : `comspec_atak_native_items.pbo` vers `@COMSPEC_ATAK_Native/addons/items.pbo`
   (`tools/gen_item_textures.py`, `tools/model_items.py`).
   `hemtt check` vérifie la config et le SQF.
@@ -127,4 +127,4 @@ Rendus « 3D oblique » et « Plan » : mosaïque par hauteur (sans `--no-mosaic
 
 ## Envoyer ses logs
 
-Dans le dossier du mod, double-cliquez sur `Envoyer_mes_logs.bat`. Il prépare `COMSPEC_logs_<date>.zip` sur le Bureau avec les deux derniers `.rpt` d'Arma (`%LOCALAPPDATA%\Arma 3`) et les deux derniers journaux COMSPEC Link (`%LOCALAPPDATA%\Arma 3\COMSPEC\logs`). Les mots de passe, jetons et liens de webhook sont masqués dans la copie. Il reste à glisser le .zip dans un sujet bugs ou help du Discord.
+Prenez les deux derniers `.rpt` d'Arma (`%LOCALAPPDATA%\Arma 3`) et les deux derniers journaux COMSPEC Link (`%LOCALAPPDATA%\Arma 3\COMSPEC\logs`). Avant de les poster, ouvrez-les et retirez tout mot de passe, jeton ou lien de webhook. Il reste à les glisser dans un sujet bugs ou help du Discord.

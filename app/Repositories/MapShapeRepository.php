@@ -31,6 +31,14 @@ class MapShapeRepository
             $params[] = $since;
             $params[] = $since;
         }
+        // Cycle de 24 h : tracés du cycle en cours et tracés épinglés seulement.
+        $cycleStart = \App\Services\Atak\MarkerCycle\AtakMarkerCycleFilter::cutoff($tenantId);
+        if ($cycleStart !== null) {
+            $sql .= \App\Services\Atak\MarkerCycle\AtakMarkerCycleFilter::SHAPE_SQL;
+            $params[] = $cycleStart;
+        }
+        // Corbeille du poste TOC : un tracé supprimé (annulable 15 minutes) n'est plus servi.
+        $sql .= \App\Services\AtakToc\Purge\TocSoftDelete::liveSql($this->pdo());
         $sql .= ' ORDER BY id';
         $stmt = $this->pdo()->prepare($sql);
         $stmt->execute($params);
@@ -40,7 +48,7 @@ class MapShapeRepository
 
     public function get(int $tenantId, int $id): ?array
     {
-        $stmt = $this->pdo()->prepare('SELECT * FROM atak_map_shapes WHERE tenant_id = ? AND id = ?');
+        $stmt = $this->pdo()->prepare('SELECT * FROM atak_map_shapes WHERE tenant_id = ? AND id = ?' . \App\Services\AtakToc\Purge\TocSoftDelete::liveSql($this->pdo()));
         $stmt->execute([$tenantId, $id]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         return $row ? $this->normalizeShape($row) : null;
@@ -110,6 +118,36 @@ class MapShapeRepository
         $stmt = $this->pdo()->prepare('DELETE FROM atak_map_shapes WHERE tenant_id = ? AND id = ?');
         $stmt->execute([$tenantId, $id]);
         return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * Remet un tracé effacé en masse (annulation) sous son numéro, dans sa communauté et sa carte d'origine.
+     *
+     * @param array<string, mixed> $row ligne telle que renvoyée par list()
+     */
+    public function restoreRow(int $tenantId, int $mapId, array $row): bool
+    {
+        $id = (int) ($row['id'] ?? 0);
+        $uid = substr(trim((string) ($row['shape_uid'] ?? '')), 0, 64);
+        if ($id < 1 || $uid === '') {
+            return false;
+        }
+        $check = $this->pdo()->prepare('SELECT tenant_id, map_id FROM atak_map_shapes WHERE id = ? OR (tenant_id = ? AND map_id = ? AND shape_uid = ?)');
+        $check->execute([$id, $tenantId, $mapId, $uid]);
+        $found = $check->fetch(PDO::FETCH_ASSOC);
+        if ($found) {
+            return (int) $found['tenant_id'] === $tenantId && (int) $found['map_id'] === $mapId;
+        }
+        $enc = static fn ($v): ?string => $v === null ? null : (is_string($v) ? $v : json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $this->pdo()->prepare(
+            'INSERT INTO atak_map_shapes (id, tenant_id, map_id, mission_id, shape_uid, type, label, color, stroke, fill_opacity, created_by, visible_to, geometry, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $id, $tenantId, $mapId, $row['mission_id'] ?? null, $uid, (string) ($row['type'] ?? 'POINT'), $row['label'] ?? null,
+            (string) ($row['color'] ?? '#3388ff'), (int) ($row['stroke'] ?? 2), (float) ($row['fill_opacity'] ?? 0.15),
+            $row['created_by'] ?? null, $enc($row['visible_to'] ?? null), $enc($row['geometry'] ?? '{}') ?? '{}', $enc($row['meta'] ?? null),
+        ]);
+
+        return true;
     }
 
     public function deleteByUid(int $tenantId, int $mapId, string $shapeUid): bool

@@ -8,6 +8,7 @@
       Accessoires ▸ batterie externe, filtre d'écran JVN
       Passerelle du véhicule ▸ relais, poste de commandement, couper (équipage) ; aussi sur les véhicules (dehors)
       Relais ATAK (sur l'objet relais) ▸ état, couper, allumer, changer la batterie
+      Synchroniser avec le web (mon téléphone) / Synchroniser le téléphone saisi (IA), fn_phoneSync
       Effacement d'urgence
       Débrancher le câble DL-7 (pendant une extraction)
       Radio de données (liaison réaliste, fn_mpuLink) ▸ relier à la MPU5 (câble / Wi-Fi), batterie
@@ -31,7 +32,7 @@ private _add = {
 // l'ATAK remis à zéro quand il ne s'ouvre plus ou qu'un cadre reste à l'écran (fn_vehicleKeys « repair », 2.9.41).
 [["ACE_SelfActions"], "COMSPEC_ATAK_Repair", "ATAK : réparer l'affichage", "\z\comspec_atak_native\addons\main\data\logo_atak.paa",
     { [{ ["repair"] call comspec_atak_native_fnc_vehicleKeys; }] call comspec_atak_native_fnc_nextFrame; },
-    { _player isEqualTo _target && {([player] call comspec_atak_native_fnc_hasDevice) || {[player] call comspec_atak_native_fnc_aircrewTerminal} || {!isNull ([] call comspec_atak_native_fnc_display)}} }] call _add;
+    { _player isEqualTo _target && {missionNamespace getVariable ["comspec_atak_native_ace_root", true]} && {([player] call comspec_atak_native_fnc_hasDevice) || {[player] call comspec_atak_native_fnc_aircrewTerminal} || {!isNull ([] call comspec_atak_native_fnc_display)}} }] call _add;
 
 [_root, "COMSPEC_ATAK_Back", "Voir l'arrière", "", { [{ [] call comspec_atak_native_fnc_backView; }] call comspec_atak_native_fnc_nextFrame; }] call _add;
 
@@ -181,21 +182,6 @@ missionNamespace setVariable ["COMSPEC_ATAK_GwKids", _gwKids];
         { ["can", _target] call comspec_atak_native_fnc_vehicleGateway },
         { [_target] call (missionNamespace getVariable "COMSPEC_ATAK_GwKids") }] call comspec_atak_native_fnc_aceAction;
     [_x, 0, ["ACE_MainActions"], _a, true] call ace_interact_menu_fnc_addActionToClass;
-    // Kit terminal (réglage serveur « avec le kit installé ») : tablette durcie posée dans le véhicule.
-    private _k = ["COMSPEC_ATAK_VehKit", "Installer le terminal ATAK", "\z\comspec_atak_native\addons\main\data\item_vehiclekit.paa", {
-        params ["_target", "_player"];
-        [8, [_target, _player], {
-            (_this select 0) params ["_v", "_p"];
-            if !("COMSPEC_ATAK_VehicleKit" in (items _p)) exitWith {};
-            _p removeItem "COMSPEC_ATAK_VehicleKit";
-            _v setVariable ["COMSPEC_ATAK_VehTerm", true, true];
-            ["INFO", "Terminal ATAK installé : l'équipage a la tablette de bord", 4, 30] call comspec_atak_native_fnc_notify;
-        }, {}, ("Installation du terminal ATAK…" call comspec_atak_native_fnc_tr)] call ace_common_fnc_progressBar;
-    }, {
-        (missionNamespace getVariable ["comspec_atak_native_vehicle_terminal", "all"]) isEqualTo "kit" && {alive _target}
-            && {!(_target getVariable ["COMSPEC_ATAK_VehTerm", false])} && {"COMSPEC_ATAK_VehicleKit" in (items _player)}
-    }] call comspec_atak_native_fnc_aceAction;
-    [_x, 0, ["ACE_MainActions"], _k, true] call ace_interact_menu_fnc_addActionToClass;
 } forEach ["LandVehicle", "Ship", "Helicopter"];
 
 // Relais du réseau ATAK (module « Poser un relais » ou Overwatch), sur l'objet relais : état, couper, allumer, batterie.
@@ -210,7 +196,7 @@ missionNamespace setVariable ["COMSPEC_ATAK_GwKids", _gwKids];
         _x params ["_id", "_name", "_code", "_cond"];
         [_cls, 0, _path, [_id, _name, "", _code, _cond] call comspec_atak_native_fnc_aceAction, true] call ace_interact_menu_fnc_addActionToClass;
     } forEach [
-        ["COMSPEC_ATAK_RelayInfo", "État du relais", { ["info", _target] call comspec_atak_native_fnc_relayNet; }, { true }],
+        ["COMSPEC_ATAK_RelayInfo", "Voir l'état du relais", { ["info", _target] call comspec_atak_native_fnc_relayNet; }, { true }],
         ["COMSPEC_ATAK_RelayOff", "Couper le relais", { ["power", [_target, "off"]] call comspec_atak_native_fnc_relayNet; }, { _target getVariable ["COMSPEC_AtakRelayOn", true] }],
         ["COMSPEC_ATAK_RelayOn", "Allumer le relais", { ["power", [_target, "on"]] call comspec_atak_native_fnc_relayNet; }, { !(_target getVariable ["COMSPEC_AtakRelayOn", true]) }],
         ["COMSPEC_ATAK_RelayBatt", "Changer la batterie", {
@@ -218,6 +204,15 @@ missionNamespace setVariable ["COMSPEC_ATAK_GwKids", _gwKids];
         }, { private _b = _target getVariable ["COMSPEC_AtakRelayBatt", -1]; _b isEqualType 0 && {_b >= 0} && {_b < 95} }]
     ];
 } forEach ["Static", "Thing", "LandVehicle", "Ship", "Air"];
+
+// Synchroniser avec le web (fn_phoneSync) : mon téléphone, ou le téléphone d'IA saisi ouvert. Masqué en ATAK local ;
+// licence, liaison, accord du joueur et interdiction de la mission sont revérifiés au clic (refus expliqué dans le téléphone).
+[_root, "COMSPEC_ATAK_SyncWeb", "Synchroniser avec le web", "\z\comspec_atak_native\addons\main\data\logo_atak.paa",
+    { ["own"] call comspec_atak_native_fnc_phoneSync; },
+    { ([] call comspec_atak_native_fnc_athenaMode) isNotEqualTo "off" && {[_player, true] call comspec_atak_native_fnc_hasDevice} }] call _add;
+[_root, "COMSPEC_ATAK_SyncSeized", "Synchroniser le téléphone saisi", "\z\comspec_atak_native\addons\main\data\logo_atak.paa",
+    { ["seized"] call comspec_atak_native_fnc_phoneSync; },
+    { ([] call comspec_atak_native_fnc_athenaMode) isNotEqualTo "off" && {["seizedOk"] call comspec_atak_native_fnc_phoneSync} }] call _add;
 
 [_root, "COMSPEC_ATAK_Wipe", "<t color='#e5483a'>Effacement d'urgence</t>", "", { ["wipe"] call comspec_atak_native_fnc_phoneSecurity; },
     { !(["wiped"] call comspec_atak_native_fnc_phoneSecurity) }] call _add;
@@ -228,6 +223,8 @@ missionNamespace setVariable ["COMSPEC_ATAK_GwKids", _gwKids];
 
 // Radio de données (liaison réaliste, fn_mpuLink) : relier le téléphone à la MPU5, batterie.
 ["aceInit"] call comspec_atak_native_fnc_mpuLink;
+// Clés du maillage (fn_meshKeys) : charger les clés, effacement d'urgence, rechargement à distance, sous « Radio de données ».
+["aceInit"] call comspec_atak_native_fnc_meshKeys;
 // Caméras IP fixes : « Caméras > Poser une caméra » et actions sur la caméra posée (fn_camAction).
 ["aceInit"] call comspec_atak_native_fnc_camAction;
 // Antennes transportables : « Équipement > Déployer » et « Replier l'antenne » sur l'objet posé (fn_antennaKit).

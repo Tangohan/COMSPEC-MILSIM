@@ -9,9 +9,12 @@ use App\Core\Response;
 use App\Core\Session;
 use App\Repositories\UnitRepository;
 use App\Repositories\UserRepository;
+use App\Support\GuardsBackOfficeRight;
 
 class TeamAdminController
 {
+    use GuardsBackOfficeRight;
+
     private const TYPE = 'team';
 
     public function __construct(
@@ -21,6 +24,9 @@ class TeamAdminController
 
     public function index(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         if (!$tenantId) {
             return Response::redirect(url('login'));
@@ -40,6 +46,9 @@ class TeamAdminController
 
     public function create(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         if (!$tenantId) {
             return Response::redirect(url('login'));
@@ -56,13 +65,16 @@ class TeamAdminController
 
     public function store(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         if (!$tenantId) {
             return Response::redirect(url('login'));
         }
         $name = trim((string) $request->input('name'));
         $slugInput = trim((string) $request->input('slug'));
-        $effectiveSlug = $slugInput !== '' ? $slugInput : $this->slugify($name);
+        $effectiveSlug = $slugInput !== '' ? $slugInput : UnitRepository::slugFromName($name, '');
         if ($effectiveSlug === '') {
             $effectiveSlug = 'equipe';
         }
@@ -88,6 +100,10 @@ class TeamAdminController
             Session::flash('error', 'Le nom est requis.');
             return Response::redirect(url('back-office/organisation/structure?ouvrir=equipe'));
         }
+        if (($lengthError = UnitRepository::fieldLengthError($data)) !== null) {
+            Session::flash('error', $lengthError);
+            return Response::redirect(url('back-office/organisation/structure?ouvrir=equipe'));
+        }
         if ($this->unitRepository->slugExists($tenantId, $effectiveSlug)) {
             Session::flash('error', 'Cette adresse courte est déjà utilisée.');
             return Response::redirect(url('back-office/organisation/structure?ouvrir=equipe'));
@@ -105,6 +121,9 @@ class TeamAdminController
 
     public function show(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         $id = (int) ($params['id'] ?? 0);
         if (!$tenantId || !$id) {
@@ -133,6 +152,9 @@ class TeamAdminController
 
     public function edit(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         $id = (int) ($params['id'] ?? 0);
         if (!$tenantId || !$id) {
@@ -156,6 +178,9 @@ class TeamAdminController
 
     public function update(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         $id = (int) ($params['id'] ?? 0);
         if (!$tenantId || !$id) {
@@ -166,9 +191,18 @@ class TeamAdminController
             Session::flash('error', 'Équipe introuvable.');
             return Response::redirect(url('back-office/teams'));
         }
-        $slug = trim((string) $request->input('slug')) ?: $this->slugify(trim((string) $request->input('name')));
+        $slug = trim((string) $request->input('slug')) ?: UnitRepository::slugFromName(trim((string) $request->input('name')), '');
         if ($slug && $this->unitRepository->slugExists($tenantId, $slug, $id)) {
             Session::flash('error', 'Cette adresse courte est déjà utilisée.');
+            return Response::redirect(url('back-office/teams/' . $id . '/edit'));
+        }
+        $lengthError = UnitRepository::fieldLengthError([
+            'name' => trim((string) $request->input('name')),
+            'slug' => $slug,
+            'code' => $request->input('code') ?: null,
+        ]);
+        if ($lengthError !== null) {
+            Session::flash('error', $lengthError);
             return Response::redirect(url('back-office/teams/' . $id . '/edit'));
         }
         $showPublic = $request->input('show_on_public_page') ? 1 : 0;
@@ -199,6 +233,9 @@ class TeamAdminController
 
     public function delete(Request $request, array $params = []): Response
     {
+        if (($denied = $this->guardBackOfficeRight($request)) !== null) {
+            return $denied;
+        }
         $tenantId = (int) Session::get('tenant_id');
         $id = (int) ($params['id'] ?? 0);
         if (!$tenantId || !$id) {
@@ -212,11 +249,5 @@ class TeamAdminController
         $this->unitRepository->delete($id, $tenantId);
         Session::flash('success', 'Équipe supprimée.');
         return Response::redirect(url('back-office/teams'));
-    }
-
-    private function slugify(string $name): string
-    {
-        $slug = preg_replace('/[^a-z0-9]+/i', '-', trim($name));
-        return strtolower(trim($slug, '-') ?: 'equipe');
     }
 }

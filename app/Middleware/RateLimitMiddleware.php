@@ -23,6 +23,16 @@ final class RateLimitMiddleware
     /** GET /api/* par compte web et par minute : 25/s, de quoi garder trois onglets carte / Overwatch ouverts. */
     public const WEB_POLL_MAX_PER_MIN = 1500;
 
+    /** Pages du paquet d'identité par appelant et par minute (usage normal : 5 pages toutes les 2 min au plus). */
+    public const IDENTITY_PACK_MAX_PER_MIN = 60;
+
+    /** Contrôles N3 en ligne d'un papier par appelant et par minute (un par contrôle d'un joueur). */
+    public const IDENTITY_LOOKUP_MAX_PER_MIN = 240;
+    public const DSE_RESOLVE_MAX_PER_MIN = 30;
+
+    public const LOGIN_MAX_REQUESTS_PER_IP = 30;
+    public const LOGIN_WINDOW_SECONDS = 300;
+
     public function __construct(
         private FileRateLimiter $limiter = new FileRateLimiter()
     ) {
@@ -38,7 +48,17 @@ final class RateLimitMiddleware
             return $next($request);
         }
         [$max, $window, $rateKey] = $rules;
-        if ($this->limiter->tooManyAttempts($rateKey, $max, $window)) {
+        $strict = $method === 'POST' && in_array($path, ['/login', '/forgot-password', '/reset-password'], true);
+        try {
+            $limited = $this->limiter->tooManyAttempts($rateKey, $max, $window, $strict);
+        } catch (\RuntimeException) {
+            error_log('Authentication rate limit storage unavailable');
+            return (new Response())->setStatusCode(503)
+                ->header('Retry-After', '30')
+                ->header('Cache-Control', 'no-store')
+                ->setBody('Service de connexion temporairement indisponible.');
+        }
+        if ($limited) {
             // Temps qui reste avant la remise à zéro de la fenêtre fixe, et non la fenêtre entière (NET-027) : la DLL
             // et Tacmap attendaient jusqu'à 60 s de trop. Plafond de 120 s gardé : rien n'est annoncé plus long qu'avant.
             $retry = max(1, min(120, $this->limiter->secondsUntilReset($rateKey, $window)));
@@ -75,6 +95,20 @@ final class RateLimitMiddleware
             '/api/atak/terrain/contours',
         ], true)) {
             return [30, 60, 'rl:atak_terrain_overlay:' . $path . ':ip:' . $ip];
+        }
+
+        // Registre d'identité, lectures chères : plafonds larges propres à chaque route, jamais atteints en partie
+        // normale (paquet chargé au début de la mission puis au plus toutes les 2 min, 5 pages au plus).
+        if ($method === 'GET' && $path === '/api/sse/identity/pack') {
+            return [self::IDENTITY_PACK_MAX_PER_MIN, 60, 'rl:sse_idpack:' . $this->gameActorKey($uid, $ip)];
+        }
+        if ($method === 'GET' && $path === '/api/sse/identity/documents/lookup') {
+            return [self::IDENTITY_LOOKUP_MAX_PER_MIN, 60, 'rl:sse_idlookup:' . $this->gameActorKey($uid, $ip)];
+        }
+
+        // Résolution d'un DSE : plafond serré par acteur (session ou clé du jeu), contre l'énumération des numéros.
+        if ($method === 'GET' && str_starts_with($path, '/api/sse/v1/dse/')) {
+            return [self::DSE_RESOLVE_MAX_PER_MIN, 60, 'rl:sse_dse:' . $this->gameActorKey($uid, $ip)];
         }
 
         // Sondages GET de l'API pendant une partie : plafond large, seulement contre un client emballé (boucle sans
@@ -138,7 +172,7 @@ final class RateLimitMiddleware
         }
 
         $routes = [
-            '/login' => [30, 300],
+            '/login' => [self::LOGIN_MAX_REQUESTS_PER_IP, self::LOGIN_WINDOW_SECONDS],
             '/login/select-community' => [40, 300],
             '/forgot-password' => [10, 3600],
             '/reset-password' => [20, 3600],
@@ -202,6 +236,26 @@ final class RateLimitMiddleware
         }
 
         return 'ip:' . $ip;
+    }
+
+    /**
+     * Appelant d'une lecture du jeu : compte du jeton de jeu, sinon communauté de la clé (serveur de jeu), sinon compte
+     * web, sinon IP. Une clé non reconnue retombe sur l'IP.
+     */
+    private function gameActorKey(int $uid, string $ip): string
+    {
+        if (ComspecApiKeyAuth::extractPresentedKey() !== '') {
+            $gameUser = (int) (ComspecApiKeyAuth::matchedUserId() ?? 0);
+            if ($gameUser > 0) {
+                return 'game:u' . $gameUser;
+            }
+            $tenant = (int) (ComspecApiKeyAuth::matchedTenantId() ?? 0);
+            if ($tenant > 0) {
+                return 'game:t' . $tenant . ':ip:' . $ip;
+            }
+        }
+
+        return $uid > 0 ? 'uid:' . $uid : 'ip:' . $ip;
     }
 
     /** Tuiles, fichiers et sondes de vie : une carte qui se déplace en charge des dizaines d'un coup. */

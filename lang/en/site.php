@@ -63,7 +63,7 @@ return [
     'sse_mod_graph_t' => 'Intelligence graph',
     'sse_mod_graph_b' => 'Nodes and relations to see pivots and associations in the field.',
     'sse_mod_evidence_t' => 'Evidence & chain',
-    'sse_mod_evidence_b' => 'Seals, evidence and custody tracking for seized items.',
+    'sse_mod_evidence_b' => 'Evidence log and chain-of-custody tracking for collected items.',
     'sse_mod_mission_t' => 'Mission intel',
     'sse_mod_mission_b' => 'Merge observed / reported / assessed / confirmed levels for briefing.',
     'sse_mod_zeus_t' => 'Zeus control',
@@ -282,6 +282,7 @@ return [
     'contact_flash_subject' => 'Enter a clear subject.',
     'contact_flash_message' => 'The message must be between 20 and 5,000 characters.',
     'contact_flash_send_failed' => 'Sending failed. Try again in a few minutes.',
+    'contact_flash_rate' => 'Too many messages sent from your connection. Try again in an hour.',
 
     'changelog_meta_title' => 'Athena product updates — ATAK, SSE and C2',
     'changelog_meta_description' => 'Athena product journal: SSE intelligence, ATAK link, command, personnel, training and multi-community administration.',

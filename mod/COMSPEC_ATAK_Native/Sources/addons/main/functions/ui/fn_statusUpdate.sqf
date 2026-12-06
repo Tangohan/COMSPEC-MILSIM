@@ -37,18 +37,42 @@ private _put = {
     _c setVariable [_k, _v];
     switch (_k) do { case "cs_t": { _c ctrlSetText ((_v) call comspec_atak_native_fnc_tr); }; case "cs_tt": { _c ctrlSetTooltip ((_v) call comspec_atak_native_fnc_tr); }; default { _c ctrlSetTextColor _v; }; };
 };
+// Encres des icônes : jetons des barres système (fn_theme, toujours sombres), les mêmes que les textes posés par
+// fn_layoutApply. Des valeurs fixes laissaient des icônes blanches et orange vif en nuit JVN.
+private _th = COMSPEC_ATAK_Th;
 private _sigT = ((_dir + format ["sig_%1.paa", _bars])) call comspec_atak_native_fnc_tr;
-private _sigC = switch (true) do { case (_bars >= 3): { [0.36, 0.78, 0.42, 1] }; case (_bars >= 1): { [0.95, 0.67, 0.20, 1] }; default { [0.88, 0.25, 0.22, 1] }; };
-private _sigTt = (format ["%1 · %2 · %3 kbit/s · %4 ms · perte %5 %%", switch (_net) do { case "CONNECTED": { "Athena connecté" }; case "DEGRADED": { "Athena dégradé" }; default { "Athena hors ligne" }; }, _lq get "label", _lq get "kbps", _lq get "latency", _lq get "loss"]) call comspec_atak_native_fnc_tr;
-// Mode avion : icône d'avion à la place des barres.
-if (_lq getOrDefault ["airplane", false]) then {
-    _sigT = ("\a3\ui_f\data\map\vehicleicons\iconplane_ca.paa") call comspec_atak_native_fnc_tr;
-    _sigC = [0.95, 0.67, 0.20, 1];
-    _sigTt = ("Mode avion : réseau coupé (Bluetooth disponible)") call comspec_atak_native_fnc_tr;
+private _sigC = switch (true) do { case (_bars >= 3): { _th get "mapOk" }; case (_bars >= 1): { _th get "mapWarn" }; default { _th get "mapAlert" }; };
+// Perf (lot 3) : ce passage tourne 5 fois par seconde. Les textes composés (infobulles surtout : débit, latence, mémoire,
+// vent) étaient formatés puis traduits à chaque passage, avant même de savoir s'ils avaient changé, et chaque valeur
+// nouvelle remplissait le cache des textes chiffrés de fn_tr. Ici la valeur brute est comparée d'abord (_putLazy) : le
+// texte n'est composé et traduit que si elle change (ou la langue). Téléphone porté (non interactif) : pas de souris,
+// donc pas d'infobulle à tenir à jour ; elles sont posées dès que le téléphone est pris en main (nouvel écran).
+private _lang = missionNamespace getVariable ["COMSPEC_ATAK_Lang", ""];
+private _tips = _state getOrDefault ["interactive", false];
+private _putLazy = {
+    params ["_c", "_k", "_raw", "_make"];
+    if (_k isEqualTo "cs_tt" && {!_tips}) exitWith {};
+    if ((_c getVariable [_k + "_r", 0]) isEqualTo _raw) exitWith {};
+    _c setVariable [_k + "_r", _raw];
+    [_c, _k, call _make] call _put;
 };
-// Type de liaison (fn_linkQuality "net") : SAT sans relais en bleu ; libellé à gauche de la barre (fn_layoutApply).
+// Mode avion : icône d'avion à la place des barres.
+private _airplane = _lq getOrDefault ["airplane", false];
+if (_airplane) then {
+    _sigT = ("\a3\ui_f\data\map\vehicleicons\iconplane_ca.paa") call comspec_atak_native_fnc_tr;
+    _sigC = _th get "mapWarn";
+};
+// Type de liaison (fn_linkQuality "net") : mode de liaison de la mission (fn_linkMode). SAT (liaison satellite, sans
+// relais) en bleu tant qu'elle passe ; RELAIS, PASSERELLE, PC ou MPU avec les barres ; HORS RÉSEAU en rouge (liaison
+// par relais, aucun relais reçu : la raison est dans l'infobulle). Libellé à gauche de la barre (fn_layoutApply).
 private _netT = _lq getOrDefault ["net", ""];
-if (_netT isEqualTo "SAT") then { _sigC = [0.25, 0.55, 1, 1]; };
+if (_netT isEqualTo "SAT" && {_bars > 0}) then { _sigC = [0.25, 0.55, 1, 1]; };
+// Liaison faible (fn_netSend) : de gros envois attendent une meilleure liaison ; le type de liaison le dit (« RELAIS · FAIBLE »).
+private _held = count ((missionNamespace getVariable ["COMSPEC_ATAK_NetQueue", []]) select { (_x param [3, 1]) >= 100 });
+private _heldOn = _held > 0 && {missionNamespace getVariable ["comspec_atak_native_net_degraded", true]} && {(_lq get "bars") > 0};
+if (_heldOn) then {
+    _netT = format ["%1 · %2", ([_netT, "SIGNAL"] select (_netT isEqualTo "")) call comspec_atak_native_fnc_tr, "FAIBLE" call comspec_atak_native_fnc_tr];
+};
 private _netCtl = uiNamespace getVariable ["COMSPEC_ATAK_NetTypeCtrl", controlNull];
 if (!isNull _netCtl) then {
     [_netCtl, "cs_t", _netT] call _put;
@@ -56,7 +80,13 @@ if (!isNull _netCtl) then {
 };
 [_sig, "cs_t", _sigT] call _put;
 [_sig, "cs_c", _sigC] call _put;
-[_sig, "cs_tt", _sigTt] call _put;
+[_sig, "cs_tt", [_net, _lq get "label", _lq get "kbps", _lq get "latency", _lq get "loss", _airplane, [0, _held] select _heldOn, _lang], {
+    private _sigTt = if (_airplane) then { ("Mode avion : réseau coupé (Bluetooth disponible)") call comspec_atak_native_fnc_tr } else {
+        (format ["%1 · %2 · %3 kbit/s · %4 ms · perte %5 %%", switch (_net) do { case "CONNECTED": { "Athena connecté" }; case "DEGRADED": { "Athena dégradé" }; default { "Athena hors ligne" }; }, _lq get "label", _lq get "kbps", _lq get "latency", _lq get "loss"]) call comspec_atak_native_fnc_tr
+    };
+    if (_heldOn) then { _sigTt = _sigTt + (format [" · %1 gros envoi(s) en attente d'une meilleure liaison" call comspec_atak_native_fnc_tr, _held]); };
+    _sigTt
+}] call _putLazy;
 [] call comspec_atak_native_fnc_deviceOverlay;
 // Écran de verrouillage (heure, batterie, verrouillage au rallumage) et volet rapide (batterie, réseau).
 ["tick"] call comspec_atak_native_fnc_lockScreen;
@@ -67,23 +97,30 @@ if (((uiNamespace getVariable ["COMSPEC_ATAK_State", createHashMap]) getOrDefaul
 private _bat = [] call comspec_atak_native_fnc_battery;
 private _batCtrl = _d displayCtrl 88512;
 [_batCtrl, "cs_t", ((_dir + format ["bat_%1.paa", switch (true) do { case (_bat > 80): { 100 }; case (_bat > 55): { 75 }; case (_bat > 30): { 50 }; case (_bat > 12): { 25 }; default { 10 }; }])) call comspec_atak_native_fnc_tr] call _put;
-[_batCtrl, "cs_c", [[0.90, 0.94, 0.91, 1], [0.88, 0.25, 0.22, 1]] select (_bat <= 12)] call _put;
+[_batCtrl, "cs_c", [_th get "onChrome", _th get "mapAlert"] select (_bat <= 12)] call _put;
 [_d displayCtrl 88513, "cs_t", (((str floor _bat) + "%")) call comspec_atak_native_fnc_tr] call _put;
 // Mémoire vive simulée (fn_ramUsage) : pastille de la barre d'état, détail en info-bulle.
 private _ram = [] call comspec_atak_native_fnc_ramUsage;
 private _ramCtrl = uiNamespace getVariable ["COMSPEC_ATAK_RamCtrl", controlNull];
 if (!isNull _ramCtrl) then {
     private _pct = _ram get "pct";
-    [_ramCtrl, "cs_t", (("RAM " + (str _pct) + "%")) call comspec_atak_native_fnc_tr] call _put;
-    [_ramCtrl, "cs_c", switch (true) do { case (_pct >= 90): { [0.88, 0.25, 0.22, 1] }; case (_pct >= 75): { [0.95, 0.67, 0.20, 1] }; default { [0.62, 0.70, 0.66, 1] }; }] call _put;
-    [_ramCtrl, "cs_tt", (format ["Mémoire vive : %1 / %2 Mo · %3 app(s) en mémoire · estimation du téléphone, pas la mémoire du PC", _ram get "used", _ram get "total", _ram get "apps"]) call comspec_atak_native_fnc_tr] call _put;
+    [_ramCtrl, "cs_t", [_pct, _lang], { (("RAM " + (str _pct) + "%")) call comspec_atak_native_fnc_tr }] call _putLazy;
+    [_ramCtrl, "cs_c", switch (true) do { case (_pct >= 90): { _th get "mapAlert" }; case (_pct >= 75): { _th get "mapWarn" }; default { _th get "onChromeDim" }; }] call _put;
+    [_ramCtrl, "cs_tt", [_ram get "used", _ram get "total", _ram get "apps", _lang], { (format ["Mémoire vive : %1 / %2 Mo · %3 app(s) en mémoire · estimation du téléphone, pas la mémoire du PC", _ram get "used", _ram get "total", _ram get "apps"]) call comspec_atak_native_fnc_tr }] call _putLazy;
 };
 
 // Cadenas et libellé du chiffrement : état réel de ma liaison (fn_meshKeys "link"), ouvert tant qu'elle n'est pas chiffrée.
-(["link"] call comspec_atak_native_fnc_meshKeys) params ["_lockCode", "_lockShort", "_lockLong", "_lockWhy", "_lockImg", "_lockCol"];
+// États : EN CLAIR, CHIFFRÉ, RENOUVELER (clé bientôt périmée), PÉRIMÉE (époque changée ou période écoulée), COMPROMISE. Infobulle : état, raison, exemple.
+// Libellés courts au plus aussi larges que « COMPROMISE », la mesure de fn_layoutApply : le libellé garde sa place devant la RAM.
+(["link"] call comspec_atak_native_fnc_meshKeys) params ["_lockCode", "_lockShort", "_lockLong", "_lockWhy", "_lockImg", "_lockCol", "", ["_lockEx", ""]];
 private _lockCtrl = uiNamespace getVariable ["COMSPEC_ATAK_LockCtrl", controlNull];
 if (!isNull _lockCtrl) then {
     private _lockTt = (format ["%1 : %2", (_lockLong) call comspec_atak_native_fnc_tr, (_lockWhy) call comspec_atak_native_fnc_tr]);
+    if (_lockEx isNotEqualTo "") then { _lockTt = format ["%1. %2 %3", _lockTt, ("Ex." call comspec_atak_native_fnc_tr), (_lockEx) call comspec_atak_native_fnc_tr]; };
+    // Chemin de la voix (fn_voicePath "bar") : pendant une émission et 3 s après, le libellé dit par où passe la voix (VOIX ATAK,
+    // VOIX ACRE, VOIX TFAR, VOIX DIR.) et le cadenas en prend la couleur ; ensuite le cadenas revient tel quel.
+    (uiNamespace getVariable ["COMSPEC_ATAK_VoiceBar", []]) params [["_vbLab", ""], ["_vbCol", [1, 1, 1, 1]], ["_vbTip", ""], ["_vbUntil", 0]];
+    if (_vbLab isNotEqualTo "" && {diag_tickTime < _vbUntil}) then { _lockShort = _vbLab; _lockCol = _vbCol; _lockTt = _vbTip; };
     [_lockCtrl, "cs_t", _lockImg] call _put;
     [_lockCtrl, "cs_c", _lockCol] call _put;
     [_lockCtrl, "cs_tt", _lockTt] call _put;
@@ -109,14 +146,15 @@ if (!isNull _mpuCtrl) then {
 };
 
 ([] call comspec_atak_native_fnc_weather) params ["_temp", "_speed", "_card"];
-[_d displayCtrl 88524, "cs_t", (format ["%1°C   %2 %3", _temp, _card, round _speed]) call comspec_atak_native_fnc_tr] call _put;
-[_d displayCtrl 88524, "cs_tt", (format ["Vent du %1, %2 m/s", _card, round _speed]) call comspec_atak_native_fnc_tr] call _put;
-[_d displayCtrl 88525, "cs_t", (([dayTime, "HH:MM"] call BIS_fnc_timeToString)) call comspec_atak_native_fnc_tr] call _put;
+[_d displayCtrl 88524, "cs_t", [_temp, _card, round _speed, _lang], { (format ["%1°C   %2 %3", _temp, _card, round _speed]) call comspec_atak_native_fnc_tr }] call _putLazy;
+[_d displayCtrl 88524, "cs_tt", [_card, round _speed, _lang], { (format ["Vent du %1, %2 m/s", _card, round _speed]) call comspec_atak_native_fnc_tr }] call _putLazy;
+// Heure : recomposée une fois par seconde de mission au plus (avant : 5 fois par seconde).
+[_d displayCtrl 88525, "cs_t", floor (dayTime * 3600), { (([dayTime, "HH:MM"] call BIS_fnc_timeToString)) call comspec_atak_native_fnc_tr }] call _putLazy;
 // Cloche : orange tant qu'il reste des notifications non lues. Logo COMSPEC Link : affiché quand la liaison est établie.
 private _unread = _state getOrDefault ["notifUnread", 0];
 private _bell = _d displayCtrl 88548;
-[_bell, "cs_c", [[0.90, 0.94, 0.91, 1], [0.95, 0.67, 0.20, 1]] select (_unread > 0)] call _put;
-[_bell, "cs_tt", ((["Centre de notifications", format ["Centre de notifications : %1 non lue(s)", _unread]] select (_unread > 0))) call comspec_atak_native_fnc_tr] call _put;
+[_bell, "cs_c", [_th get "onChrome", _th get "mapWarn"] select (_unread > 0)] call _put;
+[_bell, "cs_tt", [_unread, _lang], { ((["Centre de notifications", format ["Centre de notifications : %1 non lue(s)", _unread]] select (_unread > 0))) call comspec_atak_native_fnc_tr }] call _putLazy;
 private _linkOk = if ([] call comspec_atak_native_fnc_bridge) then {
     _net isEqualTo "CONNECTED" && {missionNamespace getVariable ["COMSPEC_AthenaReady", false]}
 } else {
@@ -134,7 +172,7 @@ if ((count _comp) > 0) then {
     [_logo, "cs_tt", (format ["COMSPEC Link : terminal %1, liaison de données coupée (%2)", ["compromis", "capturé"] select ((_comp getOrDefault ["state", ""]) isEqualTo "captured"), ["origine manuelle", "origine automatique"] select ((_comp getOrDefault ["origin", ""]) isEqualTo "auto")]) call comspec_atak_native_fnc_tr] call _put;
 } else {
     if ((ctrlShown _logo) isNotEqualTo _linkOk) then { _logo ctrlShow _linkOk; };
-    [_logo, "cs_c", [0.36, 0.78, 0.42, 1]] call _put;
+    [_logo, "cs_c", _th get "mapOk"] call _put;
     [_logo, "cs_tt", ("COMSPEC Link connecté") call comspec_atak_native_fnc_tr] call _put;
 };
 
@@ -146,7 +184,8 @@ if (_page isEqualTo "ATHENA") then {
     private _sig = if ([] call comspec_atak_native_fnc_bridge) then {
         [["comspec_overwatch_auth_state", "—"] call _str, toLower (["COMSPEC_LinkState", "offline"] call _str), missionNamespace getVariable ["COMSPEC_AthenaReady", false]]
     } else {
-        private _cells = (["GetAuthState", []] call comspec_atak_native_fnc_extensionCall) splitString (toString [9]);
+        // État partagé (fn_extensionCall, 4.2.1) : relu au plus une fois par seconde sur cette page.
+        private _cells = (["GetAuthState", [], 0.9] call comspec_atak_native_fnc_extensionCall) splitString (toString [9]);
         private _st = _cells param [1, "—"];
         [_st, ["offline", "linked"] select (_st isEqualTo "READY"), _st isEqualTo "READY"]
     };
@@ -166,7 +205,8 @@ if (_page isNotEqualTo "ATHENA" && {diag_tickTime >= (missionNamespace getVariab
         private _a = missionNamespace getVariable ["comspec_overwatch_auth_state", ""];
         if (_a isEqualType "") then { _a } else { str _a }
     } else {
-        ((["GetAuthState", []] call comspec_atak_native_fnc_extensionCall) splitString (toString [9])) param [1, ""]
+        // Hors de l'app Athena : la dernière lecture de moins de 5 s suffit (celle des sondages, toutes les 3 s).
+        ((["GetAuthState", [], 5] call comspec_atak_native_fnc_extensionCall) splitString (toString [9])) param [1, ""]
     };
     if (_auth isEqualTo "READY") exitWith { missionNamespace setVariable ["COMSPEC_ATAK_LoginSince", -1]; };
     private _since = missionNamespace getVariable ["COMSPEC_ATAK_LoginSince", -1];
@@ -184,7 +224,9 @@ if (_page isEqualTo "MAP") then {
     ["tick"] call comspec_atak_native_fnc_unitCard;
     ["mapTick"] call comspec_atak_native_fnc_squadBar;
     // Porté (HUD) ou suivi activé : la carte reste centrée sur le joueur.
-    if (!(_state getOrDefault ["interactive", false]) || {_state getOrDefault ["mapFollow", false]}) then {
+    // Pas pendant un zoom progressif (fn_mapZoom, comspec_zoomUntil) : l'échelle qui bouge relançait un fn_mapCenter au
+    // milieu de l'animation, avec l'ancien décalage (la carte filait vers un autre point puis revenait sur moi).
+    if ((!(_state getOrDefault ["interactive", false]) || {_state getOrDefault ["mapFollow", false]}) && {diag_tickTime >= (([] call comspec_atak_native_fnc_mapCtrl) getVariable ["comspec_zoomUntil", -1])}) then {
         // Le suivi image par image (fn_mapOnDraw) prend le relais dès le premier centrage : ici, seulement au besoin
         // (premier affichage, zoom changé) ou en secours s'il a décroché (centre visible à plus de 30 m de mon point).
         // Avant : recentrage complet tous les 30 m parcourus, même quand le suivi tenait ; chaque recentrage coupe le
@@ -196,7 +238,9 @@ if (_page isEqualTo "MAP") then {
         private _fl = uiNamespace getVariable ["COMSPEC_ATAK_FollowLast", [0, 0, 0]];
         private _fFar = ((count (_fMap getVariable ["comspec_lastAim", []])) isNotEqualTo 2)
             || {ctrlMapAnimDone _fMap && {diag_tickTime - (_fMap getVariable ["comspec_centerAt", -1]) > 2} && {(([] call comspec_atak_native_fnc_gpsPos) distance2D _fVis) > 30}};
-        if (_fFar || {(_fk select 2) isNotEqualTo (_fl select 2)}) then {
+        // Zoom changé : écart d'au moins 2 % (avant : la moindre différence de l'échelle relançait un centrage complet, qui
+        // coupait le suivi image par image et faisait sauter la carte).
+        if (_fFar || {(abs ((_fk select 2) - (_fl select 2))) > ((_fl select 2) * 0.02)}) then {
             uiNamespace setVariable ["COMSPEC_ATAK_FollowLast", _fk];
             [player] call comspec_atak_native_fnc_mapCenter;
         };
@@ -253,6 +297,10 @@ private _sigWait = _page in ["BFT", "GPS"] && {diag_tickTime - (_state getOrDefa
 private _fc = focusedCtrl _d;
 if (!isNull _fc && {(ctrlType _fc) isEqualTo 2}) then { _sigWait = true; };
 if ((_state getOrDefault ["pageSigPage", ""]) isEqualTo _page && {_pageSig isNotEqualTo (_state getOrDefault ["pageSig", []])}) then {
+    // Messages et SMS (4.2.1) : bulles ajoutées au fil affiché (fn_pageChat fil seul), sans toucher à la saisie en cours ;
+    // sinon (liste, vue côte à côte, aide) rendu complet comme avant, pas pendant la saisie.
+    private _ptc = diag_tickTime;
+    if (_page in ["CHAT", "SMS"] && {[true, true] call comspec_atak_native_fnc_pageChat}) exitWith { ["page messages (fil seul)", _ptc] call comspec_atak_native_fnc_perfAcc; };
     if (_sigWait) exitWith { _pageSig = _state getOrDefault ["pageSig", []]; };
     _state set ["sigRenderAt", diag_tickTime];
     // BFT : lignes, en-tête et fiche réécrites sur place quand c'est possible (aucun contrôle recréé, défilement gardé).
