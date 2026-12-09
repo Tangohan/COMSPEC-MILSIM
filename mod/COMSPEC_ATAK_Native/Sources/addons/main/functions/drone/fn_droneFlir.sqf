@@ -4,7 +4,9 @@
     et cadres « LOCK » sur les cibles marquées, suivis image par image.
       ["build", [x, y, w, h], style, dans le groupe de page]   style : "FULL" (carte remplacée), "INSET" (incrustation
           sur la carte ou dans la miniature), "FEED" (vue caméra de l'app Drone : cadres seulement, incrustations déjà là),
-          "LIVECAM" (flux d'un drone du camp dans Vidéo Live, fn_livecamUav : cadres seulement, sur la caméra du flux) ;
+          "LIVECAM" (flux d'un drone du camp dans Vidéo Live, fn_livecamUav : cadres seulement, sur la caméra du flux),
+          "PREDATOR" (vue plein écran, affichage _pdisp). Calque Predator de la carte : style "FULL" ou "INSET", sixième valeur
+          de l'argument à vrai (arg [x, y, w, h, source, vrai]) : carrés bleus (fn_dronePredatorSquares) et filtre Predator ;
       ["frame"]               mise à jour (gestionnaire par image, retiré seul quand les contrôles disparaissent) ;
       ["project", posASL]     → [u, v] dans l'image (0..1), [] derrière la caméra ;
       ["click", [x, y]]       clic sur l'image (coordonnées écran) : la nacelle vise ce point ; le rayon du clic est gardé
@@ -226,6 +228,14 @@ switch (_act) do {
             };
             _f2 set ["dashes", _dashes];
         };
+        // Calque Predator de la carte (style FULL ou INSET, sixième valeur de l'argument à vrai) : l'image est celle de la
+        // texture de rendu du drone, avec les carrés bleus (alliés) de la vue Predator plein écran ; cadres LOCK rouges ci-dessus.
+        if (_style in ["FULL", "INSET"] && {(_arg param [5, false]) isEqualTo true}) then {
+            private _ph = createHashMap;
+            ["build", [_ph, _bar]] call comspec_atak_native_fnc_dronePredatorSquares;
+            _f2 set ["pred", true];
+            _f2 set ["predHud", _ph];
+        };
         _f2 set ["px", [_px, _py]];
         uiNamespace setVariable ["COMSPEC_ATAK_Flir", _f2];
         if ((missionNamespace getVariable ["COMSPEC_ATAK_FlirPfh", -1]) < 0) then {
@@ -377,6 +387,18 @@ switch (_act) do {
                 (_x select 1) ctrlShow false;
             };
         } forEach _dashes;
+        // Calque Predator : carrés bleus des alliés vus par la caméra du drone (sans signal ou caméra absente : masqués).
+        if (_f getOrDefault ["pred", false]) then {
+            if (diag_tickTime >= (_f getOrDefault ["nextLinkP", 0])) then {
+                _f set ["nextLinkP", diag_tickTime + 0.5];
+                _f set ["pblank", !((["link"] call comspec_atak_native_fnc_droneAction) select 2)];
+            };
+            private _bEye = getPosASLVisual player;
+            private _bDir = [0, 1, 0];
+            if (_b isNotEqualTo []) then { _bEye = _b select 0; _bDir = _b select 1; };
+            ["frame", [_f getOrDefault ["predHud", createHashMap], _bEye, _bDir, _f getOrDefault ["asrc", "DRONE"],
+                (_f getOrDefault ["pblank", false]) || {_b isEqualTo []}, true, [_rx, _ry, _w, _h]]] call comspec_atak_native_fnc_dronePredatorSquares;
+        };
         // Incrustations : quatre fois par seconde.
         private _texts = _f getOrDefault ["texts", []];
         if ((count _texts) isEqualTo 0 || {diag_tickTime < (_f getOrDefault ["next", 0])}) exitWith {};
@@ -385,6 +407,12 @@ switch (_act) do {
         if (isNull _d) exitWith {};
         private _ln = ["link"] call comspec_atak_native_fnc_droneAction;
         private _vis = ["TV", "NV", "WHT"] select (missionNamespace getVariable ["COMSPEC_ATAK_DroneVision", 0]);
+        // Calque Predator : nom du filtre de la vue Predator (même état que la vue plein écran) à la place du mode de vision.
+        private _head = "FLIR";
+        if (_f getOrDefault ["pred", false]) then {
+            _head = "PREDATOR";
+            _vis = ["GRIS", "THERMIQUE BLANC", "THERMIQUE NOIR", "VISION NOCTURNE"] select (((uiNamespace getVariable ["COMSPEC_ATAK_Pred", createHashMap]) getOrDefault ["mode", 0]) max 0 min 3);
+        };
         private _zoom = missionNamespace getVariable ["COMSPEC_ATAK_DroneZoom", 1];
         private _tgt = "";
         if (_b isNotEqualTo []) then {
@@ -396,7 +424,7 @@ switch (_act) do {
         };
         (date) params ["_yy", "_mo", "_dd"];
         private _lines = [
-            format ["%1 FLIR · %2 · x%3<br/>%4", toUpper ([_d, [], "NAME"] call comspec_atak_native_fnc_droneOsd), _vis, _zoom, ["NFOV", "WFOV"] select (_zoom < 2)],
+            format ["%1 %5 · %2 · x%3<br/>%4", toUpper ([_d, [], "NAME"] call comspec_atak_native_fnc_droneOsd), _vis, _zoom, ["NFOV", "WFOV"] select (_zoom < 2), _head],
             format ["%1 %2 %3<br/>%4", [_dd, 2] call CBA_fnc_formatNumber, ["JAN", "FEV", "MAR", "AVR", "MAI", "JUN", "JUL", "AOU", "SEP", "OCT", "NOV", "DEC"] select ((_mo - 1) max 0), _yy, [dayTime, "HH:MM:SS"] call BIS_fnc_timeToString],
             format ["CAP %1°", [round (getDirVisual _d) mod 360, 3] call CBA_fnc_formatNumber],
             format ["ALT %1 m<br/>VIT %2 km/h<br/>BAT %3 %%", round ((getPosATL _d) select 2), round speed _d, round (100 * fuel _d)],

@@ -25409,5 +25409,16 @@
 ["Vue Predator : carrés rouges (cibles marquées)", "Predator view: red squares (marked targets)"],
 ["Partagés au camp : les cibles marquées par un opérateur Predator apparaissent aussi en carré rouge chez les autres opérateurs de son camp. Masqués : chacun ne voit que ses propres cibles.", "Shared with the side: targets marked by one Predator operator also show as a red square for the other operators of their side. Hidden: everyone only sees their own targets."],
 ["Masqués aux autres", "Hidden from others"],
-["Partagés au camp", "Shared with the side"]
+["Partagés au camp", "Shared with the side"],
+["VUE NORMALE", "NORMAL VIEW"],
+["FILTRE : GRIS", "FILTER: GREY"],
+["FILTRE : THERM. BLANC", "FILTER: THERMAL WHITE"],
+["FILTRE : THERM. NOIR", "FILTER: THERMAL BLACK"],
+["FILTRE : NUIT", "FILTER: NIGHT"],
+["Quitte la vue Predator : la vue du drone reste à la place de la carte", "Leaves the Predator view: the drone view stays in place of the map"],
+["Vue Predator dans la carte : filtres gris, thermique ou nuit, carrés bleus (alliés) et rouges (cibles marquées), image dégradée selon la liaison", "Predator view in the map: grey, thermal or night filters, blue squares (allies) and red squares (marked targets), picture degraded by link quality"],
+["Change le filtre de la vue Predator : gris » thermique blanc chaud » thermique noir chaud » vision nocturne (le gris reste en couleur sur la carte)", "Changes the Predator view filter: grey » white-hot thermal » black-hot thermal » night vision (grey stays in colour on the map)"],
+["Indisponible", "Unavailable"],
+["Aucun drone appairé : la vue Predator de la carte exige un drone ; la vue fictive s'ouvre en plein écran (touche « Vue Predator du drone »)", "No paired drone: the map Predator view needs a drone; the simulated view opens full screen ('Drone Predator view' key)"],
+["Vue drone : carte, plein écran, incrustée, puis les mêmes en vue Predator", "Drone view: map, fullscreen, inset, then the same in Predator view"]
 ]

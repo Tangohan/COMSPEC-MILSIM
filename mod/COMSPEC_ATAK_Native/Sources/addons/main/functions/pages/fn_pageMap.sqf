@@ -386,9 +386,9 @@ if (_interactive) then {
     if !(_l get "mini") then {
         _tools pushBack ["phoneqr", "\z\comspec_atak_native\addons\main\data\app_athena.paa", "Sur mon téléphone : QR code de la carte", { ["PHONE"] call comspec_atak_native_fnc_mapToolMenu; }];
     };
-    // Drone appairé : bascule carte / vue drone plein écran / vue incrustée.
+    // Drone appairé : bascule carte / vue drone plein écran / vue incrustée / les deux en vue Predator.
     if (alive (missionNamespace getVariable ["COMSPEC_ATAK_Drone", objNull])) then {
-        _tools pushBack ["droneview", "app_drone", "Vue drone : carte, plein écran ou incrustée", { ["view"] call comspec_atak_native_fnc_droneAction; }];
+        _tools pushBack ["droneview", "app_drone", "Vue drone : carte, plein écran, incrustée, puis les mêmes en vue Predator", { ["view"] call comspec_atak_native_fnc_droneAction; }];
     };
     // Hauteur d'un bouton : la barre commence un demi-bouton sous le haut de la carte et compte 6 à 9 boutons (drone
     // appairé : 9). Diviser par 8 la faisait dépasser en bas dès 8 boutons ; jusqu'à 7, la taille d'avant est gardée.
@@ -897,6 +897,9 @@ if (_dv isNotEqualTo "OFF" && {isNull _drv || {!alive _drv}}) then { _s set ["dr
 if (_dv isNotEqualTo "OFF") then {
     ["camEnsure"] call comspec_atak_native_fnc_droneAction;
     private _act = { params ["_a", ["_v", ""]]; compile format ["[%1, %2] call comspec_atak_native_fnc_droneAction;", str _a, str _v] };
+    // Vue Predator du calque : même image que la vue drone, filtres Predator, carrés bleus (fn_dronePredatorSquares).
+    private _pred = (_s getOrDefault ["droneStyle", ""]) isEqualTo "PREDATOR";
+    private _predAv = ["predAvail"] call comspec_atak_native_fnc_droneAction;
     if (_dv isEqualTo "FULL") then {
         // La carte disparaît derrière un fond noir ; l'image garde son 16/9 (bandes noires en haut et en bas).
         private _cover = ["COMSPEC_RscText", [_bx, _by, _mw, _mh]] call _mk;
@@ -907,7 +910,7 @@ if (_dv isNotEqualTo "OFF") then {
         if (_vh > (_mh - _bh2 - _pad)) then { _vh = _mh - _bh2 - _pad; _vw = _vh / 0.5625 / _ratio; };
         private _vx = _bx + (_mw - _vw) / 2;
         private _vy = _by + (((_mh - _bh2 - _vh) / 2) max 0);
-        ["build", [_vx, _vy, _vw, _vh], "FULL", false] call comspec_atak_native_fnc_droneFlir;
+        ["build", [_vx, _vy, _vw, _vh, "DRONE", _pred], "FULL", false] call comspec_atak_native_fnc_droneFlir;
         if (_interactive) then {
             private _zoom = missionNamespace getVariable ["COMSPEC_ATAK_DroneZoom", 1];
             private _fsrc = missionNamespace getVariable ["COMSPEC_ATAK_DroneFeedSrc", "DRONE"];
@@ -921,7 +924,12 @@ if (_dv isNotEqualTo "OFF") then {
                 ["MARQUER LA CIBLE", ["lock"] call _act, "red", "Marque la cible sous le réticule (touche « Marquer la cible ») : LOCK suivi sur la carte. Clic sur l'image : la caméra vise ce point", 1.4],
                 ["OUBLIER LES CIBLES", { ["release", ""] call comspec_atak_native_fnc_lockAction; }, "", "Retire le marquage de toutes les cibles marquées (LOCK)", 1.4],
                 ["|"],
-                [format ["VISION : %1", ["JOUR", "NUIT", "THERM."] select (missionNamespace getVariable ["COMSPEC_ATAK_DroneVision", 0])], ["vision"] call _act, "", "Change le mode de la caméra : jour » nuit (intensification de lumière) » thermique", 1.3],
+                // Vue Predator : le filtre Predator remplace le mode de vision (gris, thermique blanc, thermique noir, nuit).
+                (if (_pred) then {
+                    [format ["FILTRE : %1", ["GRIS", "THERM. BLANC", "THERM. NOIR", "NUIT"] select ((((uiNamespace getVariable ["COMSPEC_ATAK_Pred", createHashMap]) getOrDefault ["mode", 0]) max 0) min 3)], ["predFilter"] call _act, "", "Change le filtre de la vue Predator : gris » thermique blanc chaud » thermique noir chaud » vision nocturne (le gris reste en couleur sur la carte)", 1.5]
+                } else {
+                    [format ["VISION : %1", ["JOUR", "NUIT", "THERM."] select (missionNamespace getVariable ["COMSPEC_ATAK_DroneVision", 0])], ["vision"] call _act, "", "Change le mode de la caméra : jour » nuit (intensification de lumière) » thermique", 1.3]
+                }),
                 ["ZOOM x1", ["zoom", 1] call _act, ["", "on"] select (_zoom isEqualTo 1), "Zoom de la caméra : x1 (champ large)", 0.8],
                 ["x2", ["zoom", 2] call _act, ["", "on"] select (_zoom isEqualTo 2), "Zoom de la caméra : x2", 0.5],
                 ["x4", ["zoom", 4] call _act, ["", "on"] select (_zoom isEqualTo 4), "Zoom de la caméra : x4", 0.5],
@@ -933,7 +941,14 @@ if (_dv isNotEqualTo "OFF") then {
                 [format ["CASQUE DE %1", [name _fu, "MOI"] select (_fu isEqualTo player)], compile format ["['feedUnit', %1] call comspec_atak_native_fnc_droneAction;", str ([netId _fn, getPlayerUID _fn] select (isPlayer _fn))], "", "Porteur de la caméra casque : vous, puis les équipiers du groupe à moins de 3 km (appui suivant)", 1.4]
             ]] select (_fsrc isEqualTo "HELMET")) + [
                 ["|"],
-                ["PETITE FENÊTRE", ["view", "INSET"] call _act, "", "Réduit la vue du drone dans un coin de la carte", 1.2],
+                // Vue Predator : active (vert), disponible, ou grisée avec la raison en infobulle (un appui la redit en message).
+                (if (_pred) then {
+                    ["VUE NORMALE", ["view", "FULL"] call _act, "", "Quitte la vue Predator : la vue du drone reste à la place de la carte", 1.2]
+                } else {
+                    ["VUE PREDATOR", ["view", "PFULL"] call _act, ["dim", ""] select (_predAv select 0),
+                        (if (_predAv select 0) then { "Vue Predator dans la carte : filtres gris, thermique ou nuit, carrés bleus (alliés) et rouges (cibles marquées), image dégradée selon la liaison" } else { ("Indisponible" call comspec_atak_native_fnc_tr) + " : " + ((_predAv select 1) call comspec_atak_native_fnc_tr) }), 1.3]
+                }),
+                ["PETITE FENÊTRE", ["view", ["INSET", "PINSET"] select _pred] call _act, "", "Réduit la vue du drone dans un coin de la carte", 1.2],
                 ["RETOUR À LA CARTE", ["view", "OFF"] call _act, "", "Ferme la vue du drone et revient à la carte", 1.4]
             ];
             _s set ["backSub", ["MAP", ["view", "OFF"] call _act]];
@@ -948,7 +963,8 @@ if (_dv isNotEqualTo "OFF") then {
                 _x params ["_lbl", "_code", "_state", "_tip"];
                 private _b = ["COMSPEC_RscButton", [_bx, _by + _mh - _bh2 - _pad / 2, _mw, _bh2], _lbl] call _mk;
                 _b ctrlSetFontHeight _fh0;
-                _b ctrlSetBackgroundColor (switch (_state) do { case "on": { (((COMSPEC_ATAK_Th get "accent") select [0, 3]) + [0.9]) }; case "red": { (COMSPEC_ATAK_Th get "mapAlert") }; default { [0.08, 0.1, 0.09, 0.9] }; });
+                _b ctrlSetBackgroundColor (switch (_state) do { case "on": { (((COMSPEC_ATAK_Th get "accent") select [0, 3]) + [0.9]) }; case "red": { (COMSPEC_ATAK_Th get "mapAlert") }; case "dim": { [0.14, 0.15, 0.14, 0.7] }; default { [0.08, 0.1, 0.09, 0.9] }; });
+                if (_state isEqualTo "dim") then { _b ctrlSetTextColor [0.5, 0.52, 0.5, 1]; };
                 _b ctrlSetTooltip ((_tip) call comspec_atak_native_fnc_tr);
                 _b ctrlAddEventHandler ["ButtonClick", _code];
                 if ((_lbl find "VIDÉO DU") isEqualTo 0) then { uiNamespace setVariable ["COMSPEC_ATAK_DroneFeedBtn", _b]; };
@@ -985,7 +1001,7 @@ if (_dv isNotEqualTo "OFF") then {
         private _ih2 = _iw2 * 0.5625 * _ratio;
         private _ix = _bx + _mw - _iw2 - _pad - _toolCol;
         private _iy = _by + _pad;
-        ["build", [_ix, _iy, _iw2, _ih2], "INSET", false] call comspec_atak_native_fnc_droneFlir;
+        ["build", [_ix, _iy, _iw2, _ih2, "DRONE", _pred], "INSET", false] call comspec_atak_native_fnc_droneFlir;
         if (_interactive) then {
             private _bh3 = _fs * 1.2;
             private _b3w = _iw2 / 3;
@@ -1000,7 +1016,7 @@ if (_dv isNotEqualTo "OFF") then {
                 _b ctrlAddEventHandler ["ButtonClick", _code];
             } forEach [
                 ["MARQUER", ["lock"] call _act, (COMSPEC_ATAK_Th get "mapAlert"), "Marque la cible sous le réticule (LOCK suivi sur la carte)"],
-                [["GRANDE VUE", "AGRANDIR"] select _mini, ["view", "FULL"] call _act, [0.08, 0.1, 0.09, 0.9], "La vue du drone remplace la carte"],
+                [["GRANDE VUE", "AGRANDIR"] select _mini, ["view", ["FULL", "PFULL"] select _pred] call _act, [0.08, 0.1, 0.09, 0.9], "La vue du drone remplace la carte"],
                 [["FERMER LA VUE", "FERMER"] select _mini, ["view", "OFF"] call _act, [0.08, 0.1, 0.09, 0.9], "Ferme la vue du drone"]
             ];
         };
