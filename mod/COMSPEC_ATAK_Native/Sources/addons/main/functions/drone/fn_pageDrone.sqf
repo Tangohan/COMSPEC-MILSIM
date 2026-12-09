@@ -238,6 +238,7 @@ if (_view isNotEqualTo "") then {
     // Secours si l'image reste noire (PiP qui ne rend rien) : la vue du jeu passe sur la caméra du drone (fn_droneAction "direct").
     // Mis dans la rangée principale (retour de TTRD, 13/10 : « permets le plein écran pour compenser le bug »).
     private _bDirect = ["CAMÉRA PLEIN ÉCRAN", ["direct"] call _act, "", "Plein écran sur la caméra du drone, sans passer par l'image du téléphone (utile si elle reste noire). Échap pour revenir au téléphone"];
+    private _bPred = ["VUE PREDATOR", { ["predator", ["open", "AUTO"]] call comspec_atak_native_fnc_droneFlir; }, "", "Vue plein écran façon Predator : filtres gris, thermique ou vision nocturne, cadre HUD, image dégradée selon la liaison. Échap pour revenir au téléphone"];
     private _bClose = ["FERMER", ["cam"] call _act, "", "Coupe l'image du drone (le drone continue ce qu'il fait)"];
     // Diagnostic de l'image noire : la vidéo montrée de 9 façons, lettres A à I (fn_pipCheck "test").
     private _bPipTest = ["TEST VIDÉO", { ["test"] call comspec_atak_native_fnc_pipCheck; }, "", "Image noire ? Montre 30 s la vidéo de plusieurs façons (lettres A à I) : dites-nous lesquelles restent noires"];
@@ -256,7 +257,7 @@ if (_view isNotEqualTo "") then {
     private _labels = !_mini && {_view isEqualTo "SHOT"};
     // CAMÉRA PLEIN ÉCRAN (vue directe) est déjà sur l'image (bouton PLEIN ÉCRAN) : rangée principale allégée, le
     // bouton reste dans les réglages. Onglets à gauche (_leftMenus) : plus de bouton MENUS DU DRONE.
-    private _moreRow = [[], [["", [_bNadir, _bCenter, _bQ, _bDirect, _bPipTest, _bClose]]]] select _more;
+    private _moreRow = [[], [["", [_bNadir, _bCenter, _bQ, _bDirect, _bPred, _bPipTest, _bClose]]]] select _more;
     private _flyRow = [_bUp, _bDn, _bHover] + ([[_bMenus], []] select _leftMenus);
     private _groups = switch (true) do {
         case (_view isEqualTo "SHOT"): { [["CADRAGE", [_bZoomOut, _bZoomIn, _bCenter, _bVis]], ["CIBLE", [_bMark]], ["SURLIGNER", [_bBox, _bCircle, _bErase]], ["PHOTO", [_bCancel, _bTake]]] };

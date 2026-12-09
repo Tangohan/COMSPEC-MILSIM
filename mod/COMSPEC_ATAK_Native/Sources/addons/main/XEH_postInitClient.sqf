@@ -202,6 +202,11 @@ missionNamespace setVariable ["COMSPEC_ATAK_ActionBlock", {
     };
     true
 }, "", [0x14, [false, true, false]]] call CBA_fnc_addKeybind;
+["COMSPEC ATAK", "DronePredator", ["Vue Predator du drone", "Caméra du drone en plein écran façon Predator (gris, thermique, vision nocturne, cadre HUD). Touche libre par défaut."], {
+    if !([player] call comspec_atak_native_fnc_hasDevice) exitWith { false };
+    ["predator", ["open", "AUTO"]] call comspec_atak_native_fnc_droneFlir;
+    true
+}, "", [0, [false, false, false]]] call CBA_fnc_addKeybind;
 ["COMSPEC ATAK", "DroneView", ["Vue drone sur la carte", "Carte, vue drone à la place de la carte, ou vue incrustée (aussi en miniature)."], {
     if (isNull (missionNamespace getVariable ["COMSPEC_ATAK_Drone", objNull])) exitWith { false };
     ["view"] call comspec_atak_native_fnc_droneAction;

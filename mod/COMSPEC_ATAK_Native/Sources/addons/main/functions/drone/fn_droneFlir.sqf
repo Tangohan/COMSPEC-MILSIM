@@ -53,6 +53,8 @@ private _project = {
 };
 
 switch (_act) do {
+    // Vue plein écran « Predator » : [action, argument] passés à fn_dronePredator (ouverture, fermeture, filtre, zoom...).
+    case "predator": { [_arg param [0, "state"], _arg param [1, []]] call comspec_atak_native_fnc_dronePredator };
     case "project": {
         private _b = call _basis;
         if (_b isEqualTo []) exitWith { [] };
