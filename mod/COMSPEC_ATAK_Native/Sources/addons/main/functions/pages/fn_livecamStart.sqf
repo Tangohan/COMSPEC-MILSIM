@@ -14,7 +14,7 @@ if (_unit isEqualTo "fov") exitWith {
             _cam camSetFov _fov;
             _cam camCommit 0;
             if (!isNull _att) then {
-                _cam attachTo [_att, [0, 0.22, 0.05], "spine3", true];
+                _cam attachTo [_att, [0, 0.22, 0.16], "spine3", true];
                 _cam setVectorDirAndUp [[0, 1, 0], [0, 0, 1]];
             };
         };
@@ -56,7 +56,7 @@ if ((attachedTo _cam) isNotEqualTo _unit) then {
     _cam camSetFov _fov;
     _cam camCommit 0;
     // Buste : légèrement devant la poitrine, regard vers l'avant du porteur.
-    _cam attachTo [_unit, [0, 0.22, 0.05], "spine3", true];
+    _cam attachTo [_unit, [0, 0.22, 0.16], "spine3", true];
     _cam setVectorDirAndUp [[0, 1, 0], [0, 0, 1]];
 } else {
     (["fov", _fov]) call comspec_atak_native_fnc_livecamStart;

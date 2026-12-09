@@ -39,6 +39,18 @@ Changelog Steam (copier-coller) : [ATAK 2.9.25](docs/dev/STEAM-CHANGELOG-2026-11
 
 ---
 
+## Caméra de la Live cam et du TOC remontée sur le torse (ATAK natif 4.32.3.AG - Washington)
+
+### Résumé joueur
+Type : correctif
+FR : La caméra poitrine est mieux placée
+- La Live cam et la caméra du TOC en mode poitrine sont remontées de quelques centimètres : l'image n'est plus gênée par l'équipement.
+EN : The chest camera sits better
+- The Live cam and the TOC camera in chest mode are raised a few centimetres: the view is no longer blocked by gear.
+
+### Détail technique
+- fn_livecamStart et fn_tocCam : décalage d'attache sur spine3 de 0.05 à 0.16 (hauteur).
+
 ## Les messages imposés par l'administration passent enfin en « lu » (ATAK natif 4.32.2.AG - Washington)
 
 ### Résumé joueur

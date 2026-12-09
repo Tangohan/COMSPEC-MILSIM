@@ -139,7 +139,7 @@ switch (_mode) do {
                         // Sans téléphone : caméra de casque (tête), si le réglage le permet toujours ; sinon caméra poitrine.
                         private _head = !([_src] call comspec_atak_native_fnc_hasDevice) && {(missionNamespace getVariable ["comspec_atak_native_toc_headcam", true]) isEqualTo true};
                         _src setVariable ["COMSPEC_ATAK_TocHeadCam", _head];
-                        if (_head) then { _cam attachTo [_src, [0, 0.14, 0.12], "head", true]; } else { _cam attachTo [_src, [0, 0.22, 0.05], "spine3", true]; };
+                        if (_head) then { _cam attachTo [_src, [0, 0.14, 0.12], "head", true]; } else { _cam attachTo [_src, [0, 0.22, 0.16], "spine3", true]; };
                         _cam setVectorDirAndUp [[0, 1, 0], [0, 0, 1]];
                     };
                     // Nacelle : orientée chaque image par la boucle ci-dessous.
