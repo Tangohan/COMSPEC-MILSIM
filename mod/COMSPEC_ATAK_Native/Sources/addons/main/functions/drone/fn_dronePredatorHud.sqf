@@ -139,7 +139,13 @@ private _lk = _hud getOrDefault ["lk", [0, 0, true, 1, createHashMap]];
 // Liaison : deux fois par seconde. Qualité du lien du drone, palier du flux adaptatif (changement noté au journal du drone).
 if (_now >= (_hud getOrDefault ["nextLink", 0])) then {
     _hud set ["nextLink", _now + 0.5];
-    _lk = ["link"] call comspec_atak_native_fnc_droneAction;
+    // Vue fictive : pas de drone, la liaison est celle du téléphone (barres de fn_linkQuality).
+    if (_src isEqualTo "FREE") then {
+        private _bars = ([] call comspec_atak_native_fnc_linkQuality) getOrDefault ["bars", 0];
+        _lk = [_bars, 0, _bars > 0, _bars / 4, createHashMap];
+    } else {
+        _lk = ["link"] call comspec_atak_native_fnc_droneAction;
+    };
     _hud set ["lk", _lk];
     private _ok = _lk param [2, false];
     private _q = _lk param [3, 0];
@@ -150,11 +156,14 @@ if (_now >= (_hud getOrDefault ["nextLink", 0])) then {
         _tier = _t;
         if (_txt isNotEqualTo "") then { ["log", _txt, ["#5cc76b", "#f2ab33"] select (_t < 3)] call comspec_atak_native_fnc_droneAction; };
     };
+    if (_src isEqualTo "FREE") then { _tier = _lk select 0; };
     if (!_ok) then { _tier = 0; };
     // Dégradation : qualité du lien et palier du flux, le pire des deux ; 1 = plus d'image.
     private _deg = (((1 - _q) max (((4 - _tier) / 4) * 0.85)) max 0) min 1;
     if (!_ok || {_tier <= 0}) then { _deg = 1; };
-    _hud set ["reason", [format ["LIAISON PERDUE À %1 M", _lk param [1, 0]], "LIAISON PERDUE : AUCUN CHEMIN PAR LES RELAIS"] select (_v isEqualType createHashMap && {_v getOrDefault ["active", false]})];
+    _hud set ["reason", if (_src isEqualTo "FREE") then { "AUCUN RÉSEAU : LIAISON DU TÉLÉPHONE PERDUE" } else {
+        [format ["LIAISON PERDUE À %1 M", _lk param [1, 0]], "LIAISON PERDUE : AUCUN CHEMIN PAR LES RELAIS"] select (_v isEqualType createHashMap && {_v getOrDefault ["active", false]})
+    }];
     _hud set ["v", _v];
     _hud set ["ok", _ok];
     _st set ["ok", _ok];
@@ -307,7 +316,22 @@ if (_now >= (_hud getOrDefault ["nextTxt", 0])) then {
     private _cap = [round (((_dir select 0) atan2 (_dir select 1)) + 360) mod 360, 3] call CBA_fnc_formatNumber;
     private _site = round (asin ((_dir select 2) max -1 min 1));
     private _osd = if (_v isEqualType createHashMap) then { ["osd", [_v, _tier]] call comspec_atak_native_fnc_videoLink } else { "" };
-    private _feed = [_d, _lk, "FEED"] call comspec_atak_native_fnc_droneOsd;
+    private _feed = if (_src isEqualTo "FREE") then {
+        // Vue fictive : durée, altitude de la caméra, liaison du téléphone, point du sol sous le réticule.
+        private _eyeP = getPosASLVisual _cam;
+        private _hit = lineIntersectsSurfaces [_eyeP, _eyeP vectorAdd (_dir vectorMultiply 3000), player, objNull, true, 1, "VIEW", "FIRE"];
+        private _under = if ((count _hit) > 0) then { format ["%1 · %2 m", [(_hit select 0) select 0, 8] call comspec_atak_native_fnc_gridRef, round (_eyeP distance ((_hit select 0) select 0))] } else { "Ciel" };
+        private _rec = round (diag_tickTime - (_st getOrDefault ["openedAt", diag_tickTime]));
+        [
+            format ["<t size='0.8' %1><t color='#e5483a'>●</t> REC %2:%3<br/>VUE FICTIVE</t>", _sh, [floor (_rec / 60), 2] call CBA_fnc_formatNumber, [_rec mod 60, 2] call CBA_fnc_formatNumber],
+            "",
+            format ["<t size='0.8' align='right' %1>%2</t>", _sh, ["<t color='#e5483a'>HORS LIAISON</t>", format ["LIAISON %1/4", _lk select 0]] select (_lk select 2)],
+            format ["<t size='0.8' %1>ALT %2 m</t>", _sh, round ((getPosATL _cam) select 2)],
+            format ["<t size='0.8' align='right' %1>%2</t>", _sh, _under]
+        ]
+    } else {
+        [_d, _lk, "FEED"] call comspec_atak_native_fnc_droneOsd
+    };
     private _lines = [
         _feed select 0,
         format ["<t size='0.85' align='center' %1>PREDATOR · <t color='%2'>%3</t> · x%4<br/>CAP %5° · SITE %6°%7</t>", _sh, _modeHex select _mode, _modeNames select _mode, _st getOrDefault ["zoom", 1], _cap, _site,
@@ -326,7 +350,8 @@ if (_now >= (_hud getOrDefault ["nextTxt", 0])) then {
     if (_blank) then {
         (_hud getOrDefault ["sig", controlNull]) ctrlSetStructuredText parseText (format ["<t align='center' size='1.6' color='#e5483a' font='COMSPEC_BarlowBold'>%1</t><br/><t align='center' size='0.9'>%2</t>", "SIGNAL PERDU" call comspec_atak_native_fnc_tr, (_hud getOrDefault ["reason", ""]) call comspec_atak_native_fnc_tr]);
     };
-    private _helpTxt = format ["<t align='center' size='0.7' color='#c9d4cf' %1>%2</t>", _sh, "V filtre · +/- zoom · flèches ou bouton droit : nacelle · Échap : retour au téléphone" call comspec_atak_native_fnc_tr];
+    private _helpTxt = format ["<t align='center' size='0.7' color='#c9d4cf' %1>%2</t>", _sh, (["V filtre · +/- zoom · flèches ou bouton droit : nacelle · T marquer · L verrouiller · U libérer · Échap : retour au téléphone",
+        "V filtre · +/- zoom · ZQSD / WASD, Espace, C, Maj : déplacer · flèches ou bouton droit : regarder · T marquer · L verrouiller · U libérer · Échap : quitter"] select (_src isEqualTo "FREE")) call comspec_atak_native_fnc_tr];
     if ((_hud getOrDefault ["helpTxt", ""]) isNotEqualTo _helpTxt) then {
         _hud set ["helpTxt", _helpTxt];
         (_hud getOrDefault ["help", controlNull]) ctrlSetStructuredText parseText _helpTxt;

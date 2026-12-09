@@ -37,13 +37,23 @@ private _vision = {
     if (_cc isEqualType 0 && {_cc >= 0}) then { _cc ppEffectEnable (_m isEqualTo 0); };
 };
 
-// Source de la vue : drone appairé en liaison.
-// Renvoie [source, raison du refus].
+// Source de la vue selon la demande ("AUTO", "DRONE", "FREE") et le réglage serveur comspec_atak_native_predator_source
+// (0 drone réel obligatoire, 1 vue fictive autorisée). Renvoie [source, raison du refus].
 private _resolve = {
+    params ["_want"];
+    private _fictive = (missionNamespace getVariable ["comspec_atak_native_predator_source", 0]) isEqualTo 1;
     private _d = missionNamespace getVariable ["COMSPEC_ATAK_Drone", objNull];
-    if (isNull _d || {!alive _d}) exitWith { ["", "Aucun drone appairé : appairez un drone pour ouvrir la vue Predator"] };
-    if !((["link"] call comspec_atak_native_fnc_droneAction) select 2) exitWith { ["", "Drone hors liaison : pas d'image"] };
-    ["DRONE", ""]
+    private _droneWhy = "";
+    if (isNull _d || {!alive _d}) then { _droneWhy = "Aucun drone appairé : appairez un drone pour ouvrir la vue Predator"; } else {
+        if !((["link"] call comspec_atak_native_fnc_droneAction) select 2) then { _droneWhy = "Drone hors liaison : pas d'image"; };
+    };
+    private _noFree = "Vue fictive interdite sur ce serveur : un drone réel est obligatoire";
+    switch (true) do {
+        case (_want isEqualTo "FREE"): { if (_fictive) then { ["FREE", ""] } else { ["", _noFree] } };
+        case (_droneWhy isEqualTo ""): { ["DRONE", ""] };
+        case (_want isEqualTo "AUTO" && {_fictive}): { ["FREE", ""] };
+        default { ["", _droneWhy] };
+    }
 };
 
 // Effet de post-traitement créé : la priorité demandée peut être prise, on essaie les suivantes.
@@ -70,25 +80,37 @@ switch (_act) do {
         if (missionNamespace getVariable ["COMSPEC_ATAK_DroneShotBusy", false]) exitWith { ["INFO", "Cliché en cours"] call _say; false };
         // Vue directe de l'app Drone ouverte : remplacée par celle-ci.
         if (!isNull (missionNamespace getVariable ["COMSPEC_ATAK_DroneDirectCam", objNull])) then { ["directEnd", false] call comspec_atak_native_fnc_droneAction; };
-        (call _resolve) params ["_src", "_why"];
+        ([["AUTO", _arg] select (_arg isEqualType "")] call _resolve) params ["_src", "_why"];
         if (_src isEqualTo "") exitWith { ["WARNING", _why] call _say; false };
         private _cam = objNull;
-        private _zoom = missionNamespace getVariable ["COMSPEC_ATAK_DroneZoom", 1];
-        // Caméra de la nacelle prête (recréée si elle avait été libérée), puis notre caméra de scène posée dessus.
-        ["camBind"] call comspec_atak_native_fnc_droneAction;
-        private _nc = missionNamespace getVariable ["COMSPEC_ATAK_DroneCam", objNull];
-        if (!isNull _nc) then { _cam = "camera" camCreate (ASLToAGL (getPosASLVisual _nc)); };
+        private _zoom = [1, missionNamespace getVariable ["COMSPEC_ATAK_DroneZoom", 1]] select (_src isEqualTo "DRONE");
+        if (_src isEqualTo "DRONE") then {
+            // Caméra de la nacelle prête (recréée si elle avait été libérée), puis notre caméra de scène posée dessus.
+            ["camBind"] call comspec_atak_native_fnc_droneAction;
+            private _nc = missionNamespace getVariable ["COMSPEC_ATAK_DroneCam", objNull];
+            if (!isNull _nc) then { _cam = "camera" camCreate (ASLToAGL (getPosASLVisual _nc)); };
+        } else {
+            // Vue fictive : caméra libre, 120 m au-dessus du joueur, regardant devant lui, penchée de 35 degrés.
+            private _p = (getPosASL player) vectorAdd [0, 0, 120];
+            _st set ["pos", _p];
+            _st set ["yaw", getDir player];
+            _st set ["pitch", -35];
+            _cam = "camera" camCreate (ASLToAGL _p);
+        };
         if (isNull _cam) exitWith { ["WARNING", "Caméra du drone indisponible"] call _say; false };
         _cam cameraEffect ["Internal", "Back"]; ["keep"] call comspec_atak_native_fnc_tocRtt;
         _cam camSetFov (0.7 / _zoom);
         _cam camCommit 0;
         // La boucle de la nacelle ne tourne que si une vue est à l'écran : la vue directe est son signal, et le rendu
         // dans la texture du téléphone est alors coupé (deux rendus de la scène à chaque image sinon).
-        missionNamespace setVariable ["COMSPEC_ATAK_DroneDirectCam", _cam];
-        // Cadres LOCK et projections : rapport de l'écran, pas celui de la texture carrée.
+        if (_src isEqualTo "DRONE") then { missionNamespace setVariable ["COMSPEC_ATAK_DroneDirectCam", _cam]; };
+        // Cadres LOCK et suivi : rapport de l'écran, pas celui de la texture carrée.
         missionNamespace setVariable ["COMSPEC_ATAK_DroneCamAspect", (getResolution select 4) max 1];
         _st set ["active", true];
         _st set ["src", _src];
+        // Source des marquages : le drone, ou la caméra libre (« PRED », fn_lockAction).
+        _st set ["asrc", ["PRED", "DRONE"] select (_src isEqualTo "DRONE")];
+        _st set ["fov", 0.7 / _zoom];
         _st set ["cam", _cam];
         _st set ["zoom", _zoom];
         _st set ["zoomApplied", _zoom];
@@ -157,7 +179,7 @@ switch (_act) do {
         // Touches tenues à la sortie : le drone s'arrête au lieu de filer.
         ["stickStop"] call comspec_atak_native_fnc_droneAction;
         ["INFO", "CAMERA", "PREDATOR : vue fermée"] call comspec_atak_native_fnc_log;
-        if (_arg isEqualTo true && {alive player} && {isNull (uiNamespace getVariable ["COMSPEC_ATAK_Display", displayNull])}) then {
+        if (_arg isEqualTo true && {(_st getOrDefault ["src", "DRONE"]) isEqualTo "DRONE"} && {alive player} && {isNull (uiNamespace getVariable ["COMSPEC_ATAK_Display", displayNull])}) then {
             ["DRONE"] call comspec_atak_native_fnc_openApp;
         };
         true
@@ -173,8 +195,9 @@ switch (_act) do {
         if (!_active || {!(_arg isEqualType 0)}) exitWith { false };
         private _z = (round (10 * (((_st getOrDefault ["zoom", 1]) * _arg) max 1 min 8))) / 10;
         // La nacelle de l'app Drone garde le même zoom (cadres LOCK, retour au téléphone).
-        ["zoomBy", _z / ((_st getOrDefault ["zoom", 1]) max 0.1)] call comspec_atak_native_fnc_droneAction;
+        if ((_st getOrDefault ["src", "DRONE"]) isEqualTo "DRONE") then { ["zoomBy", _z / ((_st getOrDefault ["zoom", 1]) max 0.1)] call comspec_atak_native_fnc_droneAction; };
         _st set ["zoom", _z];
+        _st set ["fov", 0.7 / _z];
         true
     };
     case "steer": {
@@ -184,6 +207,13 @@ switch (_act) do {
         // Souris : seulement bouton droit tenu ; flèches : pas direct.
         if (_mouse && {!(_st getOrDefault ["steer", false])}) exitWith { false };
         private _k = [2.2 * ((0.7 / ((_st getOrDefault ["zoom", 1]) max 1)) / 0.75), 1] select !_mouse;
+        if ((_st getOrDefault ["src", "DRONE"]) isEqualTo "FREE") exitWith {
+            // Vue fictive : la caméra tourne sur place ; un suivi de cible s'arrête.
+            _st set ["follow", ""];
+            _st set ["yaw", ((_st getOrDefault ["yaw", 0]) + _dx * _k + 360) mod 360];
+            _st set ["pitch", (((_st getOrDefault ["pitch", -35]) - _dy * _k) max -89) min 89];
+            true
+        };
         ["gimbalNudge", [_dx * _k, -_dy * _k]] call comspec_atak_native_fnc_droneAction;
         true
     };
@@ -203,9 +233,10 @@ switch (_act) do {
     // Verrouille la caméra sur la cible sous le réticule (marquée au besoin) : la nacelle la suit ; un second appui rend la nacelle libre.
     case "lock": {
         if (!_active) exitWith { false };
+        private _drone = (_st getOrDefault ["src", "DRONE"]) isEqualTo "DRONE";
         if ((_st getOrDefault ["follow", ""]) isNotEqualTo "") exitWith {
             _st set ["follow", ""];
-            ["gimbal", _st getOrDefault ["lastGimbal", [0, -37]]] call comspec_atak_native_fnc_droneAction;
+            if (_drone) then { ["gimbal", _st getOrDefault ["lastGimbal", [0, -37]]] call comspec_atak_native_fnc_droneAction; };
             true
         };
         private _src = _st getOrDefault ["asrc", "DRONE"];
@@ -216,7 +247,7 @@ switch (_act) do {
         if ((count _e) isEqualTo 0 || {(_e get "state") isNotEqualTo "TRACK"}) then { _key = ["mark", _src, _o] call comspec_atak_native_fnc_lockAction; };
         if (_key isEqualTo "") exitWith { false };
         _st set ["follow", _key];
-        missionNamespace setVariable ["COMSPEC_ATAK_DroneCamTgt", format ["LOCK:%1", _key]];
+        if (_drone) then { missionNamespace setVariable ["COMSPEC_ATAK_DroneCamTgt", format ["LOCK:%1", _key]]; };
         true
     };
     // Libère la cible suivie par la caméra (marqueur et carré retirés).
@@ -225,7 +256,7 @@ switch (_act) do {
         private _fk = _st getOrDefault ["follow", ""];
         if (_fk isEqualTo "") exitWith { false };
         _st set ["follow", ""];
-        ["gimbal", _st getOrDefault ["lastGimbal", [0, -37]]] call comspec_atak_native_fnc_droneAction;
+        if ((_st getOrDefault ["src", "DRONE"]) isEqualTo "DRONE") then { ["gimbal", _st getOrDefault ["lastGimbal", [0, -37]]] call comspec_atak_native_fnc_droneAction; };
         ["release", _fk] call comspec_atak_native_fnc_lockAction;
         true
     };
@@ -239,6 +270,13 @@ switch (_act) do {
         if (_key isEqualTo 0x01) exitWith {
             if (_down) then { [{ ["close", true] call comspec_atak_native_fnc_dronePredator; }] call comspec_atak_native_fnc_nextFrame; };
             true
+        };
+        // Vue fictive : touches de déplacement tenues (ZQSD / WASD, Espace, C, Maj) suivies à la pression et au relâchement.
+        if (_src isEqualTo "FREE" && {_key in [0x11, 0x1F, 0x1E, 0x20, 0x39, 0x2E, 0x2A, 0x36]}) exitWith {
+            private _held = _st getOrDefault ["held", []];
+            if (_down) then { _held pushBackUnique _key; } else { _held = _held - [_key]; };
+            _st set ["held", _held];
+            !(_key in [0x2A, 0x36])
         };
         if !(_down) exitWith { false };
         private _step = [3 / ((_st getOrDefault ["zoom", 1]) max 1), 0.7 / ((_st getOrDefault ["zoom", 1]) max 1)] select _shift;
@@ -270,9 +308,10 @@ switch (_act) do {
                 case (isNull _cam): { "caméra perdue" };
                 case (!isNull (uiNamespace getVariable ["COMSPEC_ATAK_Display", displayNull])): { "téléphone ouvert" };
                 case (isNull (findDisplay 46)): { "fenêtre de jeu fermée" };
-                case (isNull _d || {!alive _d}): { "drone perdu" };
-                case (isNull (missionNamespace getVariable ["COMSPEC_ATAK_DroneCam", objNull])): { "caméra du drone fermée" };
-                case ((missionNamespace getVariable ["COMSPEC_ATAK_DroneDirectCam", objNull]) isNotEqualTo _cam): { "vue directe reprise par l'app Drone" };
+                case (_src isEqualTo "DRONE" && {isNull _d || {!alive _d}}): { "drone perdu" };
+                case (_src isEqualTo "DRONE" && {isNull (missionNamespace getVariable ["COMSPEC_ATAK_DroneCam", objNull])}): { "caméra du drone fermée" };
+                case (_src isEqualTo "DRONE" && {(missionNamespace getVariable ["COMSPEC_ATAK_DroneDirectCam", objNull]) isNotEqualTo _cam}): { "vue directe reprise par l'app Drone" };
+                case (_src isEqualTo "FREE" && {(missionNamespace getVariable ["comspec_atak_native_predator_source", 0]) isNotEqualTo 1}): { "vue fictive désactivée par le serveur" };
                 default { "" };
             };
             if (_why isNotEqualTo "") then {
@@ -282,15 +321,57 @@ switch (_act) do {
             };
         };
         if !(_st getOrDefault ["active", false]) exitWith {};
-        // Pose : celle de la nacelle (la boucle de fn_droneAction l'oriente chaque image).
+        // Pose : celle de la nacelle (la boucle de fn_droneAction l'oriente chaque image) ; vue fictive : caméra libre.
         private _nc = missionNamespace getVariable ["COMSPEC_ATAK_DroneCam", objNull];
-        if (isNull _nc) exitWith {};
-        _cam setPosASL (getPosASLVisual _nc);
-        _cam setVectorDirAndUp [vectorDirVisual _nc, vectorUpVisual _nc];
+        private _free = _src isEqualTo "FREE";
+        if (!_free && {isNull _nc}) exitWith {};
+        if (_free) then {
+            private _held = _st getOrDefault ["held", []];
+            private _yaw = _st getOrDefault ["yaw", 0];
+            private _pitch = _st getOrDefault ["pitch", -35];
+            // Cible verrouillée : la caméra la regarde (reste à sa place) ; position de la dernière vue si elle est perdue.
+            private _fk0 = _st getOrDefault ["follow", ""];
+            if (_fk0 isNotEqualTo "") then {
+                private _e0 = (missionNamespace getVariable ["COMSPEC_ATAK_Locks", createHashMap]) getOrDefault [_fk0, createHashMap];
+                if ((count _e0) isEqualTo 0) then { _st set ["follow", ""]; ["INFO", "Cible libérée : la caméra reste en place"] call _say; } else {
+                    private _o0 = _e0 get "obj";
+                    private _tp = [_e0 get "pos", aimPos _o0] select ((_e0 get "state") isEqualTo "TRACK" && {!isNull _o0} && {alive _o0});
+                    private _v0 = _tp vectorDiff (_st get "pos");
+                    _yaw = ((_v0 select 0) atan2 (_v0 select 1) + 360) mod 360;
+                    _pitch = asin (((_v0 select 2) / ((vectorMagnitude _v0) max 0.1)) max -1 min 1);
+                    _st set ["yaw", _yaw];
+                    _st set ["pitch", _pitch];
+                };
+            };
+            private _dir = [(sin _yaw) * (cos _pitch), (cos _yaw) * (cos _pitch), sin _pitch];
+            private _side = [cos _yaw, -(sin _yaw), 0];
+            private _mv = [0, 0, 0];
+            // Avant / arrière / côtés / monter / descendre : ZQSD ou WASD (positions physiques), Espace, C ; Maj : quatre fois plus vite.
+            if (0x11 in _held) then { _mv = _mv vectorAdd _dir; };
+            if (0x1F in _held) then { _mv = _mv vectorDiff _dir; };
+            if (0x20 in _held) then { _mv = _mv vectorAdd _side; };
+            if (0x1E in _held) then { _mv = _mv vectorDiff _side; };
+            if (0x39 in _held) then { _mv = _mv vectorAdd [0, 0, 1]; };
+            if (0x2E in _held) then { _mv = _mv vectorDiff [0, 0, 1]; };
+            if (_mv isNotEqualTo [0, 0, 0]) then {
+                private _spd = 40 * ([1, 4] select ((0x2A in _held) || {0x36 in _held})) * (diag_deltaTime min 0.1);
+                private _np = (_st get "pos") vectorAdd ((vectorNormalized _mv) vectorMultiply _spd);
+                // Reste à 3 km du joueur et à 5 m au moins du sol.
+                if ((_np distance2D (getPosASL player)) > 3000) then { _np = _st get "pos"; };
+                _np set [2, (_np select 2) max ((getTerrainHeightASL _np) + 5)];
+                _st set ["pos", _np];
+                if ((_st getOrDefault ["follow", ""]) isNotEqualTo "") then { _st set ["follow", ""]; };
+            };
+            _cam setPosASL (_st get "pos");
+            _cam setVectorDirAndUp [_dir, vectorNormalized (_side vectorCrossProduct _dir)];
+        } else {
+            _cam setPosASL (getPosASLVisual _nc);
+            _cam setVectorDirAndUp [vectorDirVisual _nc, vectorUpVisual _nc];
+        };
         // Cible verrouillée : la nacelle la suit (CamTgt « LOCK:clé », fn_droneAction). Cible libérée par le réglage « Cible perdue »
         // (ou à la main) : la nacelle reste où elle était. Nacelle tournée à la main : le suivi s'arrête.
         private _fk = _st getOrDefault ["follow", ""];
-        if (_fk isNotEqualTo "") then {
+        if (_fk isNotEqualTo "" && {!_free}) then {
             if ((count ((missionNamespace getVariable ["COMSPEC_ATAK_Locks", createHashMap]) getOrDefault [_fk, createHashMap])) isEqualTo 0) then {
                 _st set ["follow", ""];
                 ["gimbal", _st getOrDefault ["lastGimbal", [0, -37]]] call comspec_atak_native_fnc_droneAction;
@@ -310,8 +391,12 @@ switch (_act) do {
             _cam camSetPos (ASLToAGL (getPosASL _cam));
             _cam camSetFov (0.7 / ((_st getOrDefault ["zoom", 1]) max 1));
             _cam camCommit 0;
-            _cam setPosASL (getPosASLVisual _nc);
-            _cam setVectorDirAndUp [vectorDirVisual _nc, vectorUpVisual _nc];
+            if (!_free) then {
+                _cam setPosASL (getPosASLVisual _nc);
+                _cam setVectorDirAndUp [vectorDirVisual _nc, vectorUpVisual _nc];
+            } else {
+                _cam setPosASL (_st get "pos");
+            };
         };
         ["frame"] call comspec_atak_native_fnc_dronePredatorHud;
     };

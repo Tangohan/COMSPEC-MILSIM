@@ -31,6 +31,12 @@ private _basis = {
         if (!(_fov isEqualType 0) || {_fov <= 0}) then { _fov = 0.75; };
         [_c modelToWorldVisualWorld [0, 0, 0], _dir, _right, _right vectorCrossProduct _dir, _fov]
     };
+    // Vue fictive Predator : la caméra libre de la vue (le repère droite / haut ne sert pas, le moteur projette).
+    if ((_f getOrDefault ["asrc", ""]) isEqualTo "PRED") exitWith {
+        private _pc = (uiNamespace getVariable ["COMSPEC_ATAK_Pred", createHashMap]) getOrDefault ["cam", objNull];
+        if (isNull _pc) exitWith { [] };
+        [getPosASLVisual _pc, vectorDirVisual _pc, [1, 0, 0], [0, 0, 1], 0.7]
+    };
     private _d = missionNamespace getVariable ["COMSPEC_ATAK_Drone", objNull];
     private _cam = missionNamespace getVariable ["COMSPEC_ATAK_DroneCam", objNull];
     if (isNull _d || {isNull _cam}) exitWith { [] };
