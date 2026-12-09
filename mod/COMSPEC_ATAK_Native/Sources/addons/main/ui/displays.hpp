@@ -123,6 +123,12 @@ class RscTitles {
             class Label: COMSPEC_RscStructuredText { idc=7783; x=-2; y=-2; w=0.05; h=0.05; text=""; };
         };
     };
+    // Vue Predator du drone (fn_dronePredator, fn_dronePredatorHud) : contrôles créés par le code.
+    class COMSPEC_RscTitlePredator {
+        idd=-1; duration=1e+011; fadein=0; fadeout=0; movingEnable=0;
+        onLoad="uiNamespace setVariable ['COMSPEC_ATAK_PredDisplay', _this select 0]";
+        class controls {};
+    };
     // GPS de poignet (fn_wristGps) : contrôles créés par le code.
     class COMSPEC_RscTitleWristGps {
         idd=-1; duration=1e+011; fadein=0; fadeout=0; movingEnable=0;

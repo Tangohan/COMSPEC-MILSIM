@@ -54,6 +54,14 @@ private _source = {
         private _k = 1 - 0.7 * fog;
         [_cam modelToWorldVisualWorld [0, 0, 0], vectorNormalized (_u vectorModelToWorldVisual _ld), _fov, 700 * _k * ((0.75 / _fov) max 1) ^ 0.5, _u, true]
     };
+    // Vue fictive Predator (fn_dronePredator, caméra libre sans drone) : la caméra de la vue, tant que la vue est ouverte.
+    if (_src isEqualTo "PRED") exitWith {
+        private _ps = uiNamespace getVariable ["COMSPEC_ATAK_Pred", createHashMap];
+        private _pc = _ps getOrDefault ["cam", objNull];
+        if (isNull _pc || {!(_ps getOrDefault ["active", false])}) exitWith { [] };
+        private _k = 1 - 0.7 * fog;
+        [getPosASLVisual _pc, vectorDirVisual _pc, _ps getOrDefault ["fov", 0.7], 1500 * _k, player, true]
+    };
     // Téléphone : objectif du mode photo s'il est ouvert, sinon le regard du joueur.
     private _st = uiNamespace getVariable ["COMSPEC_ATAK_PhotoSt", createHashMap];
     private _photo = uiNamespace getVariable ["COMSPEC_ATAK_PhotoMode", false];
@@ -147,7 +155,7 @@ private _seesIt = {
         private _up = _right vectorCrossProduct _dir;
         private _aspect = [missionNamespace getVariable ["COMSPEC_ATAK_DroneCamAspect", 1], getResolution select 4] select ((_e get "src") isEqualTo "PHONE");
         (abs ((_v vectorDotProduct _right) / _z)) < (_fov * _aspect * 1.02) && {(abs ((_v vectorDotProduct _up) / _z)) < (_fov * 1.02)}
-    } else { ((_e get "src") in ["DRONE", "LIVECAM"]) || {(_dir vectorCos _v) > 0.8} };
+    } else { ((_e get "src") in ["DRONE", "LIVECAM", "PRED"]) || {(_dir vectorCos _v) > 0.8} };
     _in && {([_self, "VIEW", _o] checkVisibility [_eye, aimPos _o]) > 0.2}
 };
 
@@ -183,7 +191,7 @@ private _dropMarker = {
     private _m = [_e get "pos"] call comspec_atak_native_fnc_markerDrop;
     { if ((_old select _forEachIndex) isEqualTo "§") then { _s deleteAt _x; } else { _s set [_x, _old select _forEachIndex]; }; } forEach _keys;
     if (_m isNotEqualTo "") then {
-        _m setMarkerText format ["LOCK %1 · %2 (%3)", [_e get "num", 3] call CBA_fnc_formatNumber, _e get "name", (["téléphone", "drone"] select ((_e get "src") in ["DRONE", "LIVECAM"])) call comspec_atak_native_fnc_tr];
+        _m setMarkerText format ["LOCK %1 · %2 (%3)", [_e get "num", 3] call CBA_fnc_formatNumber, _e get "name", (["téléphone", "drone"] select ((_e get "src") in ["DRONE", "LIVECAM", "PRED"])) call comspec_atak_native_fnc_tr];
     };
     _m
 };
@@ -205,6 +213,16 @@ private _release = {
 
 switch (_act) do {
     case "aimed": { private _t = diag_tickTime; private _r = [_arg] call _aimed; ["marquage visée", _t] call comspec_atak_native_fnc_perfAcc; _r };
+    // ["sees", [objets, source]] : pour chaque objet, la source le voit-elle ? Même règle que le suivi des cibles marquées
+    // (portée, dans le cadre de la caméra, vue directe assez visible) : sert aux carrés bleus de la vue Predator.
+    case "sees": {
+        if !(_arg isEqualType [] && {(count _arg) >= 2} && {(_arg select 0) isEqualType []} && {(_arg select 1) isEqualType ""}) exitWith { [] };
+        private _srcName = _arg select 1;
+        private _sv = [_srcName] call _seeSrc;
+        (_arg select 0) apply {
+            if !(_x isEqualType objNull) then { false } else { [createHashMapFromArray [["obj", _x], ["src", _srcName]], _sv] call _seesIt }
+        }
+    };
     case "list": {
         private _l = (keys _locks) apply { [-((_locks get _x) get "num"), _x] };
         _l sort true;
@@ -406,7 +424,7 @@ switch (_act) do {
                     _e set ["state", "TRACK"];
                     _e set ["ghost", false];
                     if (_m isEqualTo "" || {(markerShape _m) isEqualTo ""}) then { _e set ["pos", _p]; _m = [_e] call _dropMarker; _e set ["marker", _m]; };
-                    if (_m isNotEqualTo "") then { _m setMarkerAlphaLocal 1; _m setMarkerText format ["LOCK %1 · %2 (%3)", _num, _e get "name", (["téléphone", "drone"] select ((_e get "src") in ["DRONE", "LIVECAM"])) call comspec_atak_native_fnc_tr]; };
+                    if (_m isNotEqualTo "") then { _m setMarkerAlphaLocal 1; _m setMarkerText format ["LOCK %1 · %2 (%3)", _num, _e get "name", (["téléphone", "drone"] select ((_e get "src") in ["DRONE", "LIVECAM", "PRED"])) call comspec_atak_native_fnc_tr]; };
                     // Bandeau « raccroché » seulement si la perte avait été annoncée (sinon le journal suffit).
                     if (_e getOrDefault ["toasted", false]) then { ["INFO", format ["LOCK %1 raccroché", _num]] call _say; };
                     _e set ["toasted", false];

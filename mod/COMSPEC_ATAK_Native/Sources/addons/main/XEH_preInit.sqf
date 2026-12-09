@@ -1080,6 +1080,16 @@ private _mpuCat = ["COMSPEC", "ATAK · Radio de données (MPU5)"];
 ["comspec_atak_native_drone_autospot", "CHECKBOX",
     ["Repérage automatique par les drones", "Décoché par défaut : le pilote repère et marque lui-même. Coché : la caméra du drone repère seule les ennemis qu'elle voit (onglet CIBLES, traces sur la carte) et les drones d'escorte préviennent le pilote quand des ennemis sont proches."],
     _sim, false, 1] call comspec_atak_native_fnc_addSetting;
+// Vue Predator du drone (fn_dronePredator) : source de l'image et partage des carrés bleus (alliés) et rouges (cibles marquées).
+["comspec_atak_native_predator_source", "LIST",
+    ["Vue Predator : source de l'image", "Drone réel obligatoire : la vue Predator n'existe qu'avec un drone appairé et en liaison. Vue fictive autorisée : sans drone, une caméra libre déplaçable (mêmes filtres et cadres) peut aussi s'ouvrir."],
+    _sim, [[0, 1], ["Drone réel obligatoire", "Vue fictive autorisée"], 0], 1] call comspec_atak_native_fnc_addSetting;
+["comspec_atak_native_predator_share_blue", "LIST",
+    ["Vue Predator : carrés bleus (alliés)", "Partagés au camp : les alliés repérés par la caméra d'un opérateur Predator apparaissent aussi en carré bleu chez les autres opérateurs de son camp. Masqués : chacun ne voit que ses propres carrés."],
+    _sim, [[0, 1], ["Masqués aux autres", "Partagés au camp"], 0], 1] call comspec_atak_native_fnc_addSetting;
+["comspec_atak_native_predator_share_red", "LIST",
+    ["Vue Predator : carrés rouges (cibles marquées)", "Partagés au camp : les cibles marquées par un opérateur Predator apparaissent aussi en carré rouge chez les autres opérateurs de son camp. Masqués : chacun ne voit que ses propres cibles."],
+    _sim, [[0, 1], ["Masqués aux autres", "Partagés au camp"], 0], 1] call comspec_atak_native_fnc_addSetting;
 ["comspec_atak_native_apps_off", "EDITBOX", ["Apps retirées", "Apps à retirer de tous les téléphones : leurs noms de classe séparés par des virgules (ex. Dating, Food, MonModule). Marche aussi pour les apps ajoutées par d'autres mods."], _sim, "", 1] call comspec_atak_native_fnc_addSetting;
 // App Store (fn_appInstall) : apps imposées à tous les joueurs du serveur. La mission, le Zeus (app Admin, onglet APPS)
 // et la communauté Athena (Contrôle serveur) peuvent en ajouter ; une app interdite par l'un d'eux l'emporte.

@@ -12,7 +12,7 @@
     Projection : caméra de rendu au rapport COMSPEC_ATAK_DroneCamAspect (r2t, 1 comme l'app Vidéo Live), tangente du
     demi-angle vertical = champ de la caméra (camSetFov), horizontal = champ × rapport.
 */
-params [["_act", "frame"], ["_arg", []], ["_style", "FULL"], ["_inGroup", false]];
+params [["_act", "frame"], ["_arg", []], ["_style", "FULL"], ["_inGroup", false], ["_pdisp", displayNull]];
 disableSerialization;
 private _f = uiNamespace getVariable ["COMSPEC_ATAK_Flir", createHashMap];
 private _aspect = missionNamespace getVariable ["COMSPEC_ATAK_DroneCamAspect", 1];
@@ -31,6 +31,12 @@ private _basis = {
         if (!(_fov isEqualType 0) || {_fov <= 0}) then { _fov = 0.75; };
         [_c modelToWorldVisualWorld [0, 0, 0], _dir, _right, _right vectorCrossProduct _dir, _fov]
     };
+    // Vue fictive Predator : la caméra libre de la vue (le repère droite / haut ne sert pas, le moteur projette).
+    if ((_f getOrDefault ["asrc", ""]) isEqualTo "PRED") exitWith {
+        private _pc = (uiNamespace getVariable ["COMSPEC_ATAK_Pred", createHashMap]) getOrDefault ["cam", objNull];
+        if (isNull _pc) exitWith { [] };
+        [getPosASLVisual _pc, vectorDirVisual _pc, [1, 0, 0], [0, 0, 1], 0.7]
+    };
     private _d = missionNamespace getVariable ["COMSPEC_ATAK_Drone", objNull];
     private _cam = missionNamespace getVariable ["COMSPEC_ATAK_DroneCam", objNull];
     if (isNull _d || {isNull _cam}) exitWith { [] };
@@ -45,6 +51,12 @@ private _basis = {
 };
 private _project = {
     params ["_p", "_b"];
+    // Vue Predator (caméra de la scène, plein écran) : le moteur projette lui-même, sans hypothèse sur le champ.
+    if ((_f getOrDefault ["style", ""]) isEqualTo "PREDATOR") exitWith {
+        private _s = worldToScreen (ASLToAGL _p);
+        if (_s isEqualTo []) exitWith { [] };
+        [((_s select 0) - safeZoneX) / safeZoneW, ((_s select 1) - safeZoneY) / safeZoneH]
+    };
     _b params ["_eye", "_dir", "_right", "_up", "_tv"];
     private _v = _p vectorDiff _eye;
     private _z = _v vectorDotProduct _dir;
@@ -52,7 +64,36 @@ private _project = {
     [0.5 + ((_v vectorDotProduct _right) / _z) / (2 * _tv * _aspect), 0.5 - ((_v vectorDotProduct _up) / _z) / (2 * _tv)]
 };
 
+// Cadre d'un objet à l'image : [centre u, centre v, largeur, hauteur] (0..1 du rectangle de l'image), [] derrière la caméra.
+// Taille : hauteur de l'objet projetée (1,9 m pour un homme, boîte englobante pour un véhicule). Lit _b (repère de la
+// caméra), _w et _h (rectangle de l'image) de l'appelant.
+private _frameOf = {
+    params ["_o", "_p"];
+    private _uv = [_p, _b] call _project;
+    if (_uv isEqualTo []) exitWith { [] };
+    private _size = if (_o isKindOf "CAManBase") then { [0.7, 1.9] } else {
+        private _bb = boundingBoxReal _o;
+        [((_bb select 1) select 0) - ((_bb select 0) select 0), ((_bb select 1) select 2) - ((_bb select 0) select 2)]
+    };
+    private _top = [_p vectorAdd [0, 0, _size select 1], _b] call _project;
+    if (_top isEqualTo []) exitWith { [] };
+    private _hv = abs ((_top select 1) - (_uv select 1));
+    // Même échelle en pixels sur les deux axes : largeur = hauteur × rapport de l'objet, ramenée à la largeur de l'image.
+    private _hu = _hv * ((_size select 0) / ((_size select 1) max 0.1)) * (_h / pixelH) / (_w / pixelW);
+    [(_uv select 0), (_uv select 1) - _hv / 2, _hu, _hv]
+};
+
 switch (_act) do {
+    // Vue plein écran « Predator » : [action, argument] passés à fn_dronePredator (ouverture, fermeture, filtre, zoom...).
+    case "predator": { [_arg param [0, "state"], _arg param [1, []]] call comspec_atak_native_fnc_dronePredator };
+    // ["frameOf", [objet, position ASL]] : cadre de l'objet à l'image, [] s'il est derrière la caméra ou si l'image n'est pas posée.
+    case "frameOf": {
+        private _b = call _basis;
+        if (_b isEqualTo [] || {(count _f) isEqualTo 0}) exitWith { [] };
+        (_f getOrDefault ["rect", [0, 0, 1, 1]]) params ["_rx", "_ry", "_w", "_h"];
+        _arg params ["_o", "_p"];
+        [_o, _p] call _frameOf
+    };
     case "project": {
         private _b = call _basis;
         if (_b isEqualTo []) exitWith { [] };
@@ -79,17 +120,32 @@ switch (_act) do {
     };
     case "build": {
         _arg params ["_rx", "_ry", "_w", "_h"];
-        private _l = [] call comspec_atak_native_fnc_layoutGet;
-        private _fs = _l get "fontSmall";
-        private _mini = _l get "mini";
-        private _mk = { params ["_class", "_pos", ["_text", ""]]; [_class, _pos, _text, _inGroup] call comspec_atak_native_fnc_pageCtrl };
+        // Vue Predator : pas de téléphone, les cadres sont créés dans son affichage plein écran (_pdisp).
+        private _pred = _style isEqualTo "PREDATOR";
+        private _l = [createHashMap, [] call comspec_atak_native_fnc_layoutGet] select !_pred;
+        private _fs = _l getOrDefault ["fontSmall", safeZoneH * 0.022];
+        private _mini = _l getOrDefault ["mini", false];
+        private _mk = {
+            params ["_class", "_pos", ["_text", ""]];
+            if (_pred) exitWith {
+                private _c = _pdisp ctrlCreate [_class, -1];
+                [_c, _class] call comspec_atak_native_fnc_fontApply;
+                _c ctrlSetPosition _pos;
+                if (_text isNotEqualTo "") then { _c ctrlSetText (_text call comspec_atak_native_fnc_tr); };
+                _c ctrlCommit 0;
+                _c
+            };
+            [_class, _pos, _text, _inGroup] call comspec_atak_native_fnc_pageCtrl
+        };
         private _bar = { params ["_pos", ["_c", [0.92, 0.95, 0.93, 0.9]]]; private _b = ["COMSPEC_RscText", _pos] call _mk; _b ctrlSetBackgroundColor _c; _b };
         private _px = pixelW * ([2, 1] select _mini);
         private _py = pixelH * ([2, 1] select _mini);
         private _f2 = createHashMapFromArray [["rect", [_rx, _ry, _w, _h]], ["style", _style], ["boxes", []], ["texts", []], ["next", 0]];
         private _disp = [] call comspec_atak_native_fnc_display;
         _f2 set ["offset", [[0, 0], [(ctrlPosition (_disp displayCtrl 88531)) select 0, (ctrlPosition (_disp displayCtrl 88531)) select 1]] select _inGroup];
-        if !(_style in ["FEED", "LIVECAM"]) then {
+        // Source de la cible visée (« aimed ») : celle de la vue ; l'appelant peut la donner (vue Predator).
+        _f2 set ["asrc", _arg param [4, ["DRONE", "LIVECAM"] select (_style isEqualTo "LIVECAM")]];
+        if !(_style in ["FEED", "LIVECAM", "PREDATOR"]) then {
             private _bg = ["COMSPEC_RscText", [_rx, _ry, _w, _h]] call _mk;
             _bg ctrlSetBackgroundColor [0, 0, 0, 1];
             // Caméra relancée (ou recréée) avant que l'image soit posée : sinon image noire au retour sur la vue.
@@ -156,6 +212,20 @@ switch (_act) do {
             _boxes pushBack [_edges, _lbl];
         };
         _f2 set ["boxes", _boxes];
+        // Vue Predator : trois cadres pointillés « perdue » (cible masquée ou perdue gardée à sa dernière position), 4 côtés de 5 traits.
+        if (_pred) then {
+            private _dashes = [];
+            for "_i" from 1 to 3 do {
+                private _bars = [];
+                for "_j" from 1 to 20 do { private _b = [[0, 0, 0, 0], [0.95, 0.72, 0.2, 0.95]] call _bar; _b ctrlShow false; _bars pushBack _b; };
+                private _lbl = ["COMSPEC_RscText", [0, 0, _w * 0.3, _fs * 0.9]] call _mk;
+                _lbl ctrlSetFont "EtelkaMonospacePro";
+                _lbl ctrlSetFontHeight ((_fs * 0.7) max COMSPEC_ATAK_FontMin);
+                _lbl ctrlShow false;
+                _dashes pushBack [_bars, _lbl];
+            };
+            _f2 set ["dashes", _dashes];
+        };
         _f2 set ["px", [_px, _py]];
         uiNamespace setVariable ["COMSPEC_ATAK_Flir", _f2];
         if ((missionNamespace getVariable ["COMSPEC_ATAK_FlirPfh", -1]) < 0) then {
@@ -176,6 +246,8 @@ switch (_act) do {
         (_f get "rect") params ["_rx", "_ry", "_w", "_h"];
         (_f get "px") params ["_px", "_py"];
         private _b = call _basis;
+        // Vue Predator sans signal (neige affichée) : aucun cadre.
+        if ((_f get "style") isEqualTo "PREDATOR" && {(uiNamespace getVariable ["COMSPEC_ATAK_Pred", createHashMap]) getOrDefault ["blank", false]}) then { _b = []; };
         private _used = 0;
         private _show = {
             params ["_box", "_u", "_v", "_hu", "_hv", "_c", "_txt"];
@@ -205,24 +277,42 @@ switch (_act) do {
             _lbl ctrlShow true;
             _lbl ctrlCommit 0;
         };
+        // Cadre pointillé (vue Predator) : [[20 traits, étiquette], centre u, centre v, largeur, hauteur, couleur, texte].
+        private _dashes = _f getOrDefault ["dashes", []];
+        private _nd = 0;
+        private _showD = {
+            params ["_box", "_u", "_v", "_hu", "_hv", "_c", "_txt"];
+            _box params ["_bars", "_lbl"];
+            private _bx = _rx + (_u - _hu / 2) * _w;
+            private _by = _ry + (_v - _hv / 2) * _h;
+            private _bw = (_hu * _w) max (_px * 8);
+            private _bh = (_hv * _h) max (_py * 8);
+            {
+                private _e = floor (_forEachIndex / 5);
+                private _k = _forEachIndex mod 5;
+                private _lenH = _bw / 9;
+                private _lenV = _bh / 9;
+                _x ctrlSetPosition (switch (_e) do {
+                    case 0: { [_bx + _k * 2 * _lenH, _by, _lenH, _py] };
+                    case 1: { [_bx + _k * 2 * _lenH, _by + _bh - _py, _lenH, _py] };
+                    case 2: { [_bx, _by + _k * 2 * _lenV, _px, _lenV] };
+                    default { [_bx + _bw - _px, _by + _k * 2 * _lenV, _px, _lenV] };
+                });
+                _x ctrlSetBackgroundColor _c;
+                _x ctrlShow true;
+                _x ctrlCommit 0;
+            } forEach _bars;
+            _lbl ctrlSetPosition [_bx, _by - (ctrlPosition _lbl select 3), (_w * 0.4), ctrlPosition _lbl select 3];
+            if ((_lbl getVariable ["txt", ""]) isNotEqualTo _txt) then {
+                _lbl setVariable ["txt", _txt];
+                _lbl ctrlSetText (_txt call comspec_atak_native_fnc_tr);
+            };
+            _lbl ctrlSetTextColor _c;
+            _lbl ctrlShow true;
+            _lbl ctrlCommit 0;
+        };
         if (_b isNotEqualTo []) then {
             private _eye = _b select 0;
-            // Taille du cadre : hauteur de l'objet projetée (1,9 m pour un homme, boîte englobante pour un véhicule).
-            private _frameOf = {
-                params ["_o", "_p"];
-                private _uv = [_p, _b] call _project;
-                if (_uv isEqualTo []) exitWith { [] };
-                private _size = if (_o isKindOf "CAManBase") then { [0.7, 1.9] } else {
-                    private _bb = boundingBoxReal _o;
-                    [((_bb select 1) select 0) - ((_bb select 0) select 0), ((_bb select 1) select 2) - ((_bb select 0) select 2)]
-                };
-                private _top = [_p vectorAdd [0, 0, _size select 1], _b] call _project;
-                if (_top isEqualTo []) exitWith { [] };
-                private _hv = abs ((_top select 1) - (_uv select 1));
-                // Même échelle en pixels sur les deux axes : largeur = hauteur × rapport de l'objet, ramenée à la largeur de l'image.
-                private _hu = _hv * ((_size select 0) / ((_size select 1) max 0.1)) * (_h / pixelH) / (_w / pixelW);
-                [(_uv select 0), (_uv select 1) - _hv / 2, _hu, _hv]
-            };
             // Liste des cibles marquées relue quatre fois par seconde, pas à chaque image (elle est triée à chaque lecture) ;
             // les entrées sont partagées : état et position suivent quand même à chaque image.
             if (diag_tickTime >= (_f getOrDefault ["nextList", 0])) then {
@@ -235,10 +325,21 @@ switch (_act) do {
                 private _o = _e get "obj";
                 private _state = _e get "state";
                 if (_state isEqualTo "LOST" && {!(_e get "ghost")}) then { continue };
-                private _live = _state isEqualTo "TRACK" && {!isNull _o};
+                // Vue Predator : cible suivie mais plus vue depuis plus d'une seconde (bâtiment, masquée) ou perdue gardée
+                // (réglage « tout est gardé ») : cadre pointillé « perdue » à sa dernière position vue.
+                private _dash = _dashes isNotEqualTo [] && {(_state isEqualTo "LOST") || {(time - (_e get "seen")) > 1.2}};
+                private _live = _state isEqualTo "TRACK" && {!isNull _o} && {!_dash};
                 private _p = [_e get "pos", (getPosASLVisual _o) vectorAdd [0, 0, 0]] select _live;
-                private _fr = [[objNull, _o] select _live, _p] call _frameOf;
+                private _fr = [[objNull, _o] select (_live || {_dash}), _p] call _frameOf;
                 if (_fr isEqualTo [] || {(_fr select 0) < -0.05} || {(_fr select 0) > 1.05} || {(_fr select 1) < -0.05} || {(_fr select 1) > 1.05}) then { continue };
+                if (_dash) then {
+                    if (_nd < (count _dashes)) then {
+                        [_dashes select _nd, _fr select 0, _fr select 1, _fr select 2, _fr select 3, [[0.95, 0.72, 0.2, 0.95], [0.7, 0.72, 0.7, 0.8]] select (_state isEqualTo "LOST"),
+                            format ["LOCK_%1 %2m PERDUE", [_e get "num", 3] call CBA_fnc_formatNumber, round (_eye distance _p)]] call _showD;
+                        _nd = _nd + 1;
+                    };
+                    continue
+                };
                 private _c = switch (_state) do { case "TRACK": { [0.95, 0.25, 0.2, 0.95] }; case "DOWN": { [0.36, 0.78, 0.42, 0.9] }; default { [0.7, 0.72, 0.7, 0.6] }; };
                 [_boxes select _used, _fr select 0, _fr select 1, _fr select 2, _fr select 3, _c,
                     format ["LOCK_%1 %2m%3", [_e get "num", 3] call CBA_fnc_formatNumber, round (_eye distance _p), ["", " PERDU", " NEUTR."] select ((["TRACK", "LOST", "DOWN"] find _state) max 0)]] call _show;
@@ -247,7 +348,7 @@ switch (_act) do {
             // Cible sous le réticule (pas encore marquée) : cadre jaune, relevé quatre fois par seconde.
             if (diag_tickTime >= (_f getOrDefault ["nextAim", 0])) then {
                 _f set ["nextAim", diag_tickTime + 0.25];
-                _f set ["aimed", ["aimed", ["DRONE", "LIVECAM"] select ((_f get "style") isEqualTo "LIVECAM")] call comspec_atak_native_fnc_lockAction];
+                _f set ["aimed", ["aimed", _f getOrDefault ["asrc", "DRONE"]] call comspec_atak_native_fnc_lockAction];
             };
             private _a = _f getOrDefault ["aimed", objNull];
             if (!isNull _a && {alive _a} && {!((hashValue _a) in (missionNamespace getVariable ["COMSPEC_ATAK_Locks", createHashMap]))}) then {
@@ -269,6 +370,13 @@ switch (_act) do {
                 };
             };
         } forEach _boxes;
+        // Cadres pointillés inutilisés masqués.
+        {
+            if (_forEachIndex >= _nd && {ctrlShown (_x select 1)}) then {
+                { _x ctrlShow false; } forEach (_x select 0);
+                (_x select 1) ctrlShow false;
+            };
+        } forEach _dashes;
         // Incrustations : quatre fois par seconde.
         private _texts = _f getOrDefault ["texts", []];
         if ((count _texts) isEqualTo 0 || {diag_tickTime < (_f getOrDefault ["next", 0])}) exitWith {};

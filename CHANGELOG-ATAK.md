@@ -39,6 +39,32 @@ Changelog Steam (copier-coller) : [ATAK 2.9.25](docs/dev/STEAM-CHANGELOG-2026-11
 
 ---
 
+## Vue Predator : la caméra du drone en plein écran façon MW3 (ATAK natif 4.33.0.AG - Washington)
+<!-- date: 2026-12-09 -->
+
+### Résumé joueur
+Type : nouveauté
+FR : Une vue Predator plein écran pour la caméra du drone
+- Depuis l'app Drone (bouton VUE PREDATOR dans les réglages de la caméra) ou la touche réglable « Vue Predator du drone », la caméra du drone passe en plein écran avec un cadre de visée : filtre gris contrasté, thermique blanc ou noir chaud, vision nocturne (touche V ou 1 à 4).
+- Les alliés vus par la caméra sont entourés d'un carré bleu, les cibles marquées d'un carré rouge. L verrouille la caméra sur la cible sous le réticule. Une cible cachée dans un bâtiment passe en cadre pointillé « perdue », puis suit le réglage « Cible perdue » du serveur.
+- Quand la liaison faiblit, l'image se dégrade : grain, flou, blocs gris, puis neige « SIGNAL PERDU ».
+- Si le serveur l'autorise, une vue fictive (caméra libre déplaçable, sans drone) donne les mêmes filtres et cadres. Le serveur peut aussi partager ou masquer les carrés bleus et rouges entre les joueurs du camp.
+EN : A full-screen Predator view for the drone camera
+- From the Drone app (PREDATOR VIEW button in the camera settings) or the rebindable "Drone Predator view" key, the drone camera goes full screen with a targeting frame: contrasted grey filter, white-hot or black-hot thermal, night vision (V key or 1 to 4).
+- Allies seen by the camera get a blue square and marked targets a red square. L locks the camera on the target under the reticle. A target hidden in a building turns into a dashed "lost" frame, then follows the server "Lost target" setting.
+- When the link weakens the picture degrades: grain, blur, grey blocks, then a "SIGNAL LOST" snow screen.
+- If the server allows it, a simulated view (free movable camera, no drone) gives the same filters and frames. The server can also share or hide the blue and red squares between players of the same side.
+
+### Détail technique
+- Nouveaux fn_dronePredator (ouverture, fermeture, filtres, zoom, nacelle, touches, marquage, verrouillage, vue fictive) et fn_dronePredatorHud (cadre, incrustations, dégradation, carrés bleus, partage) ; affichage RscTitles COMSPEC_RscTitlePredator (contrôles créés par le code, aucune image).
+- Rendu par la caméra de la scène (cameraEffect Internal), pas par la texture de rendu : filtres par ColorCorrections, FilmGrain et DynamicBlur ; thermique par setCamUseTI 0 / 1 (blanc / noir chaud), vision nocturne par camUseNVG. setPiPEffect ne s'applique qu'aux textures de rendu et n'accepte ni grain ni flou.
+- La nacelle reste celle de fn_droneAction : COMSPEC_ATAK_DroneDirectCam est posé sur la caméra Predator (la boucle de la nacelle continue, le rendu dans le téléphone est coupé) ; COMSPEC_ATAK_DroneCamAspect prend le rapport de l'écran pendant la vue.
+- fn_droneFlir : action "predator", style "PREDATOR" (cadres LOCK dans l'affichage de la vue, projection par worldToScreen, trois cadres pointillés « perdue » pour une cible suivie non vue depuis 1,2 s ou perdue gardée), action "frameOf" ; la fonction de taille de cadre devient commune.
+- fn_lockAction : action "sees" (même test de vue que le suivi, pour les carrés bleus), source "PRED" (caméra libre de la vue fictive).
+- Dégradation : qualité du lien (["link"] de fn_droneAction) et palier fn_videoLink "adapt" ; vue fictive : barres de fn_linkQuality.
+- Réglages serveur (ATAK · Simulation) : comspec_atak_native_predator_source (0 drone réel obligatoire, 1 vue fictive autorisée), comspec_atak_native_predator_share_blue et _share_red (0 masqués, 1 partagés au camp). Événement CBA comspec_atak_native_predShare : types vérifiés, même camp, réglage relu à la réception.
+- Pas de nouvelle texture : barres, textes et neige procédurale (perlinNoise).
+
 ## Caméra de la Live cam et du TOC remontée sur le torse (ATAK natif 4.32.3.AG - Washington)
 
 ### Résumé joueur
