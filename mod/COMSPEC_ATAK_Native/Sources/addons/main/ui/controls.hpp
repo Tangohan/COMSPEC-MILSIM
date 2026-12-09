@@ -131,6 +131,10 @@ class COMSPEC_RscMapAtakHyb: COMSPEC_RscMapAtakSat {
 // Fond ARDOISE du téléphone (fn_mapStyle, fn_mapCtrl) : bleu-gris sombre, mer très sombre, routes turquoise fines, courbes et
 // altitudes sourdes, carroyage fin. Les couleurs d'une carte Arma ne se règlent que dans la classe du contrôle, d'où un
 // quatrième contrôle. Le moteur n'expose aucune couleur pour les bâtiments ni pour le relief ombré : ils restent ceux d'Arma.
+// Fond VUE PREDATOR du téléphone (fn_mapStyle, fn_mapPredator) : carte entièrement transparente (aucune texture, aucun aplat,
+// fond et extérieur transparents), posée au-dessus d'une image (88536) qui montre une caméra de scène à la verticale rendue dans
+// une texture. Les symboles de l'ATAK sont dessinés par fn_mapOnDraw sur cette carte, donc par-dessus l'image.
+class COMSPEC_RscMapAtakPred: COMSPEC_RscMapAtakSat { maxSatelliteAlpha=0; colorBackground[]=ATAK_NOCOL; colorOutside[]=ATAK_NOCOL; };
 #define ATAK_SLATE_ICON(NAME,R,G,B,A) class NAME: NAME { color[]={R,G,B,A}; }
 class COMSPEC_RscMapAtakSlate: COMSPEC_RscMapAtak {
     colorBackground[]={0.122,0.149,0.165,1}; colorOutside[]={0.035,0.045,0.055,1}; colorSea[]={0.020,0.047,0.074,1};

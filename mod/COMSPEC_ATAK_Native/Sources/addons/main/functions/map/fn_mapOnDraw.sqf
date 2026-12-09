@@ -188,6 +188,8 @@ private _veil = switch (_bgStyle) do {
 if ((count _veil) > 0) then {
     _map drawRectangle [[worldSize / 2, worldSize / 2, 0], worldSize * 1.5, worldSize * 1.5, 0, _veil, "#(rgb,8,8,3)color(1,1,1,1)"];
 };
+// Fond VUE PREDATOR : caméra aérienne posée sous la carte transparente, habillage et carrés (fn_mapPredator), sous les symboles.
+if (_bgStyle isEqualTo "PREDATOR" && {(ctrlIDC _map) isEqualTo 88535}) then { ["draw", [_map]] call comspec_atak_native_fnc_mapPredator; };
 // Heatmap : altitudes du terrain en couleur (bleu bas, vert, jaune, brun, blanc haut). Aucune donnée ennemie.
 // Cases visibles seulement, taille adaptée au zoom (environ 48 cases de large), hauteurs gardées en cache.
 if (profileNamespace getVariable ["COMSPEC_ATAK_LayerHeat", false]) then {

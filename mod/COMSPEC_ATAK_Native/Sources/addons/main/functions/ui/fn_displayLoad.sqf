@@ -11,7 +11,7 @@ if (!hasInterface || {isNull _display}) exitWith {};
 if (!_interactive && {!_texture} && {uiNamespace getVariable ["COMSPEC_ATAK_HudStaged", false]}) exitWith {
     uiNamespace setVariable ["COMSPEC_ATAK_HudStaged", false];
     uiNamespace setVariable ["COMSPEC_ATAK_HudPending", _display];
-    { (_display displayCtrl _x) ctrlShow false; } forEach [88530, 88532, 88533, 88534];
+    { (_display displayCtrl _x) ctrlShow false; } forEach [88530, 88532, 88533, 88534, 88535];
     [{
         params ["_display"];
         if (isNull _display || {(uiNamespace getVariable ["COMSPEC_ATAK_HudPending", displayNull]) isNotEqualTo _display}) exitWith {};

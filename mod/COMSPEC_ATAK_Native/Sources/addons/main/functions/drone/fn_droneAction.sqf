@@ -279,19 +279,11 @@ private _camBox = {
 // la lumière autour du drone (correction de couleurs, setPiPEffect type 3) : normal le jour, éclairci en pénombre,
 // fortement éclairci la nuit (« MODE NUIT » dans l'incrustation), comme le viseur de l'app Photo. NUIT et THERMIQUE
 // gardent leur effet. Renvoie le niveau (0 jour, 1 pénombre, 2 nuit ; 0 hors VISION JOUR).
-// Filtre du calque Predator de la carte (même état que la vue plein écran : COMSPEC_ATAK_Pred, "mode" 0 gris, 1 thermique blanc
-// chaud, 2 thermique noir chaud, 3 vision nocturne) ; -1 quand le calque n'est pas affiché.
-private _predMode = {
-    if ((_s getOrDefault ["droneStyle", ""]) isEqualTo "PREDATOR" && {(_s getOrDefault ["droneView", "OFF"]) isNotEqualTo "OFF"}) then {
-        (((uiNamespace getVariable ["COMSPEC_ATAK_Pred", createHashMap]) getOrDefault ["mode", 0]) max 0) min 3
-    } else { -1 }
-};
 private _expose = {
     private _name = missionNamespace getVariable ["COMSPEC_ATAK_DroneR2T", "comspec_dronecam"];
     private _v = missionNamespace getVariable ["COMSPEC_ATAK_DroneVision", 0];
-    private _pm = call _predMode;
     private _lvl = 0;
-    if (_v isEqualTo 0 && {_pm < 0}) then {
+    if (_v isEqualTo 0) then {
         private _lux = (getLightingAt ([player, _d] select (!isNull _d))) param [1, 0];
         _lvl = switch (true) do {
             case (sunOrMoon < 0.5 && {_lux < 15}): { 2 };
@@ -299,16 +291,12 @@ private _expose = {
             default { 0 };
         };
     };
-    if ([_name, _v, _lvl, _pm] isNotEqualTo (missionNamespace getVariable ["COMSPEC_ATAK_DroneExp", []])) then {
-        missionNamespace setVariable ["COMSPEC_ATAK_DroneExp", [_name, _v, _lvl, _pm]];
+    if ([_name, _v, _lvl] isNotEqualTo (missionNamespace getVariable ["COMSPEC_ATAK_DroneExp", []])) then {
+        missionNamespace setVariable ["COMSPEC_ATAK_DroneExp", [_name, _v, _lvl]];
         missionNamespace setVariable ["COMSPEC_ATAK_DroneCamLvl", _lvl];
-        // Calque Predator : thermique blanc (2, 0) ou noir chaud (2, 1), vision nocturne (1) ; le gris n'a pas de filtre sur une
-        // texture de rendu (la correction de couleurs y donne une image noire) : l'image reste normale.
-        if (_pm >= 0) then { _name setPiPEffect ([[0], [2, 0], [2, 1], [1]] select _pm); } else {
         // Rendu normal à tous les niveaux : la correction de couleurs (type 3) rendait l'image noire dans le téléphone
         // (TEST VIDÉO de TTRD, 13/10 à 21:20 : la même caméra sans effet, texture carrée, s'affiche nette de nuit).
         _name setPiPEffect [_v];
-        };
     };
     _lvl
 };
@@ -1396,56 +1384,16 @@ switch (_act) do {
             _y = _y + _rh + _pad / 3;
         } forEach _rows;
     };
-    // Le calque Predator de la carte est-il disponible ? Renvoie [vrai | faux, raison]. Source : drone réel appairé et en liaison ;
-    // la vue fictive (réglage serveur comspec_atak_native_predator_source à 1) n'existe qu'en plein écran (fn_dronePredator).
-    case "predAvail": {
-        if (isNull _d || {!alive _d}) exitWith {
-            [false, ["Aucun drone appairé : appairez un drone pour ouvrir la vue Predator", "Aucun drone appairé : la vue Predator de la carte exige un drone ; la vue fictive s'ouvre en plein écran (touche « Vue Predator du drone »)"]
-                select ((missionNamespace getVariable ["comspec_atak_native_predator_source", 0]) isEqualTo 1)]
-        };
-        if !((["link"] call comspec_atak_native_fnc_droneAction) select 2) exitWith { [false, "Drone hors liaison : pas d'image"] };
-        [true, ""]
-    };
-    // Filtre du calque Predator : numéro 0 à 3, ou sans argument le suivant (gris, thermique blanc, thermique noir, vision nocturne).
-    case "predFilter": {
-        private _pst = uiNamespace getVariable ["COMSPEC_ATAK_Pred", createHashMap];
-        uiNamespace setVariable ["COMSPEC_ATAK_Pred", _pst];
-        private _m = if (_arg isEqualType 0 && {_arg >= 0}) then { _arg min 3 } else { ((_pst getOrDefault ["mode", 0]) + 1) mod 4 };
-        _pst set ["mode", _m];
-        call _expose;
-        call _mapRender;
-    };
-    // Vue drone sur la carte : "OFF" (carte), "FULL" (la vue remplace la carte), "INSET" (incrustée), "PFULL" et "PINSET" (les mêmes
-    // en vue Predator : filtres, carrés bleus, cadre) ; sans argument, fait le tour (la vue Predator indisponible est sautée).
+    // Vue drone sur la carte : "OFF" (carte), "FULL" (la vue remplace la carte), "INSET" (incrustée) ; sans argument, fait le tour.
     case "view": {
         if (isNull _d) exitWith { ["WARNING", "Aucun drone appairé"] call _say; };
-        private _order = ["OFF", "FULL", "INSET", "PFULL", "PINSET"];
-        private _cur = _s getOrDefault ["droneView", "OFF"];
-        if (_cur isNotEqualTo "OFF" && {(_s getOrDefault ["droneStyle", ""]) isEqualTo "PREDATOR"}) then { _cur = "P" + _cur; };
-        private _avail = ["predAvail"] call comspec_atak_native_fnc_droneAction;
-        private _want = if (_arg isEqualType "" && {_arg isNotEqualTo ""}) then { _arg } else {
-            private _next = _order select ((((_order find _cur) max 0) + 1) mod (count _order));
-            // Tour de la bascule : la vue Predator indisponible est sautée (retour à la carte).
-            if ((_next select [0, 1]) isEqualTo "P" && {!(_avail select 0)}) then { "OFF" } else { _next }
-        };
-        if !(_want in _order) exitWith {};
-        private _pred = (_want select [0, 1]) isEqualTo "P";
-        if (_pred && {!(_avail select 0)}) exitWith { ["WARNING", _avail select 1] call _say; };
-        private _v = if (_pred) then { ["FULL", "INSET"] select (_want isEqualTo "PINSET") } else { _want };
-        // Filtre de départ de la vue Predator : thermique blanc la nuit, gris le jour (celui de la vue plein écran s'il est déjà choisi).
-        if (_pred && {(_s getOrDefault ["droneStyle", ""]) isNotEqualTo "PREDATOR" || {_cur isEqualTo "OFF"}}) then {
-            private _pst = uiNamespace getVariable ["COMSPEC_ATAK_Pred", createHashMap];
-            uiNamespace setVariable ["COMSPEC_ATAK_Pred", _pst];
-            if !(_pst getOrDefault ["active", false]) then { _pst set ["mode", [0, 1] select (sunOrMoon < 0.3)]; };
-        };
+        private _v = if (_arg isEqualTo "") then { ["OFF", "FULL", "INSET"] select ((((["OFF", "FULL", "INSET"] find (_s getOrDefault ["droneView", "OFF"])) max 0) + 1) mod 3) } else { _arg };
         _s set ["droneView", _v];
-        _s set ["droneStyle", ["", "PREDATOR"] select _pred];
         if (_v isNotEqualTo "OFF") then {
             private _fresh = isNull (missionNamespace getVariable ["COMSPEC_ATAK_DroneCam", objNull]);
             call _camOpen;
-            // Première ouverture en vue nacelle : thermique (le filtre de la vue Predator est choisi plus haut).
-            if (_fresh && {!_pred}) then { missionNamespace setVariable ["COMSPEC_ATAK_DroneVision", 2]; };
-            call _expose;
+            // Première ouverture en vue nacelle : thermique.
+            if (_fresh) then { missionNamespace setVariable ["COMSPEC_ATAK_DroneVision", 2]; call _expose; };
         };
         call _mapRender;
     };

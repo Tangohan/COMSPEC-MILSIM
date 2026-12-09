@@ -247,7 +247,7 @@ private _isMap = _page isEqualTo "MAP";
 private _inspW = [0, _l get "inspW"] select _isMap;
 // Les quatre cartes (topo, satellite, hybride, ardoise : fn_mapCtrl) à la même place ; seule celle du fond choisi est montrée.
 private _mapC = [_d] call comspec_atak_native_fnc_mapCtrl;
-{ [_x, [_bx, _byy, _bww - _inspW, _bhh]] call _set; } forEach [88530, 88532, 88533, 88534];
+{ [_x, [_bx, _byy, _bww - _inspW, _bhh]] call _set; } forEach [88530, 88532, 88533, 88534, 88535];
 // Zone de contenu : la repositionner remet son défilement en haut. On ne la déplace que si sa place change
 // (chaque bascule des Réglages appelait layoutApply avant le redessin : la page remontait en haut à chaque clic),
 // et le défilement est rendu après un vrai déplacement.
