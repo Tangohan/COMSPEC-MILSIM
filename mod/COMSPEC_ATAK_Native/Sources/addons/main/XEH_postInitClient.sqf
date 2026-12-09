@@ -207,6 +207,18 @@ missionNamespace setVariable ["COMSPEC_ATAK_ActionBlock", {
     ["predator", ["open", "AUTO"]] call comspec_atak_native_fnc_droneFlir;
     true
 }, "", [0, [false, false, false]]] call CBA_fnc_addKeybind;
+// Carrés de la vue Predator partagés par un opérateur du camp (fn_dronePredatorHud) : types vérifiés (un client peut envoyer
+// n'importe quoi, et une erreur ici bloquerait d'autres rappels), même camp, réglage serveur de partage.
+["comspec_atak_native_predShare", {
+    params [["_snd", objNull, [objNull]], ["_kind", "", [""]], ["_ids", [], [[]]]];
+    if (isNull _snd || {_snd isEqualTo player} || {!(_kind in ["B", "R"])} || {(side group _snd) isNotEqualTo (side group player)}) exitWith {};
+    if ((missionNamespace getVariable [["comspec_atak_native_predator_share_blue", "comspec_atak_native_predator_share_red"] select (_kind isEqualTo "R"), 0]) isNotEqualTo 1) exitWith {};
+    private _objs = [];
+    { if (_x isEqualType "" && {(count _objs) < 30}) then { private _o = objectFromNetId _x; if (!isNull _o) then { _objs pushBack _o; }; }; } forEach _ids;
+    private _sh = uiNamespace getVariable ["COMSPEC_ATAK_PredShared", createHashMap];
+    _sh set [_kind + (netId _snd), [time + 3, _objs]];
+    uiNamespace setVariable ["COMSPEC_ATAK_PredShared", _sh];
+}] call CBA_fnc_addEventHandler;
 ["COMSPEC ATAK", "DroneView", ["Vue drone sur la carte", "Carte, vue drone à la place de la carte, ou vue incrustée (aussi en miniature)."], {
     if (isNull (missionNamespace getVariable ["COMSPEC_ATAK_Drone", objNull])) exitWith { false };
     ["view"] call comspec_atak_native_fnc_droneAction;
