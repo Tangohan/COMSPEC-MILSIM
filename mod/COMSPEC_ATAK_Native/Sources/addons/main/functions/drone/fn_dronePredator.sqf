@@ -308,6 +308,7 @@ switch (_act) do {
                 case (isNull _cam): { "caméra perdue" };
                 case (!isNull (uiNamespace getVariable ["COMSPEC_ATAK_Display", displayNull])): { "téléphone ouvert" };
                 case (isNull (findDisplay 46)): { "fenêtre de jeu fermée" };
+                case (!isNull curatorCamera): { "caméra Zeus ouverte" };
                 case (_src isEqualTo "DRONE" && {isNull _d || {!alive _d}}): { "drone perdu" };
                 case (_src isEqualTo "DRONE" && {isNull (missionNamespace getVariable ["COMSPEC_ATAK_DroneCam", objNull])}): { "caméra du drone fermée" };
                 case (_src isEqualTo "DRONE" && {(missionNamespace getVariable ["COMSPEC_ATAK_DroneDirectCam", objNull]) isNotEqualTo _cam}): { "vue directe reprise par l'app Drone" };
