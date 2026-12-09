@@ -205,6 +205,16 @@ private _release = {
 
 switch (_act) do {
     case "aimed": { private _t = diag_tickTime; private _r = [_arg] call _aimed; ["marquage visée", _t] call comspec_atak_native_fnc_perfAcc; _r };
+    // ["sees", [objets, source]] : pour chaque objet, la source le voit-elle ? Même règle que le suivi des cibles marquées
+    // (portée, dans le cadre de la caméra, vue directe assez visible) : sert aux carrés bleus de la vue Predator.
+    case "sees": {
+        if !(_arg isEqualType [] && {(count _arg) >= 2} && {(_arg select 0) isEqualType []} && {(_arg select 1) isEqualType ""}) exitWith { [] };
+        private _srcName = _arg select 1;
+        private _sv = [_srcName] call _seeSrc;
+        (_arg select 0) apply {
+            if !(_x isEqualType objNull) then { false } else { [createHashMapFromArray [["obj", _x], ["src", _srcName]], _sv] call _seesIt }
+        }
+    };
     case "list": {
         private _l = (keys _locks) apply { [-((_locks get _x) get "num"), _x] };
         _l sort true;

@@ -66,6 +66,16 @@ if !(_hud getOrDefault ["built", false]) then {
         _b ctrlShow false;
         _bands pushBack _b;
     };
+    // Cadres LOCK des cibles marquées et cadre « visé » : ceux de fn_droneFlir (style PREDATOR, projection du moteur).
+    ["build", [_x0, _y0, _w, _h, _st getOrDefault ["asrc", "DRONE"]], "PREDATOR", false, _disp] call comspec_atak_native_fnc_droneFlir;
+    // Carrés des alliés vus par la caméra (14 au plus) : quatre barres chacun, bleues.
+    private _sq = [];
+    for "_i" from 1 to 14 do {
+        _sq pushBack ([1, 2, 3, 4] apply { private _b = [[0, 0, 0, 0], [0.25, 0.6, 1, 0.95]] call _bar; _b ctrlShow false; _b });
+    };
+    _hud set ["sq", _sq];
+    _hud set ["allies", []];
+    _hud set ["nextAlly", 0];
     // Coins de cadrage et réticule.
     private _bars = [];
     private _m = _w * 0.04;
@@ -232,6 +242,59 @@ if (_now >= (_hud getOrDefault ["nextFx", 0])) then {
         };
     };
 };
+
+// Carrés bleus : alliés que la caméra voit. Choix quatre fois par seconde (même règle de visibilité que le marquage :
+// portée, dans le cadre, vue directe assez visible ; pas de carré sur un allié masqué ou hors champ), position à chaque image.
+private _sq = _hud getOrDefault ["sq", []];
+if (_now >= (_hud getOrDefault ["nextAlly", 0])) then {
+    _hud set ["nextAlly", _now + 0.25];
+    private _list = [];
+    if (!_blank && {_st getOrDefault ["squares", true]}) then {
+        private _me = side group player;
+        private _eyeP = getPosASLVisual _cam;
+        private _dirV = vectorDirVisual _cam;
+        private _cand = [];
+        {
+            private _o = vehicle _x;
+            if (alive _x && {_o isNotEqualTo (vehicle player)} && {!(_o in _cand)} && {((side group _x) getFriend _me) >= 0.6} && {(side group _x) isNotEqualTo civilian}
+                && {(_o distance _cam) < 2500} && {(_dirV vectorCos ((getPosASL _o) vectorDiff _eyeP)) > 0.3}) then { _cand pushBack _o; };
+        } forEach allUnits;
+        if (_cand isNotEqualTo []) then {
+            private _seen = ["sees", [_cand, _st getOrDefault ["asrc", "DRONE"]]] call comspec_atak_native_fnc_lockAction;
+            private _ranked = [];
+            { if (_seen param [_forEachIndex, false]) then { _ranked pushBack [_x distance _cam, _x]; }; } forEach _cand;
+            _ranked sort true;
+            _list = (_ranked select [0, 14]) apply { _x select 1 };
+        };
+    };
+    _hud set ["allies", _list];
+};
+private _allies = _hud getOrDefault ["allies", []];
+{
+    private _o = _allies param [_forEachIndex, objNull];
+    private _fr = [];
+    if (!isNull _o && {alive _o} && {!_blank}) then { _fr = ["frameOf", [_o, getPosASLVisual _o]] call comspec_atak_native_fnc_droneFlir; };
+    if (_fr isEqualTo [] || {(_fr select 0) < -0.05} || {(_fr select 0) > 1.05} || {(_fr select 1) < -0.05} || {(_fr select 1) > 1.05}) then {
+        if (ctrlShown (_x select 0)) then { { _x ctrlShow false; } forEach _x; };
+    } else {
+        private _pxs = pixelW * 2;
+        private _pys = pixelH * 2;
+        private _bw = ((_fr select 2) * _w * 1.2) max (_pxs * 8);
+        private _bh = ((_fr select 3) * _h * 1.2) max (_pys * 8);
+        private _bx = _x0 + (_fr select 0) * _w - _bw / 2;
+        private _by = _y0 + (_fr select 1) * _h - _bh / 2;
+        {
+            _x ctrlSetPosition (switch (_forEachIndex) do {
+                case 0: { [_bx, _by, _bw, _pys] };
+                case 1: { [_bx, _by + _bh - _pys, _bw, _pys] };
+                case 2: { [_bx, _by, _pxs, _bh] };
+                default { [_bx + _bw - _pxs, _by, _pxs, _bh] };
+            });
+            _x ctrlShow true;
+            _x ctrlCommit 0;
+        } forEach _x;
+    };
+} forEach _sq;
 
 // Incrustations : deux fois par seconde (calcul du point visé et de la liaison).
 if (_now >= (_hud getOrDefault ["nextTxt", 0])) then {
