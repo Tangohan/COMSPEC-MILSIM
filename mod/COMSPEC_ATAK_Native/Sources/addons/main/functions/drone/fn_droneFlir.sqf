@@ -206,6 +206,20 @@ switch (_act) do {
             _boxes pushBack [_edges, _lbl];
         };
         _f2 set ["boxes", _boxes];
+        // Vue Predator : trois cadres pointillés « perdue » (cible masquée ou perdue gardée à sa dernière position), 4 côtés de 5 traits.
+        if (_pred) then {
+            private _dashes = [];
+            for "_i" from 1 to 3 do {
+                private _bars = [];
+                for "_j" from 1 to 20 do { private _b = [[0, 0, 0, 0], [0.95, 0.72, 0.2, 0.95]] call _bar; _b ctrlShow false; _bars pushBack _b; };
+                private _lbl = ["COMSPEC_RscText", [0, 0, _w * 0.3, _fs * 0.9]] call _mk;
+                _lbl ctrlSetFont "EtelkaMonospacePro";
+                _lbl ctrlSetFontHeight ((_fs * 0.7) max COMSPEC_ATAK_FontMin);
+                _lbl ctrlShow false;
+                _dashes pushBack [_bars, _lbl];
+            };
+            _f2 set ["dashes", _dashes];
+        };
         _f2 set ["px", [_px, _py]];
         uiNamespace setVariable ["COMSPEC_ATAK_Flir", _f2];
         if ((missionNamespace getVariable ["COMSPEC_ATAK_FlirPfh", -1]) < 0) then {
@@ -257,6 +271,40 @@ switch (_act) do {
             _lbl ctrlShow true;
             _lbl ctrlCommit 0;
         };
+        // Cadre pointillé (vue Predator) : [[20 traits, étiquette], centre u, centre v, largeur, hauteur, couleur, texte].
+        private _dashes = _f getOrDefault ["dashes", []];
+        private _nd = 0;
+        private _showD = {
+            params ["_box", "_u", "_v", "_hu", "_hv", "_c", "_txt"];
+            _box params ["_bars", "_lbl"];
+            private _bx = _rx + (_u - _hu / 2) * _w;
+            private _by = _ry + (_v - _hv / 2) * _h;
+            private _bw = (_hu * _w) max (_px * 8);
+            private _bh = (_hv * _h) max (_py * 8);
+            {
+                private _e = floor (_forEachIndex / 5);
+                private _k = _forEachIndex mod 5;
+                private _lenH = _bw / 9;
+                private _lenV = _bh / 9;
+                _x ctrlSetPosition (switch (_e) do {
+                    case 0: { [_bx + _k * 2 * _lenH, _by, _lenH, _py] };
+                    case 1: { [_bx + _k * 2 * _lenH, _by + _bh - _py, _lenH, _py] };
+                    case 2: { [_bx, _by + _k * 2 * _lenV, _px, _lenV] };
+                    default { [_bx + _bw - _px, _by + _k * 2 * _lenV, _px, _lenV] };
+                });
+                _x ctrlSetBackgroundColor _c;
+                _x ctrlShow true;
+                _x ctrlCommit 0;
+            } forEach _bars;
+            _lbl ctrlSetPosition [_bx, _by - (ctrlPosition _lbl select 3), (_w * 0.4), ctrlPosition _lbl select 3];
+            if ((_lbl getVariable ["txt", ""]) isNotEqualTo _txt) then {
+                _lbl setVariable ["txt", _txt];
+                _lbl ctrlSetText (_txt call comspec_atak_native_fnc_tr);
+            };
+            _lbl ctrlSetTextColor _c;
+            _lbl ctrlShow true;
+            _lbl ctrlCommit 0;
+        };
         if (_b isNotEqualTo []) then {
             private _eye = _b select 0;
             // Liste des cibles marquées relue quatre fois par seconde, pas à chaque image (elle est triée à chaque lecture) ;
@@ -271,10 +319,21 @@ switch (_act) do {
                 private _o = _e get "obj";
                 private _state = _e get "state";
                 if (_state isEqualTo "LOST" && {!(_e get "ghost")}) then { continue };
-                private _live = _state isEqualTo "TRACK" && {!isNull _o};
+                // Vue Predator : cible suivie mais plus vue depuis plus d'une seconde (bâtiment, masquée) ou perdue gardée
+                // (réglage « tout est gardé ») : cadre pointillé « perdue » à sa dernière position vue.
+                private _dash = _dashes isNotEqualTo [] && {(_state isEqualTo "LOST") || {(time - (_e get "seen")) > 1.2}};
+                private _live = _state isEqualTo "TRACK" && {!isNull _o} && {!_dash};
                 private _p = [_e get "pos", (getPosASLVisual _o) vectorAdd [0, 0, 0]] select _live;
-                private _fr = [[objNull, _o] select _live, _p] call _frameOf;
+                private _fr = [[objNull, _o] select (_live || {_dash}), _p] call _frameOf;
                 if (_fr isEqualTo [] || {(_fr select 0) < -0.05} || {(_fr select 0) > 1.05} || {(_fr select 1) < -0.05} || {(_fr select 1) > 1.05}) then { continue };
+                if (_dash) then {
+                    if (_nd < (count _dashes)) then {
+                        [_dashes select _nd, _fr select 0, _fr select 1, _fr select 2, _fr select 3, [[0.95, 0.72, 0.2, 0.95], [0.7, 0.72, 0.7, 0.8]] select (_state isEqualTo "LOST"),
+                            format ["LOCK_%1 %2m PERDUE", [_e get "num", 3] call CBA_fnc_formatNumber, round (_eye distance _p)]] call _showD;
+                        _nd = _nd + 1;
+                    };
+                    continue
+                };
                 private _c = switch (_state) do { case "TRACK": { [0.95, 0.25, 0.2, 0.95] }; case "DOWN": { [0.36, 0.78, 0.42, 0.9] }; default { [0.7, 0.72, 0.7, 0.6] }; };
                 [_boxes select _used, _fr select 0, _fr select 1, _fr select 2, _fr select 3, _c,
                     format ["LOCK_%1 %2m%3", [_e get "num", 3] call CBA_fnc_formatNumber, round (_eye distance _p), ["", " PERDU", " NEUTR."] select ((["TRACK", "LOST", "DOWN"] find _state) max 0)]] call _show;
@@ -305,6 +364,13 @@ switch (_act) do {
                 };
             };
         } forEach _boxes;
+        // Cadres pointillés inutilisés masqués.
+        {
+            if (_forEachIndex >= _nd && {ctrlShown (_x select 1)}) then {
+                { _x ctrlShow false; } forEach (_x select 0);
+                (_x select 1) ctrlShow false;
+            };
+        } forEach _dashes;
         // Incrustations : quatre fois par seconde.
         private _texts = _f getOrDefault ["texts", []];
         if ((count _texts) isEqualTo 0 || {diag_tickTime < (_f getOrDefault ["next", 0])}) exitWith {};

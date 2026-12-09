@@ -14,7 +14,11 @@
       ["steer", [dx, dy]]          mouvement de souris (bouton droit tenu) ou pas des flèches : la nacelle tourne ;
       ["key", [touche DIK, pressée, Maj]]   touche reçue du jeu : vrai si la vue la garde ;
       ["frame"]                    boucle par image (retirée par la fermeture).
-    Touches : V filtre suivant (ou 1 à 4), + / - ou molette zoom, flèches ou bouton droit tenu : nacelle, Échap quitter.
+      ["mark"] / ["lock"] / ["unlock"]   marque la cible sous le réticule (carré rouge) ; verrouille la caméra dessus (second
+                                   appui : nacelle libre) ; libère la cible suivie. Perdue de vue (bâtiment, masquée) : cadre
+                                   pointillé « perdue » (fn_droneFlir), puis réglage serveur comspec_atak_native_lock_lost.
+    Touches : V filtre suivant (ou 1 à 4), + / - ou molette zoom, flèches ou bouton droit tenu : nacelle, T ou clic gauche
+    marquer, L verrouiller, U libérer, Échap quitter.
     État : uiNamespace COMSPEC_ATAK_Pred (HashMap : active, src, cam, mode, zoom, pp, hud...).
 */
 params [["_act", "state"], ["_arg", []]];
@@ -187,7 +191,43 @@ switch (_act) do {
         if (!_active) exitWith { false };
         _arg params [["_b", 0], ["_down", false]];
         if (_b isEqualTo 1) then { _st set ["steer", _down]; };
+        // Clic gauche : marque la cible sous le réticule (carré rouge).
+        if (_b isEqualTo 0 && {_down}) then { ["mark"] call comspec_atak_native_fnc_dronePredator; };
         false
+    };
+    // Marque la cible sous le réticule (carré rouge LOCK, suivi par fn_lockAction) ; renvoie la clé ou "".
+    case "mark": {
+        if (!_active || {_st getOrDefault ["blank", false]}) exitWith { "" };
+        ["mark", _st getOrDefault ["asrc", "DRONE"]] call comspec_atak_native_fnc_lockAction
+    };
+    // Verrouille la caméra sur la cible sous le réticule (marquée au besoin) : la nacelle la suit ; un second appui rend la nacelle libre.
+    case "lock": {
+        if (!_active) exitWith { false };
+        if ((_st getOrDefault ["follow", ""]) isNotEqualTo "") exitWith {
+            _st set ["follow", ""];
+            ["gimbal", _st getOrDefault ["lastGimbal", [0, -37]]] call comspec_atak_native_fnc_droneAction;
+            true
+        };
+        private _src = _st getOrDefault ["asrc", "DRONE"];
+        private _o = ["aimed", _src] call comspec_atak_native_fnc_lockAction;
+        if (isNull _o) exitWith { ["WARNING", "Rien sous le réticule : placez le viseur sur la cible (assez visible) et recommencez"] call _say; false };
+        private _key = hashValue _o;
+        private _e = (missionNamespace getVariable ["COMSPEC_ATAK_Locks", createHashMap]) getOrDefault [_key, createHashMap];
+        if ((count _e) isEqualTo 0 || {(_e get "state") isNotEqualTo "TRACK"}) then { _key = ["mark", _src, _o] call comspec_atak_native_fnc_lockAction; };
+        if (_key isEqualTo "") exitWith { false };
+        _st set ["follow", _key];
+        missionNamespace setVariable ["COMSPEC_ATAK_DroneCamTgt", format ["LOCK:%1", _key]];
+        true
+    };
+    // Libère la cible suivie par la caméra (marqueur et carré retirés).
+    case "unlock": {
+        if (!_active) exitWith { false };
+        private _fk = _st getOrDefault ["follow", ""];
+        if (_fk isEqualTo "") exitWith { false };
+        _st set ["follow", ""];
+        ["gimbal", _st getOrDefault ["lastGimbal", [0, -37]]] call comspec_atak_native_fnc_droneAction;
+        ["release", _fk] call comspec_atak_native_fnc_lockAction;
+        true
     };
     case "key": {
         if (!_active) exitWith { false };
@@ -205,6 +245,9 @@ switch (_act) do {
         switch (true) do {
             case (_key isEqualTo 0x2F): { ["filter", -1] call comspec_atak_native_fnc_dronePredator; true };
             case (_key in [0x02, 0x03, 0x04, 0x05]): { ["filter", _key - 2] call comspec_atak_native_fnc_dronePredator; true };
+            case (_key isEqualTo 0x14): { ["mark"] call comspec_atak_native_fnc_dronePredator; true };
+            case (_key isEqualTo 0x26): { ["lock"] call comspec_atak_native_fnc_dronePredator; true };
+            case (_key isEqualTo 0x16): { ["unlock"] call comspec_atak_native_fnc_dronePredator; true };
             case (_key in [0x0D, 0x4E]): { ["zoom", 1.25] call comspec_atak_native_fnc_dronePredator; true };
             case (_key in [0x0C, 0x4A]): { ["zoom", 1 / 1.25] call comspec_atak_native_fnc_dronePredator; true };
             case (_key isEqualTo 0xCB): { ["steer", [-_step, 0]] call comspec_atak_native_fnc_dronePredator; true };
@@ -244,6 +287,23 @@ switch (_act) do {
         if (isNull _nc) exitWith {};
         _cam setPosASL (getPosASLVisual _nc);
         _cam setVectorDirAndUp [vectorDirVisual _nc, vectorUpVisual _nc];
+        // Cible verrouillée : la nacelle la suit (CamTgt « LOCK:clé », fn_droneAction). Cible libérée par le réglage « Cible perdue »
+        // (ou à la main) : la nacelle reste où elle était. Nacelle tournée à la main : le suivi s'arrête.
+        private _fk = _st getOrDefault ["follow", ""];
+        if (_fk isNotEqualTo "") then {
+            if ((count ((missionNamespace getVariable ["COMSPEC_ATAK_Locks", createHashMap]) getOrDefault [_fk, createHashMap])) isEqualTo 0) then {
+                _st set ["follow", ""];
+                ["gimbal", _st getOrDefault ["lastGimbal", [0, -37]]] call comspec_atak_native_fnc_droneAction;
+                ["INFO", "Cible libérée : la caméra reste en place"] call _say;
+            } else {
+                if ((missionNamespace getVariable ["COMSPEC_ATAK_DroneCamTgt", ""]) isNotEqualTo format ["LOCK:%1", _fk]) then { _st set ["follow", ""]; } else {
+                    if (diag_tickTime >= (_st getOrDefault ["nextGim", 0])) then {
+                        _st set ["nextGim", diag_tickTime + 0.2];
+                        _st set ["lastGimbal", ["gimbalGet"] call comspec_atak_native_fnc_droneAction];
+                    };
+                };
+            };
+        };
         // Zoom appliqué quand il change (position remise à jour avant le camCommit, sinon la caméra revient à son ancien point).
         if ((_st getOrDefault ["zoomApplied", 1]) isNotEqualTo (_st getOrDefault ["zoom", 1])) then {
             _st set ["zoomApplied", _st getOrDefault ["zoom", 1]];
